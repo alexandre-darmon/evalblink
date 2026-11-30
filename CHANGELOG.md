@@ -22,6 +22,7 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 - New dependency: `jsonschema`.
 
 ### Fixed
+- OpenRouter retired `cohere/north-mini-code:free` and `dots-studio/dots-3-note-preview:free`, so the shipped examples failed ("Unknown model" in a dry run, 404 in a run). The new default (`init` and the example benchmarks) is the free `particle-ai/particle-1:free`, picked by running the examples on every free text model outside the judge's vendor: it tied the best (17/20) with no errors and was the faster of the two. `classification.yaml` compares it with `liquid/lfm-3-1.7b:free` (15/20, no errors). Both are full releases, not previews, which OpenRouter retires more often.
 - An empty reply only suggests raising `max_tokens` (or `evaluation.judge_max_tokens`) when the reply ran out of tokens (`finish_reason: length`, or none given). A model that stopped on its own with no text, as free judges sometimes do, now gets “retry, or try another model” instead.
 
 ## [0.1.5] — 2026-11-02
