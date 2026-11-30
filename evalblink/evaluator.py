@@ -193,10 +193,15 @@ def schema_problem(schema) -> str | None:
     """Why ``schema`` isn't a usable JSON Schema, or ``None``."""
     if not isinstance(schema, (dict, bool)):
         return f"must be a JSON Schema object (got {type(schema).__name__})"
+    if isinstance(schema, dict) and not isinstance(schema.get("$schema", ""), str):
+        return f"is not a valid JSON Schema: $schema must be a URI string (got {schema['$schema']!r})"
     try:
         jsonschema.validators.validator_for(schema).check_schema(schema)
     except jsonschema.exceptions.SchemaError as exc:
         return f"is not a valid JSON Schema: {exc.message}"
+    # jsonschema's own failure on an odd schema ($schema: [1], $ref: 3…)
+    except (TypeError, AttributeError, ValueError, KeyError, LookupError) as exc:
+        return f"is not a valid JSON Schema: {type(exc).__name__}: {exc}"
     return None
 
 

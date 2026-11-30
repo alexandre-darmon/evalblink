@@ -7,7 +7,8 @@ the LLM judge (``evaluator``) go through here, which is why it lives in its own
 leaf module — keeping it out of ``runner`` avoids a runner<->evaluator import
 cycle. A model id with a provider prefix (``ollama:llama3.2``, see
 ``providers``) goes to that server instead of OpenRouter, through the same
-cache, retries and checks.
+cache, retries and checks — with the provider's headers, and its own
+``httpx.Client`` when it sets a ``ca_bundle``.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import json
 import math
 import os
 import random
+import ssl
 import sys
 import threading
 import time
@@ -145,6 +147,10 @@ def _auth_headers() -> dict:
         # httpx would raise UnicodeEncodeError building the header; every caller
         # handles RuntimeError. Typical cause: a pasted no-break space or quote.
         raise RuntimeError("OPENROUTER_API_KEY contains a non-ASCII character")
+    if providers.has_control(key):  # httpx's error would quote the whole key
+        raise RuntimeError(
+            "OPENROUTER_API_KEY contains a line break or control character"
+        )
     headers = {
         "HTTP-Referer": "localhost",  # Optional. Site URL for rankings on openrouter.ai.
         "X-OpenRouter-Title": "evalblink",  # Optional. Site title for rankings on openrouter.ai.
@@ -157,23 +163,263 @@ def _auth_headers() -> dict:
 
 
 def _endpoint_headers(endpoint: Endpoint) -> dict:
-    """OpenRouter's headers, or a local server's: a Bearer key only when its
-    ``api_key_env`` names a set variable."""
+    """OpenRouter's headers, or a local server's (``Endpoint.request_headers``:
+    its key, under its header, and its fixed headers)."""
     if not endpoint.local:
         return _auth_headers()
-    key = (
-        (os.getenv(endpoint.api_key_env) or "").strip() if endpoint.api_key_env else ""
-    )
-    if not key.isascii():
-        raise RuntimeError(f"{endpoint.api_key_env} contains a non-ASCII character")
-    return {"Authorization": f"Bearer {key}"} if key else {}
+    try:
+        return endpoint.request_headers()
+    except ProviderError as exc:  # callers handle RuntimeError
+        raise RuntimeError(str(exc)) from exc
+
+
+def _endpoint_url(endpoint: Endpoint, path: str | None = None) -> str:
+    """A local server's ``base_url`` with its ``${VAR}`` expanded, and ``path``
+    added (before any query); ``RuntimeError`` when it isn't usable."""
+    try:
+        return endpoint.join(path) if path else endpoint.url()
+    except ProviderError as exc:
+        raise RuntimeError(str(exc)) from exc
 
 
 def _label(endpoint: Endpoint) -> str:
     """How errors name the server: ``OpenRouter`` or ``ollama (http://…/v1)``."""
     if not endpoint.local:
         return "OpenRouter"
-    return f"{endpoint.provider} ({endpoint.base_url})"
+    return f"{endpoint.provider} ({endpoint.label()})"
+
+
+# One client per CA bundle a provider names, shared by every thread (an
+# httpx.Client is thread-safe); see `client_for`.
+_tls_clients: dict = {}
+_tls_lock = threading.Lock()
+
+
+def _ssl_context(ca: str) -> ssl.SSLContext:
+    """Verification against ``ca``: a PEM file, or ``"system"`` (the OS trust
+    store, through the optional ``truststore`` package)."""
+    if ca == providers.SYSTEM_CA:
+        try:
+            import truststore
+        except ImportError:
+            raise RuntimeError(
+                "ca_bundle: system needs the truststore package:"
+                ' pip install "evalblink[truststore]"'
+            ) from None
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    if not os.path.isfile(ca):
+        raise RuntimeError(f"ca_bundle {ca} is not a file")
+    try:
+        return ssl.create_default_context(cafile=ca)
+    except (ssl.SSLError, OSError, ValueError) as exc:
+        raise RuntimeError(f"ca_bundle {ca} is not a PEM CA bundle ({exc})") from exc
+
+
+class ClientSetupError(RuntimeError):
+    """The environment's proxy settings can't make an HTTP client."""
+
+
+def make_client(**kwargs) -> httpx.Client:
+    """``httpx.Client(**kwargs)``; a proxy URL from the environment that httpx
+    can't parse is a :class:`ClientSetupError` whose message never quotes it
+    (httpx's would show the start of a password with a ``/`` in it)."""
+    try:
+        return httpx.Client(**kwargs)
+    except (httpx.InvalidURL, ValueError):
+        raise ClientSetupError(
+            "a proxy setting (HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, or the"
+            " operating system's) is not a usable URL: check it, and"
+            " percent-encode a /, ? or # in its password (%2F, %3F, %23)"
+        ) from None
+
+
+def _tls_client(ca: str) -> httpx.Client:
+    return make_client(verify=_ssl_context(ca))
+
+
+def client_for(client, endpoint: Endpoint):
+    """``client``, or — for a provider with a ``ca_bundle`` — a client that
+    verifies its server against that bundle (built once per bundle). Raises
+    ``RuntimeError`` for an unusable bundle."""
+    if not endpoint.local or not endpoint.ca_bundle:
+        return client
+    try:
+        ca = endpoint.ca_path()
+    except ProviderError as exc:
+        raise RuntimeError(str(exc)) from exc
+    with _tls_lock:
+        if ca not in _tls_clients:
+            _tls_clients[ca] = _tls_client(ca)
+        return _tls_clients[ca]
+
+
+def close_clients() -> None:
+    """Close the clients :func:`client_for` built."""
+    with _tls_lock:
+        for tls_client in _tls_clients.values():
+            with contextlib.suppress(Exception):
+                tls_client.close()
+        _tls_clients.clear()
+
+
+def _chain(exc: BaseException):
+    """``exc`` and its causes / contexts."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        yield exc
+        exc = exc.__cause__ or exc.__context__
+
+
+def connect_hint(exc: BaseException, endpoint: Endpoint) -> str:
+    """What to try when a request to ``endpoint`` failed before any reply:
+    an untrusted certificate, a proxy, a name that doesn't resolve, a server
+    that is down. ``""`` when there is nothing specific to say."""
+    text = " ".join(str(e) for e in _chain(exc))
+    lowered = text.lower()
+    where = f"providers.{endpoint.provider}"
+    cert_errors = [
+        e for e in _chain(exc) if isinstance(e, ssl.SSLCertVerificationError)
+    ]
+    system = endpoint.ca_bundle == providers.SYSTEM_CA
+    # truststore (`ca_bundle: system`) reports the OS's codes (OSStatus,
+    # HRESULT), not OpenSSL's: its text decides.
+    codes = set() if system else {getattr(e, "verify_code", None) for e in cert_errors}
+    codes -= {None}
+    is_cert = bool(cert_errors) or any(
+        s in lowered for s in ("certificate verify failed", "certificate_verify_failed")
+    )
+    # X509_V_ERR_HOSTNAME_MISMATCH (62), X509_V_ERR_IP_ADDRESS_MISMATCH (64):
+    # the CA is trusted, the certificate names another host.
+    if codes & {62, 64} or (
+        is_cert
+        and any(
+            s in lowered
+            for s in ("hostname mismatch", "address mismatch", "name does not match")
+        )
+    ):
+        return (
+            "the server's TLS certificate doesn't name the host in base_url. Use"
+            f" in {where}.base_url a host name the certificate lists (an IP"
+            " address only if the certificate names it)"
+        )
+    # X509_V_ERR_CERT_NOT_YET_VALID (9), X509_V_ERR_CERT_HAS_EXPIRED (10).
+    if codes & {9, 10} or (
+        is_cert and not codes and ("expired" in lowered or "not yet valid" in lowered)
+    ):
+        return (
+            "the server's TLS certificate is expired or not yet valid (check this"
+            " machine's clock); a ca_bundle won't help"
+        )
+    # Unknown issuer, self-signed, incomplete chain (2, 18, 19, 20, 21) — or a
+    # failure that names no OpenSSL code.
+    if codes & {2, 18, 19, 20, 21} or (is_cert and not codes):
+        if system:
+            return (
+                "the operating system doesn't trust the server's TLS certificate:"
+                " add your company's CA to its certificates, or set"
+                f" {where}.ca_bundle to that CA's PEM file"
+            )
+        if endpoint.ca_bundle:
+            return (
+                f"the server's TLS certificate isn't signed by a CA in {where}.ca_bundle"
+                " (or the server doesn't send its intermediate certificates). Ask"
+                " for the CA chain that signs this gateway"
+            )
+        hint = (
+            "the server's TLS certificate is not trusted. Set"
+            f" {where}.ca_bundle to your company's CA bundle (a PEM file), or"
+            " `ca_bundle: system` to use the operating system's certificates"
+        )
+        if os.getenv("REQUESTS_CA_BUNDLE") and not os.getenv("SSL_CERT_FILE"):
+            hint += (
+                " (REQUESTS_CA_BUNDLE is set, but evalblink's HTTP client"
+                " doesn't read it: point ca_bundle, or SSL_CERT_FILE, at that file)"
+            )
+        return hint
+    if codes:
+        return "the server's TLS certificate was rejected (see the reason above)"
+    if isinstance(exc, httpx.ProxyError):
+        proxy = _env_proxy(endpoint)
+        named = f" {proxy}" if proxy else ""
+        return (
+            f"the HTTP proxy{named} refused the connection. For an internal server,"
+            " add its host to NO_PROXY; otherwise check the proxy settings"
+        )
+    proxy = _env_proxy(endpoint)
+    if proxy and isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+        return (
+            f"the connection went through the proxy {proxy} and failed. For an"
+            " internal server, add its host to NO_PROXY; otherwise check that"
+            " proxy (HTTPS_PROXY / HTTP_PROXY / ALL_PROXY)"
+        )
+    if any(
+        s in lowered
+        for s in (
+            "name or service not known",
+            "nodename nor servname",
+            "getaddrinfo failed",
+            "temporary failure in name resolution",
+            "no address associated",
+        )
+    ):
+        return "the host name doesn't resolve. Check base_url, and the VPN if it is internal"
+    if isinstance(exc, httpx.ConnectTimeout):
+        return "no answer while connecting. Check the VPN, a firewall or the proxy settings"
+    if isinstance(exc, httpx.ConnectError):
+        if endpoint.start:
+            return f"is it running? Start it: {endpoint.start}"
+        if "refused" in lowered:
+            return "nothing listens at that address. Check base_url and that the server is up"
+    return ""
+
+
+def _env_proxy(endpoint: Endpoint) -> str | None:
+    """The proxy httpx routes ``endpoint`` through, shown as
+    ``scheme://host:port`` (never its user:password), or ``None``. Asks httpx
+    itself: its ``*_PROXY`` / OS proxy settings and its ``NO_PROXY`` rules."""
+    try:
+        from httpx._utils import URLPattern, get_environment_proxies
+
+        url = httpx.URL(endpoint.url())
+        mounts = sorted(
+            get_environment_proxies().items(), key=lambda m: URLPattern(m[0])
+        )
+        proxy = next((p for k, p in mounts if URLPattern(k).matches(url)), None)
+        if not proxy:
+            return None
+        # httpx reads a proxy without a scheme as http://.
+        shown = httpx.URL(proxy if "://" in proxy else f"http://{proxy}")
+        port = f":{shown.port}" if shown.port else ""
+        return f"{shown.scheme}://{shown.host}{port}"
+    except (
+        ProviderError,
+        ImportError,
+        AttributeError,
+        TypeError,
+        ValueError,
+        httpx.InvalidURL,
+    ):
+        return None
+
+
+def auth_hint(endpoint: Endpoint) -> str:
+    """What to check when ``endpoint`` rejects the request's credentials."""
+    if not endpoint.local:
+        return " Check OPENROUTER_API_KEY."
+    where = f"providers.{endpoint.provider}"
+    if endpoint.api_key_env:
+        return (
+            f" Check {endpoint.api_key_env} and how it is sent: in"
+            f" `{endpoint.api_key_header}`, set by {where}.api_key_header and"
+            " api_key_prefix."
+        )
+    return f" The server wants credentials: set {where}.api_key_env or headers."
+
+
+class Rejected(RuntimeError):
+    """A server refused the credentials (HTTP 401 / 403) or the proxy wants
+    its own (407)."""
 
 
 # One semaphore per local server, sized by its `concurrency`: requests beyond it
@@ -192,12 +438,25 @@ def _slot(endpoint: Endpoint):
         return _slots[key]
 
 
+def json_problem(value) -> None:
+    """Raise ``TypeError`` / ``ValueError`` when ``value`` can't be both the
+    request's JSON body and its cache key (``cache.sha256_key``): a YAML date,
+    ``.nan``, a lone surrogate, a mapping with mixed key types."""
+    json.dumps(value, allow_nan=False, sort_keys=True, ensure_ascii=False).encode(
+        "utf-8"
+    )
+
+
 def _usage_value(usage: dict, key: str, endpoint: Endpoint):
-    """A usage field; a local server that leaves one out (or reports no cost —
-    none of them do) counts it as 0. OpenRouter must send all three."""
+    """A usage field; a local server or gateway that leaves one out counts it
+    as 0, and a cost it reports (LiteLLM does) is used when it is a number
+    from 0 up — anything else counts 0: the cost is informational there, never
+    a reason to fail the call. OpenRouter must send all three."""
     if not endpoint.local:
         return usage[key]
     value = usage.get(key)
+    if key == "cost" and not (is_number(value) and value >= 0):
+        return 0
     return 0 if value is None else value
 
 
@@ -212,6 +471,7 @@ def openrouter_request(
     use_cache: bool = True,
     sample: int = 0,
     providers_config: dict | None = None,
+    params: dict | None = None,
 ) -> dict:
     """Call the model's server (or the cache) and return ``{response, *_tokens, cost, latency_s}``.
 
@@ -227,6 +487,10 @@ def openrouter_request(
     when the reply was fetched (``None`` for an entry cached before latency was
     recorded). ``sample`` (``repeats``) gives the n-th repeat of an identical
     request its own cache entry; sample 0 keeps the plain request key.
+
+    ``params`` are more request-body fields (``top_p``, ``seed``,
+    ``response_format``, ``inference.extra_body``); they are part of the cache
+    key, and leave it unchanged when empty.
 
     The returned dict carries an extra ``from_cache`` flag so callers can skip
     rate-limit sleeps on a cache hit; that flag is never persisted in the cache.
@@ -249,11 +513,24 @@ def openrouter_request(
         "max_tokens": max_tokens,
         "messages": messages,
     }
-    # The key names the full id (`ollama:qwen2.5`), so two servers that both
-    # call a model `qwen2.5` never share entries; for OpenRouter it is the
-    # payload itself. Repeats of one request need their own entries, or every
-    # repeat would replay the first reply. `sample` is never sent to the API.
+    for name, value in (params or {}).items():
+        payload.setdefault(name, value)  # never model / messages / sampling basics
+    # The key names the full id (`ollama:qwen2.5`) and the server's address, so
+    # two servers that both call a model `qwen2.5` — or one provider name that
+    # points at a test and a production gateway — never share entries; for
+    # OpenRouter it is the payload itself. Repeats of one request need their own
+    # entries, or every repeat would replay the first reply. `sample` is never
+    # sent to the API.
     keyed = {**payload, "model": clean_text(model)}
+    if endpoint.local:
+        keyed["base_url"] = _endpoint_url(endpoint)
+    try:  # `validate` rejects these first; httpx would refuse them too
+        json_problem(payload)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(
+            f"the request holds a value that isn't JSON ({exc}): check"
+            " inference.extra_body and inference.response_format"
+        ) from exc
     key = cache.sha256_key({**keyed, "sample": sample} if sample else keyed)
     if use_cache:
         cached = cache.get(key)
@@ -271,8 +548,9 @@ def openrouter_request(
     headers = _endpoint_headers(endpoint)
     label = _label(endpoint)
     if endpoint.local:
-        url = f"{endpoint.base_url}/chat/completions"
+        url = _endpoint_url(endpoint, "chat/completions")
         timeout = endpoint.timeout
+        client = client_for(client, endpoint)
     else:
         url = OPENROUTER_URL
 
@@ -311,9 +589,8 @@ def openrouter_request(
                     what = f"failed to connect ({detail})"
                 else:
                     what = f"failed ({detail})"
-                hint = ""
-                if endpoint.local and isinstance(exc, httpx.ConnectError):
-                    hint = f" — is it running? Start it: {endpoint.start or 'see its docs'}"
+                hint = connect_hint(exc, endpoint) if endpoint.local else ""
+                hint = f" — {hint}" if hint else ""
                 raise RuntimeError(
                     f"{label} request {what} after {attempt + 1} attempt(s){hint}"
                 ) from exc
@@ -345,6 +622,8 @@ def openrouter_request(
 
     # The free-model advice is OpenRouter's; a local server's 429 is its own.
     rate_hint = RATE_LIMIT_HINT if rate_limited and not endpoint.local else ""
+    if endpoint.local and (status in (401, 403) or code in (401, 403)):
+        rate_hint = auth_hint(endpoint)
     if error is not None:
         message = error.get("message") if isinstance(error, dict) else error
         raise RuntimeError(
@@ -531,14 +810,27 @@ def fetch_local_models(client: httpx.Client, endpoint: Endpoint) -> list[str] | 
 
     ``None`` when it answers without a usable list (some servers don't implement
     it). An unreachable server raises ``httpx.TransportError`` for the caller to
-    report. Used by ``run`` to check, before any completion call, that each
-    local server is up and has its models.
+    report, refused credentials :class:`Rejected`, an unset ``${VAR}`` or an
+    unusable ``ca_bundle`` ``RuntimeError``. Used by ``run`` to check, before
+    any completion call, that each local server is up and has its models.
     """
-    response = client.get(
-        url=f"{endpoint.base_url}/models",
+    response = client_for(client, endpoint).get(
+        url=_endpoint_url(endpoint, "models"),
         headers=_endpoint_headers(endpoint),
-        timeout=10,
+        timeout=min(30, endpoint.timeout),
     )
+    if response.status_code in (401, 403, 407):
+        what = (
+            "the proxy wants credentials"
+            if response.status_code == 407
+            else ("it refused the credentials")
+        )
+        hint = (
+            " Set HTTPS_PROXY with them, or add the host to NO_PROXY."
+            if response.status_code == 407
+            else auth_hint(endpoint)
+        )
+        raise Rejected(f"{what} (HTTP {response.status_code}).{hint}")
     try:
         data = response.json().get("data") if response.status_code < 400 else None
     except (ValueError, AttributeError):

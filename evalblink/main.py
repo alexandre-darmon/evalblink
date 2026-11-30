@@ -47,6 +47,11 @@ def load_config(filepath):
     if isinstance(config, dict):
         # `python` scorers are files next to the YAML, like test-case files.
         config["_base_dir"] = os.path.dirname(os.path.abspath(filepath))
+        # So is a provider's `ca_bundle`.
+        block = config.get("providers")
+        for settings in block.values() if isinstance(block, dict) else []:
+            if isinstance(settings, dict) and "ca_bundle" in settings:
+                settings["_base_dir"] = config["_base_dir"]
     return config
 
 
@@ -108,7 +113,7 @@ def _is_text_model(meta) -> bool:
 def _fetch_models(**kwargs):
     """The OpenRouter pricing catalog, exiting cleanly if it can't be fetched."""
     try:
-        with httpx.Client() as client:
+        with openrouter.make_client() as client:
             return openrouter.fetch_models(client, **kwargs)
     except (RuntimeError, httpx.HTTPError) as exc:
         sys.exit(f"Could not fetch the OpenRouter model catalog: {exc}")
@@ -182,8 +187,8 @@ def _filtered(config, args):
 
 
 def _check_local_servers(config, called, console):
-    """Exit before any call when a local server is down, lacks a model, or
-    misses its API key variable.
+    """Exit before any call when a local server is down, rejects the
+    credentials, lacks a model, or misses an environment variable it reads.
 
     Each server is asked once for its model list (``GET /models``); a server
     that doesn't list models is trusted. Ollama's ``llama3.2`` matches its
@@ -198,25 +203,46 @@ def _check_local_servers(config, called, console):
             )
     if not servers:
         return
-    with httpx.Client() as client:
-        for (name, base_url), endpoints in servers.items():
+    # Every unset variable at once, before any request.
+    missing = list(
+        dict.fromkeys(m for group in servers.values() for m in group[0].missing())
+    )
+    if missing:
+        them = "them" if len(missing) > 1 else "it"
+        sys.exit(
+            f"✗  {'; '.join(missing)}. Export {them}, or add {them} to a .env file."
+        )
+    with openrouter.make_client() as client:
+        for (name, _), endpoints in servers.items():
             first = endpoints[0]
-            if first.api_key_env and not (os.getenv(first.api_key_env) or "").strip():
-                sys.exit(
-                    f"✗  {first.api_key_env} is not set — providers.{name} reads"
-                    " its API key from it."
-                )
+            base_url = first.label()
             try:
                 listed = openrouter.fetch_local_models(client, first)
             except httpx.HTTPError as exc:
-                start = f" Start it: {first.start}" if first.start else ""
+                detail = str(exc) or type(exc).__name__
+                hint = openrouter.connect_hint(exc, first)
                 sys.exit(
-                    f"✗  Can't reach {name} at {base_url}"
-                    f" ({type(exc).__name__}).{start}"
+                    f"✗  Can't reach {name} at {base_url} ({detail})."
+                    + (f" {hint[0].upper()}{hint[1:]}." if hint else "")
                 )
-            except RuntimeError as exc:  # e.g. a non-ASCII key
+            except openrouter.Rejected as exc:
+                if first.check_models:
+                    sys.exit(f"✗  {name} at {base_url}: {exc}")
+                console.print(f"⚠  {name} at {base_url}: {exc}", style="yellow")
+                continue
+            except RuntimeError as exc:  # a bad key or URL, an unusable ca_bundle
                 sys.exit(f"✗  {name}: {exc}")
-            if listed is None or not first.check_models:
+            if listed is None or first.any_model or not first.check_models:
+                if listed is None:
+                    note = "doesn't list its models"
+                elif first.any_model:
+                    note = "serves the model it loaded"
+                else:
+                    note = "check_models: false"
+                console.print(
+                    f"·  {name} at {base_url} answers ({note}): model names not checked",
+                    style="dim",
+                )
                 continue
             for endpoint in endpoints:
                 if endpoint.model in listed or f"{endpoint.model}:latest" in listed:
@@ -700,7 +726,7 @@ def cmd_init(args):
     console = reporter.make_console()
 
     try:
-        with httpx.Client() as client:
+        with openrouter.make_client() as client:
             models_meta = openrouter.fetch_models(client, use_cache=True)
     except (RuntimeError, httpx.HTTPError) as exc:
         console.print(
@@ -899,13 +925,19 @@ YAML CONFIG KEYS
   models                        list of model IDs (required): OpenRouter ones, or
                                 provider:model for a local server — ollama:llama3.2,
                                 lmstudio:…, llamacpp:…, vllm:…
-  providers                     {name: {base_url, api_key_env, concurrency, timeout}}:
-                                move a built-in server or add an OpenAI-compatible one
+  providers                     {name: {base_url, api_key_env, api_key_header,
+                                api_key_prefix, headers, ca_bundle, check_models,
+                                concurrency, timeout}}: move a built-in server or add
+                                an OpenAI-compatible one (a company gateway); ${VAR}
+                                reads the environment
   prompts[].id                  prompt identifier             (required)
   prompts[].template            Jinja2 — use {{ var }}        (required)
   prompts[].system              optional system message
   inference.temperature         default: 0
   inference.max_tokens          default: 100
+  inference.top_p / seed        sent as is to candidate calls
+  inference.response_format     json_object, or {type: json_schema, json_schema: …}
+  inference.extra_body          more request-body fields for candidate calls
   variables                     global key/value pairs injected into templates
   quality_threshold             CI gate 0–100; exit 1 if the best score (unscored
                                 cases counted as failures) is below
@@ -1295,6 +1327,8 @@ def main(argv=None):
         os._exit(130)
     except EOFError:  # `init` with stdin closed
         sys.exit("\nNo input — aborted.")
+    except openrouter.ClientSetupError as exc:  # a proxy URL httpx can't parse
+        sys.exit(f"✗  {exc}")
 
 
 if __name__ == "__main__":

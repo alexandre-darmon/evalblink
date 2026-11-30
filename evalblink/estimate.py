@@ -35,7 +35,7 @@ def _price(models_meta, model, missing):
     """Pricing for ``model``; records a miss (and returns zeros) when unknown —
     absent from the catalog, or priced ``None`` there (``openrouter`` maps a
     negative / non-numeric catalog price to ``None``)."""
-    if providers.is_local(model):  # runs on your own hardware
+    if providers.is_local(model):  # your own server or gateway: no price
         return 0.0, 0.0
     meta = models_meta.get(model)
     if meta is None or meta.get("prompt") is None or meta.get("completion") is None:

@@ -43,6 +43,8 @@ evalblink = "evalblink.main:main"
 
 [project.optional-dependencies]
 dev = ["ruff~=0.17.3", "pytest>=8.0"]
+# `ca_bundle: system`: verify a provider against the OS trust store.
+truststore = ["truststore>=0.9"]
 
 [tool.setuptools.dynamic]
 version = { attr = "evalblink.__version__" }

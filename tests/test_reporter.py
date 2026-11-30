@@ -238,3 +238,15 @@ def test_comparison_notes_pipeline_error_counts():
 def test_comparison_row_note_and_style(row, note, style):
     row = {"present_in": "both", "score_delta": None, **row}
     assert reporter._comparison_note_and_style(row) == (note, style)
+
+
+def test_the_tag_table_only_shows_with_tags(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    config = {"name": "Tags", "inference": {"temperature": 0, "max_tokens": 50}}
+    write(config, _results(), "a")
+    assert "QUALITY BY TAG" in capsys.readouterr().out
+    untagged = _results()
+    for case in untagged[0]["test_cases"]:
+        del case["tags"]
+    write(config, untagged, "b")
+    assert "QUALITY BY TAG" not in capsys.readouterr().out
