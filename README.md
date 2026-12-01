@@ -239,7 +239,7 @@ ollama pull llama3.2
 evalblink run benchmarks/local_models.yaml
 ```
 
-Details: [Local and self-hosted models](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#local-and-self-hosted-models).
+Details: [Local and self-hosted models](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#local-and-self-hosted-models); a company gateway: [Company LLM gateways](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#company-llm-gateways) and `benchmarks/llmaas_labeling.yaml`.
 
 ---
 

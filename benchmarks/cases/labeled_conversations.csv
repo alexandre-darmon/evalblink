@@ -1,0 +1,21 @@
+id,conversation,expected_output,tags
+conv_001,"Customer: I can't log in since yesterday, it says my password is wrong.
+Agent: Did you try the reset link?
+Customer: Yes, I never get the email.",account_access,account_access;easy
+conv_002,"Customer: I was charged twice for my October invoice.
+Agent: I can see two payments, let me check.",billing,billing;easy
+conv_003,"Customer: My parcel was due on Monday and the tracking hasn't moved.
+Agent: Can you give me the order number?",delivery,delivery;easy
+conv_004,"Customer: I'd like to end my subscription at the end of the month.
+Agent: May I ask why you want to leave?",cancellation,cancellation;easy
+conv_005,"Customer: Do you have this jacket in a size M?
+Agent: Let me check the stock.",other,other;easy
+conv_006,"Customer: The parcel never arrived and I was still charged for it.
+Agent: Sorry about that.
+Customer: I just want my money back.",billing,billing;delivery;edge_case
+conv_007,"Customer: I can't log in to cancel my subscription.
+Agent: Which email address do you use?
+Customer: Never mind, just close the account.",cancellation,cancellation;account_access;edge_case
+conv_008,"Customer: Hello?
+Agent: Hello, how can I help?
+Customer: Sorry, wrong chat.",other,other;edge_case

@@ -421,6 +421,8 @@ inference:
 - **Request parameters** for candidate calls: `inference.response_format` (`json_object`, or a `json_schema`), `top_p`, `seed`, and any other body field in `inference.extra_body`, which must be plain JSON (quote a date). They are part of the cache key. The judge keeps its own request.
 - **Cost** reads $0 unless the gateway reports a cost in `usage` (LiteLLM does), used as is; `--dry-run` counts gateway models at $0. **Retries** are the usual ones (408, 429, 502, 503, 504, timeouts and connection failures); a 500 is not retried. A setting left empty (`base_url:` with no value) counts as absent and keeps the built-in default.
 
+Example: [`benchmarks/llmaas_labeling.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/llmaas_labeling.yaml) labels support conversations on a gateway, two prompts × two models, test cases from a CSV.
+
 ## Latency
 
 Every candidate call's latency is recorded: the wall time of the attempt that returned the reply, from sending the request to parsing the answer, in seconds. Retries, backoff waits and judge calls are left out, so a rate-limited first attempt doesn't inflate it.
