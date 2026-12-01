@@ -28,7 +28,7 @@ prompts:
        Conversation: {{ conversation }}
 
 models:
-  - "cohere/north-mini-code:free"
+  - "particle-ai/particle-1:free"
 
 variables:
   use_cases: "Translate content, Analyze content, Summarize content, Generate new ideas, Write content, Generate simple code, Other"

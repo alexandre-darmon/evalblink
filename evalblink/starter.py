@@ -13,7 +13,7 @@ import yaml
 
 # Free defaults, also used by the shipped benchmarks (the weekly models check
 # covers them through tests/test_models_live.py).
-DEFAULT_MODEL = "cohere/north-mini-code:free"
+DEFAULT_MODEL = "particle-ai/particle-1:free"
 JUDGE_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 # Suggested, never preselected: no free-tier rate limits for a few cents.
 PAID_MODEL = "openai/gpt-oss-20b"

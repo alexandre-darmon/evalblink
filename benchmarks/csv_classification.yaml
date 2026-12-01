@@ -17,7 +17,7 @@ prompts:
       Conversation: {{ conversation }}
 
 models:
-  - "cohere/north-mini-code:free"
+  - "particle-ai/particle-1:free"
 
 variables:
   labels: "order_issue, billing, product_question, other"

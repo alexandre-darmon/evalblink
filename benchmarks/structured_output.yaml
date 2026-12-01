@@ -20,7 +20,7 @@ prompts:
     template: "Ticket: {{ ticket }}"
 
 models:
-  - "cohere/north-mini-code:free"
+  - "particle-ai/particle-1:free"
 
 variables:
   labels: "billing, order_issue, product_question, other"
