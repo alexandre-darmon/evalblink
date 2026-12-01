@@ -4,6 +4,8 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-01
+
 ### Added
 - **Latency.** Every candidate call's latency is measured: the wall time of the attempt that returned the reply, without retries, backoff or judge calls. It shows on each progress line (`pass  0.62s`), as p50 in the results table, p50 and p95 in the Markdown report, per case and per combo in the JSON (`latency_s`, `latency_p50_s`, `latency_p95_s`, `latency_mean_s`), as a **Fastest** line in the recommendation, and as a `p50 latency Δ` column in `compare`. A cached reply keeps the latency measured when it was fetched.
 - **Confidence intervals and noise.** Each score comes with its 95 % interval (Wilson, over the number of test cases): `96.0% (87–99)` in the table, `score_ci` in the JSON. The recommendation lists the combos **within noise** of the best one (not distinguishable at 95 %), and `compare` marks quality changes within noise and says how many gains are beyond it.
@@ -90,7 +92,8 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 First release: `run`, `validate`, `compare` (`--detailed`), `report`, `history`, `models`, `init` and `cache`, with exact-match, weighted-match and LLM-as-judge scoring through OpenRouter.
 
-[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/alexandre-darmon/evalblink/compare/v0.1.5...v0.2.0
 [0.1.5]: https://github.com/alexandre-darmon/evalblink/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/alexandre-darmon/evalblink/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/alexandre-darmon/evalblink/compare/v0.1.2...v0.1.3

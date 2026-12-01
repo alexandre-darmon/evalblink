@@ -61,6 +61,7 @@ Tools like PromptFoo pioneered structured LLM evaluation but were built for Java
 - Write a commented starter benchmark from three questions via `evalblink init`
 - Run in GitHub Actions with the repository's own composite action (`action.yml`): gate, regression check, report in the job summary
 - Benchmark local and self-hosted models next to OpenRouter ones: `provider:model` ids (`ollama:llama3.2`) for Ollama, LM Studio, llama.cpp, vLLM or any OpenAI-compatible server (`providers:` block), so test data never leaves the machine and no OpenRouter key is needed. Cost reads $0; latency is the local inference time, one request at a time per server by default; `run` checks each server and model before the first call
+- Benchmark on a company LLM gateway (an internal "LLM as a service", LiteLLM, Azure OpenAI behind a proxy) as a provider: its own key header, extra headers, a company CA bundle, `${VAR}` settings read from the environment
 
 ### `[V1.1 — planned]`
 
@@ -82,7 +83,6 @@ Tools like PromptFoo pioneered structured LLM evaluation but were built for Java
 ## 4. Out of Scope (V1)
 
 - Web UI / dashboard (→ V2)
-- Local models and custom providers (→ V1.1: every call goes through OpenRouter today)
 - Red teaming or adversarial testing
 - Real-time guardrails or production monitoring
 - Authentication or multi-user support
