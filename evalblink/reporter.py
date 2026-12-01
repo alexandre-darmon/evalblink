@@ -263,7 +263,8 @@ def _print_insights(summary, console: Console) -> None:
             warn,
             style=style,
         )
-    console.print(tags)
+    if summary["tag_breakdown"]:  # no tags: no empty table
+        console.print(tags)
 
     console.print("\nRECOMMENDATION", style="bold")
     console.print(
@@ -402,7 +403,7 @@ def render_estimate(est, console: Console | None = None) -> None:
     )
     if est.get("local_models"):
         console.print(
-            f"Local models cost $0 here (your own hardware):"
+            f"Local and self-hosted models count $0 here (no OpenRouter price):"
             f" {', '.join(est['local_models'])}.",
             style="dim",
             soft_wrap=True,

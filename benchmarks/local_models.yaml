@@ -26,7 +26,7 @@ models:
 #     concurrency: 2              # requests at a time (default 1: no queueing in the latency)
 #     timeout: 900                # seconds per request (default 600)
 #   lab:                          # then models: ["lab:qwen2.5-7b"]
-#     base_url: "http://10.0.0.5:8000/v1"
+#     base_url: "https://vllm.lab.example/v1"
 #     api_key_env: "LAB_API_KEY"  # sent as a Bearer token, read from this variable
 
 inference:

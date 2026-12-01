@@ -1,0 +1,63 @@
+# benchmarks/llmaas_labeling.yaml — label support conversations on a company
+# LLM gateway (an internal "LLM as a service", LiteLLM, Azure OpenAI behind a
+# proxy). Nothing goes to openrouter.ai and no OpenRouter key is needed.
+#
+#   # .env (or the environment) — the YAML holds no secret
+#   LLMAAS_URL=https://llmaas.example.com/v1   # the API root, before /chat/completions
+#   LLMAAS_API_KEY=...
+#
+#   evalblink validate benchmarks/llmaas_labeling.yaml
+#   evalblink run benchmarks/llmaas_labeling.yaml
+#
+# Before the first call, `run` checks the gateway (GET /models): an unknown
+# model name stops the run and lists the names the gateway serves.
+# Reference: docs/reference.md#company-llm-gateways
+name: "Conversation Labeling (company gateway)"
+
+providers:
+  llmaas:
+    base_url: "${LLMAAS_URL}"
+    api_key_env: LLMAAS_API_KEY        # the variable's name, never the key
+    # api_key_header: X-API-Key        # if the key doesn't go in "Authorization: Bearer"
+    # api_key_prefix: ""
+    # headers: {X-App-Id: "${LLMAAS_APP_ID}"}
+    # ca_bundle: certs/company-ca.pem  # company CA (PEM), or `system` (pip install "evalblink[truststore]")
+    # check_models: false              # if the gateway's /models list is incomplete
+
+concurrency: 4                         # requests at a time, against the gateway's rate limit
+
+models:                                # `llmaas:` + the gateway's model names
+  - "llmaas:mistral-large"
+  - "llmaas:llama-3.3-70b"
+
+inference:
+  temperature: 0
+  max_tokens: 1024                     # headroom for reasoning models; the label is short
+
+variables:
+  labels: "account_access, billing, delivery, cancellation, other"
+
+prompts:
+  - id: "v1"
+    template: |
+      Label this customer support conversation.
+      Return only one label from this list, nothing else: {{ labels }}.
+
+      Conversation:
+      {{ conversation }}
+  - id: "v2"
+    system: "You label customer support conversations for routing."
+    template: |
+      Labels: {{ labels }}.
+      Pick the label for what the customer needs in the end, not every topic
+      they mention: money back is billing, closing the account is cancellation.
+      Answer with the label only: no punctuation, no explanation.
+
+      Conversation:
+      {{ conversation }}
+
+quality_threshold: 80                  # `run` exits 1 if the best combo scores below 80 %
+
+test_cases:
+  file: cases/labeled_conversations.csv  # id, conversation, expected_output, tags (;-separated)
+  evaluation: exact_match                # case-insensitive comparison with the label

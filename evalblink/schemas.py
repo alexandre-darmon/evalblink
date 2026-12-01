@@ -48,6 +48,11 @@ DEFAULT_JUDGE_MAX_TOKENS = 4096
 class InferenceConfig(TypedDict, total=False):
     temperature: float
     max_tokens: int
+    # Sent as is in each candidate call's body (never the judge's).
+    top_p: float
+    seed: int
+    response_format: str | dict  # "json_object", or {type: json_schema, json_schema}
+    extra_body: dict  # more body fields; not model / messages / the keys above
 
 
 class EvaluationParam(TypedDict, total=False):
@@ -84,8 +89,23 @@ class TestCase(TypedDict, total=False):
     tags: list[str]
 
 
+class ProviderConfig(TypedDict, total=False):
+    """One ``providers:`` entry. Text settings may read ``${VAR}``."""
+
+    base_url: str  # the API root, e.g. https://gateway/v1
+    api_key_env: str  # the variable holding the key
+    api_key_header: str  # default Authorization
+    api_key_prefix: str  # default "Bearer" in Authorization, none elsewhere
+    headers: dict[str, str]  # sent with every request
+    ca_bundle: str  # a PEM file (relative to the YAML) or "system"
+    check_models: bool  # default true: `run` checks GET /models lists each model
+    concurrency: int  # default 1 for a built-in server, the run's for others
+    timeout: float  # seconds per request (default 600)
+
+
 class BenchmarkConfig(TypedDict, total=False):
     name: str
+    providers: dict[str, ProviderConfig]
     inference: InferenceConfig
     evaluation: EvaluationConfig
     prompts: list[Prompt]

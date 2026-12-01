@@ -60,8 +60,63 @@ def _sub(*pairs):
     return text
 
 
+# Configs that validate but whose `run` stops in the preflight (an unset ${VAR}).
+PREFLIGHT_STOPS = {"gw_unset_var"}
+
+
+def _gateway(settings):
+    """BASE with its first model on a gateway provider set by ``settings``."""
+    return _sub(
+        (
+            "models: [vendor/a, other/b]",
+            f"models: [gw:a, other/b]\nproviders:\n  gw: {settings}",
+        )
+    )
+
+
+def _inference(extra):
+    return _sub(
+        (
+            "inference: {temperature: 0, max_tokens: 300}",
+            f"inference: {{temperature: 0, max_tokens: 300, {extra}}}",
+        )
+    )
+
+
 CONFIGS = {
     "base": BASE,
+    # A company gateway: good, malformed and hostile provider settings.
+    "gw_ok": _gateway("{base_url: 'https://gw.example/v1', headers: {X-App: evals}}"),
+    "gw_query": _gateway("{base_url: 'https://gw.example/v1?api-version=2024-10'}"),
+    "gw_unset_var": _gateway("{base_url: '${NOCRASH_UNSET_URL}/v1'}"),
+    "gw_ipv6_bad": _gateway("{base_url: 'http://[::1/v1'}"),
+    "gw_bracket_name": _gateway("{base_url: 'http://[gw]/v1'}"),
+    "gw_bad_port": _gateway("{base_url: 'http://gw:8o80/v1'}"),
+    "gw_port_range": _gateway("{base_url: 'http://127.0.0.1:99999/v1'}"),
+    "gw_full_path": _gateway("{base_url: 'https://gw/v1/chat/completions'}"),
+    "gw_headers": _gateway(
+        "{base_url: 'https://gw/v1', headers: {1: x, X: [1], X-A: \"a\\nb\", Host: h}}"
+    ),
+    "gw_header_list": _gateway("{base_url: 'https://gw/v1', headers: [1]}"),
+    "gw_odd_types": _gateway(
+        "{base_url: 'https://gw/v1', ca_bundle: [1], api_key_header: [1],"
+        " api_key_prefix: {a: 1}, check_models: 'yes', concurrency: 500}"
+    ),
+    "rf_type_list": _inference("response_format: {type: []}"),
+    "rf_type_map": _inference("response_format: {type: {a: 1}}"),
+    "rf_schema_int": _inference(
+        "response_format: {type: json_schema, json_schema: {name: n, schema: {$schema: 5}}}"
+    ),
+    "rf_schema_list": _inference(
+        "response_format: {type: json_schema, json_schema: {name: n, schema: {$schema: [1]}}}"
+    ),
+    "extra_date": _inference("extra_body: {d: 2024-01-01}"),
+    "extra_nan": _inference("extra_body: {x: .nan}"),
+    "extra_keys": _inference("extra_body: {1: x, stream: true}"),
+    "top_p_nan": _inference("top_p: .nan, seed: true"),
+    "params_ok": _inference(
+        "top_p: 0.9, seed: 7, response_format: json_object, extra_body: {top_k: 5}"
+    ),
     # Rich markup in every user string that reaches the terminal.
     "markup": _sub(
         ("name: NoCrash", 'name: "[bold]v2 [/x]"'),
@@ -486,7 +541,11 @@ def test_validate_and_run_every_config(cli, tmp_path):
     for label in CONFIGS:
         path = _write_config(tmp_path, label)
         code = cli(["validate", path], f"validate {label}")
-        if code == 0:
+        if code == 0 and label in PREFLIGHT_STOPS:
+            # Valid, but the run's preflight stops before any call.
+            valid.append(label)
+            assert cli(["run", path], f"run {label}") not in (0, None), label
+        elif code == 0:
             valid.append(label)
             cli.serve([RESPONSES["ok_label"]])
             _run_and_check_record(cli, tmp_path, path, label, ["--no-cache"])
@@ -499,6 +558,14 @@ def test_validate_and_run_every_config(cli, tmp_path):
             assert cli(["run", path], f"run {label}") not in (0, None), label
     # The corpus must keep exercising both sides.
     assert {"base", "markup", "surrogates", "name_punct", "judge_ref_big"} <= set(valid)
+    assert {"gw_ok", "gw_query", "gw_unset_var", "params_ok"} <= set(valid)
+    for label in CONFIGS:
+        if label.startswith(("gw_", "rf_", "extra_", "top_p")) and label not in (
+            "gw_ok",
+            "gw_query",
+            "gw_unset_var",
+        ):
+            assert label not in valid, label
     assert "judge_model_int" not in valid and "max_tokens_float" not in valid
 
 

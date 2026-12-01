@@ -32,7 +32,7 @@ from .evaluator import (
     python_score,
     weighted_match,
 )
-from .openrouter import CANCELLED, openrouter_request
+from .openrouter import CANCELLED, close_clients, make_client, openrouter_request
 from .schemas import DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE, ERROR_LABELS
 
 # Templates come from user-supplied YAML: parse (validator) and render them in a
@@ -44,6 +44,27 @@ JINJA_ENV = SandboxedEnvironment()
 def _compile(source: str):
     """One compile per distinct template (validate renders every prompt × case)."""
     return JINJA_ENV.from_string(source)
+
+
+# `inference` keys sent as is in the body of each candidate call.
+PASSED_PARAMS = ("top_p", "seed")
+
+
+def request_params(inference: dict) -> dict:
+    """The request-body fields ``inference`` adds to each candidate call:
+    ``top_p``, ``seed``, ``response_format`` (``json_object`` is short for
+    ``{type: json_object}``) and the ``extra_body`` fields. Empty without them,
+    so the request — and its cache key — is unchanged. The judge keeps its own."""
+    params = dict(inference.get("extra_body") or {})
+    for name in PASSED_PARAMS:
+        if inference.get(name) is not None:
+            params[name] = inference[name]
+    response_format = inference.get("response_format")
+    if isinstance(response_format, str):
+        response_format = {"type": response_format}
+    if response_format is not None:
+        params["response_format"] = response_format
+    return params
 
 
 def render_template(prompt, variables, test_case):
@@ -144,6 +165,7 @@ def _evaluate_case(
             use_cache=use_cache,
             sample=sample or 0,
             providers_config=config.get("providers"),
+            params=request_params(inference),
         )
     except (RuntimeError, httpx.HTTPError) as exc:
         # Candidate API failed after retries — a pipeline failure, not a real
@@ -272,13 +294,16 @@ def _evaluate_case(
     return _sampled(sample, result)
 
 
-def _local_limits(config) -> str:
-    """`` (ollama: 1 at a time)`` when local servers cap their own requests."""
+def _local_limits(config, run_limit: int = 5) -> str:
+    """`` (ollama: 1 at a time)`` when local servers cap their own requests —
+    below ``run_limit``, the run's own cap, which bounds them too."""
     limits = {}
     for model in providers.called_models(config):
         if providers.is_local(model):
             endpoint = providers.resolve(model, config.get("providers"))
-            limits[endpoint.provider] = endpoint.concurrency
+            # None: a provider you add shares the run's cap.
+            if endpoint.concurrency is not None and endpoint.concurrency < run_limit:
+                limits[endpoint.provider] = endpoint.concurrency
     if not limits:
         return ""
     return " (" + ", ".join(f"{p}: {n} at a time" for p, n in limits.items()) + ")"
@@ -330,7 +355,7 @@ def run(config, verbose=False, use_cache=True):
         shape.append(f"{repeats} repeats")
     _diag(
         f"Running {_plural(len(tasks), 'case')} ({' × '.join(shape)}),"
-        f" {concurrency} at a time{_local_limits(config)}"
+        f" {concurrency} at a time{_local_limits(config, concurrency)}"
     )
 
     lock = threading.Lock()
@@ -348,7 +373,7 @@ def run(config, verbose=False, use_cache=True):
     CANCELLED.clear()
     # Not a `with`: its exit would wait for in-flight calls, even after Ctrl-C.
     executor = ThreadPoolExecutor(max_workers=concurrency)
-    with httpx.Client() as client:
+    with make_client() as client:
         futures = [
             executor.submit(
                 _run_case,
@@ -376,6 +401,7 @@ def run(config, verbose=False, use_cache=True):
             executor.shutdown(wait=False, cancel_futures=True)
             raise
         executor.shutdown()
+    close_clients()  # the clients of providers with their own ca_bundle
 
     # Re-group by (model, prompt_id), maintaining config order within each group.
     groups: dict = defaultdict(list)

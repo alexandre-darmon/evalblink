@@ -392,7 +392,10 @@ def test_a_local_only_dry_run_is_offline_and_free(monkeypatch, capsys):
         main.main()
     assert exc.value.code == 0
     out = capsys.readouterr().out
-    assert "Local models cost $0 here (your own hardware): ollama:llama3.2." in out
+    assert (
+        "Local and self-hosted models count $0 here (no OpenRouter price):"
+        " ollama:llama3.2." in out
+    )
 
 
 def test_estimate_prices_local_models_at_zero():

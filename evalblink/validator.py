@@ -7,8 +7,11 @@ its function exists (each file once per process).
 from __future__ import annotations
 
 import difflib
+import importlib.util
 import json
+import os
 import re
+from urllib.parse import urlsplit, urlunsplit
 
 import jinja2
 import jinja2.meta
@@ -16,7 +19,8 @@ import jinja2.meta
 from . import providers
 from .evaluator import TEXT_CHECKS, ScorerError, load_scorer, plain_text, schema_problem
 from .openrouter import is_number as _is_number
-from .runner import JINJA_ENV, render_template
+from .openrouter import json_problem
+from .runner import JINJA_ENV, render_template, request_params
 from .schemas import DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE
 
 KNOWN_EVAL_TYPES = {
@@ -57,7 +61,14 @@ KNOWN_KEYS = {
         "providers",
     },
     "providers.*": providers.KEYS,
-    "inference": {"temperature", "max_tokens"},
+    "inference": {
+        "temperature",
+        "max_tokens",
+        "top_p",
+        "seed",
+        "response_format",
+        "extra_body",
+    },
     "evaluation": {
         "judge_model",
         "judge_threshold",
@@ -171,7 +182,278 @@ def _provider_problem(model: str, config: dict) -> str | None:
     )
 
 
-def _check_providers(config: dict, errors: list[str]) -> None:
+# Request-body fields `inference.extra_body` may not set, and why.
+_RESERVED_BODY = {
+    "model": "set from `models`",
+    "messages": "built from the prompt",
+    "temperature": "use inference.temperature",
+    "max_tokens": "use inference.max_tokens",
+    "top_p": "use inference.top_p",
+    "seed": "use inference.seed",
+    "response_format": "use inference.response_format",
+    "stream": "streamed replies are not supported",
+}
+# Headers httpx sets from the request itself.
+_RESERVED_HEADERS = {"content-type", "content-length", "host", "transfer-encoding"}
+# The end of a full endpoint URL pasted as `base_url`.
+_ENDPOINT_PATH = re.compile(r"/(chat/completions|completions|models)/*$")
+_RESPONSE_FORMATS = {"text", "json_object", "json_schema"}
+
+
+def _check_inference(inference: dict, errors: list[str]) -> None:
+    """``top_p``, ``seed``, ``response_format`` and ``extra_body``."""
+    before = len(errors)
+    top_p = inference.get("top_p")
+    if top_p is not None and not (_is_number(top_p) and 0 <= top_p <= 1):
+        errors.append(f"inference.top_p must be a number from 0 to 1 (got {top_p!r})")
+    seed = inference.get("seed")
+    if seed is not None and not (_is_number(seed) and isinstance(seed, int)):
+        errors.append(f"inference.seed must be a whole number (got {seed!r})")
+    fmt = inference.get("response_format")
+    if isinstance(fmt, str):
+        if fmt not in ("text", "json_object"):
+            errors.append(
+                "inference.response_format must be text, json_object, or a mapping"
+                f" like {{type: json_schema, json_schema: {{name, schema}}}} (got {fmt!r})"
+            )
+    elif isinstance(fmt, dict):
+        kind = fmt.get("type")
+        if not isinstance(kind, str) or kind not in _RESPONSE_FORMATS:
+            errors.append(
+                "inference.response_format.type must be one of"
+                f" {', '.join(sorted(_RESPONSE_FORMATS))} (got {kind!r})"
+            )
+        elif kind == "json_schema":
+            spec = fmt.get("json_schema")
+            if not isinstance(spec, dict):
+                errors.append(
+                    "inference.response_format.json_schema must be a mapping with"
+                    " `name` and `schema`"
+                )
+            else:
+                if not isinstance(spec.get("name"), str) or not spec["name"]:
+                    errors.append(
+                        "inference.response_format.json_schema.name must be a"
+                        " non-empty string"
+                    )
+                schema = spec.get("schema")
+                problem = (
+                    schema_problem(schema)
+                    if isinstance(schema, dict)
+                    else "it must be a mapping"
+                )
+                if problem:
+                    errors.append(
+                        "inference.response_format.json_schema.schema is not a"
+                        f" valid JSON Schema: {problem}"
+                    )
+    elif fmt is not None:
+        errors.append(
+            "inference.response_format must be text, json_object, or a mapping"
+            f" (got {fmt!r})"
+        )
+    extra = inference.get("extra_body")
+    if extra is not None and not isinstance(extra, dict):
+        errors.append(
+            f"inference.extra_body must be a mapping of request fields (got {extra!r})"
+        )
+    for key in extra if isinstance(extra, dict) else []:
+        if not isinstance(key, str):
+            errors.append(
+                f"inference.extra_body: field names are strings (got {key!r})"
+            )
+        elif key in _RESERVED_BODY:
+            errors.append(f"inference.extra_body.{key}: {_RESERVED_BODY[key]}")
+    if len(errors) == before:
+        # The body is sent as JSON: a YAML date or .nan would fail every call.
+        try:
+            json_problem(request_params(inference))
+        except (TypeError, ValueError, RecursionError) as exc:
+            errors.append(
+                "inference.extra_body / response_format must hold plain JSON"
+                " values — quote dates, use finite numbers, text keys only"
+                f" ({type(exc).__name__}: {str(exc)[:120]})"
+            )
+
+
+def _url_problem(base_url) -> str | None:
+    """Why ``base_url`` (expanded when its variables are set) can't be one."""
+    if not isinstance(base_url, str):
+        return "not text"
+    url = _probe(base_url)
+    if url is None:  # only the run knows a ${VAR} that is unset here
+        return None
+    problem = providers.url_problem(url.rstrip("/"))
+    if problem and url != base_url:
+        problem += " once its ${VAR} are expanded"
+    return problem
+
+
+def _probe(text: str) -> str | None:
+    """``text`` with its ``${VAR}`` expanded from the environment, or ``None``
+    when one is unset (then only the run can check it)."""
+    try:
+        return providers.expand(text, "")
+    except providers.ProviderError:
+        return None
+
+
+def _bare_vars(where: str, text, warnings: list[str]) -> None:
+    """Warn on ``$VAR`` written without braces, which is sent as is."""
+    if isinstance(text, str):
+        bare = re.findall(
+            r"(?<!\$)\$([A-Za-z_][A-Za-z0-9_]*)", providers.VAR.sub("", text)
+        )
+        if bare:
+            warnings.append(
+                f"{where} has ${bare[0]}, which is sent as is: write ${{{bare[0]}}}"
+                " to read the environment variable"
+            )
+
+
+def _check_gateway(where: str, settings: dict, config: dict, errors, warnings) -> None:
+    """The keys for a server behind auth or a company CA: ``api_key_header``,
+    ``api_key_prefix``, ``headers``, ``ca_bundle``, ``check_models``; and the
+    usual ``base_url`` mistakes."""
+    base_url = settings.get("base_url")
+    if isinstance(base_url, str):
+        _bare_vars(f"{where}.base_url", base_url, warnings)
+    url = _probe(base_url) if isinstance(base_url, str) else None
+    if url is not None and not _url_problem(base_url):
+        parts = urlsplit(url)
+        match = _ENDPOINT_PATH.search(parts.path)
+        if match:
+            root = urlunsplit(
+                parts._replace(path=parts.path[: match.start()].rstrip("/"))
+            )
+            # A URL read from ${VAR} may hold a secret: name the fix, not the URL.
+            fix = (
+                f": {providers.shown_url(root)}"
+                if url == base_url
+                else f" — remove /{match.group(1)} from the end"
+            )
+            errors.append(
+                f"{where}.base_url is the API root, without"
+                f" /{match.group(1)}{fix} (evalblink adds the path)"
+            )
+        authorization = (
+            settings.get("api_key_env")
+            and str(settings.get("api_key_header") or "Authorization").lower()
+            == "authorization"
+        ) or any(
+            str(h).lower() == "authorization"
+            for h in (
+                settings.get("headers") or {}
+                if isinstance(settings.get("headers"), dict)
+                else {}
+            )
+        )
+        if (parts.username or parts.password) and authorization:
+            errors.append(
+                f"{where}: a user:password in base_url is sent as Basic auth in"
+                " Authorization, and replaces the key or header you set there —"
+                " keep one (api_key_header: X-API-Key moves the key elsewhere)"
+            )
+        sends_secrets = (
+            settings.get("api_key_env")
+            or settings.get("headers")
+            or parts.username
+            or parts.password
+        )
+        if (
+            parts.scheme.lower() == "http"
+            and sends_secrets
+            and not providers.is_loopback(url)
+        ):
+            warnings.append(
+                f"{where}.base_url is plain http: the credentials, headers and"
+                " prompts cross the network unencrypted. Use https if the"
+                " server has it"
+            )
+    has_key = bool(settings.get("api_key_env"))
+    header = settings.get("api_key_header")
+    if header is not None and not (
+        isinstance(header, str) and providers.HEADER_NAME.match(header)
+    ):
+        errors.append(
+            f"{where}.api_key_header must be an HTTP header name like X-API-Key"
+            f" (got {header!r})"
+        )
+        header = None
+    prefix = settings.get("api_key_prefix")
+    if prefix is not None and not (
+        isinstance(prefix, str)
+        and prefix.isascii()
+        and not providers.has_control(prefix.strip())
+    ):
+        errors.append(
+            f'{where}.api_key_prefix must be one line of text like Bearer, or ""'
+            f" for none (got {prefix!r})"
+        )
+    for key in ("api_key_header", "api_key_prefix"):
+        if settings.get(key) is not None and not has_key:
+            warnings.append(f"{where}.{key} has no effect without api_key_env")
+    key_header = (header or "Authorization").lower() if has_key else None
+    headers = settings.get("headers")
+    if headers is not None and not isinstance(headers, dict):
+        errors.append(
+            f"{where}.headers must be a mapping of header name → value"
+            f" (got {headers!r})"
+        )
+        headers = {}
+    for name, value in (headers or {}).items():
+        at = f"{where}.headers.{name}"
+        if not (isinstance(name, str) and providers.HEADER_NAME.match(name)):
+            errors.append(f"{where}.headers: {name!r} is not an HTTP header name")
+            continue
+        if name.lower() in _RESERVED_HEADERS:
+            errors.append(f"{at}: evalblink sets {name} itself")
+        elif name.lower() == key_header:
+            errors.append(
+                f"{at}: api_key_env already sends the key in {name} — keep one"
+            )
+        if not isinstance(value, str):
+            errors.append(
+                f'{at} must be text — quote it, e.g. "{value}" (got {value!r})'
+            )
+            continue
+        _bare_vars(at, value, warnings)
+        if not value.isascii():
+            errors.append(f"{at} contains a non-ASCII character")
+        elif providers.has_control(value.strip()):
+            errors.append(
+                f"{at} has a line break or control character inside it: write"
+                " the value on one line"
+            )
+    ca = settings.get("ca_bundle")
+    if ca is not None:
+        if not (isinstance(ca, str) and ca.strip()):
+            errors.append(
+                f"{where}.ca_bundle must be the path of a PEM file, or system"
+                f" (got {ca!r})"
+            )
+        elif ca == providers.SYSTEM_CA:
+            if importlib.util.find_spec("truststore") is None:
+                warnings.append(
+                    f"{where}.ca_bundle: system needs the truststore package:"
+                    ' pip install "evalblink[truststore]"'
+                )
+        else:
+            _bare_vars(f"{where}.ca_bundle", ca, warnings)
+            path = _probe(ca)
+            if path is not None:
+                base = settings.get("_base_dir") or config.get("_base_dir") or ""
+                full = os.path.join(base, os.path.expanduser(path))
+                if not os.path.isfile(full):
+                    errors.append(f"{where}.ca_bundle: no file at {full}")
+    check_models = settings.get("check_models")
+    if check_models is not None and not isinstance(check_models, bool):
+        errors.append(
+            f"{where}.check_models must be true or false (got {check_models!r})"
+        )
+
+
+def _check_providers(config: dict, errors: list[str], warnings: list[str]) -> None:
     """The ``providers:`` block, and every model's provider prefix."""
     block = config.get("providers")
     if block is not None and not isinstance(block, dict):
@@ -203,20 +485,47 @@ def _check_providers(config: dict, errors: list[str]) -> None:
             errors.append(
                 f"{where}: base_url is required, e.g. http://localhost:8000/v1"
             )
-        elif base_url is not None and not (
-            isinstance(base_url, str) and re.match(r"^https?://[^/\s]+", base_url)
-        ):
-            errors.append(
-                f"{where}.base_url must be an http(s) URL like"
-                f" http://localhost:11434/v1 (got {base_url!r})"
-            )
+        elif base_url is not None:
+            problem = _url_problem(base_url)
+            if problem:
+                shown = (
+                    providers.shown_url(base_url)
+                    if isinstance(base_url, str)
+                    else base_url
+                )
+                errors.append(
+                    f"{where}.base_url must be an http(s) URL like"
+                    f" http://localhost:11434/v1 (got {shown!r}: {problem})"
+                )
         key_env = settings.get("api_key_env")
-        if key_env is not None and not (isinstance(key_env, str) and key_env.strip()):
+        if key_env is not None and not (
+            isinstance(key_env, str)
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key_env)
+        ):
+            # Never echo it: it may be the key itself, pasted by mistake.
+            named = re.fullmatch(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", str(key_env))
             errors.append(
-                f"{where}.api_key_env must be the name of an environment variable"
-                f" (got {key_env!r})"
+                f"{where}.api_key_env is the variable's name: write {named.group(1)},"
+                " not ${…}"
+                if named
+                else f"{where}.api_key_env must be the name of an environment"
+                " variable, like LLMAAS_API_KEY — not the key itself"
+                f" (got a {type(key_env).__name__})"
             )
         concurrency = settings.get("concurrency")
+        run_concurrency = config.get("concurrency")
+        if run_concurrency is None:
+            run_concurrency = 5
+        if (
+            isinstance(concurrency, int)
+            and isinstance(run_concurrency, int)
+            and concurrency > run_concurrency
+        ):
+            warnings.append(
+                f"{where}.concurrency ({concurrency}) is above the run's"
+                f" concurrency ({run_concurrency}), which caps it: raise the"
+                " top-level `concurrency` too"
+            )
         if concurrency is not None and not (
             _is_number(concurrency)
             and isinstance(concurrency, int)
@@ -232,6 +541,7 @@ def _check_providers(config: dict, errors: list[str]) -> None:
             errors.append(
                 f"{where}.timeout must be a number of seconds above 0 (got {timeout!r})"
             )
+        _check_gateway(where, settings, config, errors, warnings)
     models = config.get("models")
     for i, model in enumerate(models if isinstance(models, list) else []):
         if isinstance(model, str):
@@ -258,6 +568,12 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
         json.dumps(config, default=str)
     except (ValueError, RecursionError):
         return ["Config contains a self-referencing YAML alias (e.g. `&a [*a]`)"], []
+    except TypeError:  # default=str doesn't apply to mapping keys
+        message = (
+            "Config has a mapping key that isn't text, a number or a boolean"
+            " (a YAML date such as `2024-01-01:`) — quote it"
+        )
+        return [message], []
 
     errors, warnings = _unknown_keys(config)
 
@@ -282,7 +598,7 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
             else:
                 seen_models.add(model)
 
-    _check_providers(config, errors)
+    _check_providers(config, errors, warnings)
 
     # Top-level scalars
     threshold = config.get("quality_threshold")
@@ -333,6 +649,7 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
     temperature = inference.get("temperature", DEFAULT_TEMPERATURE)
     if not _is_number(temperature):
         errors.append(f"inference.temperature must be a number (got {temperature!r})")
+    _check_inference(inference, errors)
 
     # Prompts
     prompts = config.get("prompts") or []

@@ -8,14 +8,21 @@ to OpenRouter: its ids always have a ``vendor/`` before any colon
 
 Four servers are built in at their default local address; the config's
 ``providers:`` block moves one (``ollama: {base_url: http://gpu-box:11434/v1}``)
-or adds any other OpenAI-compatible endpoint. Pure lookup, no I/O: the requests
-themselves stay in ``openrouter``.
+or adds any other OpenAI-compatible endpoint — a company LLM gateway included,
+with its own auth header, extra headers, CA bundle and ``${VAR}`` references to
+the environment. Lookup only (it reads environment variables, never the
+network): the requests themselves stay in ``openrouter``.
 """
 
 from __future__ import annotations
 
+import ipaddress
+import os
 import re
 from dataclasses import dataclass
+from urllib.parse import urlsplit, urlunsplit
+
+import httpx
 
 OPENROUTER = "openrouter"
 
@@ -36,7 +43,7 @@ BUILTIN = {
         "base_url": "http://localhost:8080/v1",
         "start": "llama-server -m <model.gguf>",
         # llama-server answers with whichever model it loaded, whatever the name.
-        "check_models": False,
+        "any_model": True,
     },
     "vllm": {
         "base_url": "http://localhost:8000/v1",
@@ -45,36 +52,265 @@ BUILTIN = {
 }
 
 # What a `providers:` entry may set.
-KEYS = {"base_url", "api_key_env", "concurrency", "timeout"}
-# One request at a time: a local server queues the rest, and the queue wait
-# would be measured as latency.
+KEYS = {
+    "base_url",
+    "api_key_env",
+    "api_key_header",
+    "api_key_prefix",
+    "headers",
+    "ca_bundle",
+    "check_models",
+    "concurrency",
+    "timeout",
+}
+# One request at a time to a built-in server: a local server queues the rest,
+# and the queue wait would be measured as latency. A provider of your own (a
+# gateway, a shared vLLM) shares the run's `concurrency` unless it sets one.
 DEFAULT_CONCURRENCY = 1
 # Seconds per request: a local model on a laptop can take minutes.
 DEFAULT_TIMEOUT = 600
 OPENROUTER_TIMEOUT = 120
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+# `${LLMAAS_URL}`: an environment variable read when the request is built.
+VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+# An HTTP header name (RFC 9110 token).
+HEADER_NAME = re.compile(r"\A[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
+# `ca_bundle: system` trusts the operating system's certificates (truststore).
+SYSTEM_CA = "system"
 
 
 class ProviderError(ValueError):
-    """A model id whose provider prefix names no known provider."""
+    """A model id whose provider prefix names no known provider, or a setting
+    whose ``${VAR}`` is not set."""
+
+
+def variables(text) -> list[str]:
+    """The ``${VAR}`` names ``text`` reads, in order."""
+    return VAR.findall(text) if isinstance(text, str) else []
+
+
+def unset(names) -> list[str]:
+    """The names among ``names`` with no non-blank value in the environment."""
+    return [n for n in names if not (os.environ.get(n) or "").strip()]
+
+
+def expand(text: str, where: str) -> str:
+    """``text`` with each ``${VAR}`` replaced by its value (surrounding blanks
+    stripped); raises :class:`ProviderError` naming ``where`` when one is unset."""
+
+    def value(match):
+        name = match.group(1)
+        found = (os.environ.get(name) or "").strip()
+        if not found:
+            raise ProviderError(f"{where} uses ${{{name}}}, which is not set")
+        return found
+
+    return VAR.sub(value, text)
+
+
+def has_control(text: str) -> bool:
+    """True when ``text`` holds a line break or another control character
+    (a tab excepted): never valid in an HTTP header."""
+    return any((ord(c) < 32 and c != "\t") or ord(c) == 127 for c in text)
+
+
+def display_url(url: str) -> str:
+    """``url`` with everything up to its last ``@`` after the scheme shown as
+    ``***`` — a user:password, however odd. For URLs as written in the YAML
+    or the environment; masking too much is harmless."""
+    return re.sub(
+        r"\A((?:[A-Za-z][A-Za-z0-9+.-]*://)?).*@", r"\1***@", url, flags=re.DOTALL
+    )
+
+
+def safe_url(url: str) -> str:
+    """How messages and records show a URL :func:`url_problem` accepts:
+    ``scheme://host:port/path``, with ``***@`` for a user:password and ``?…``
+    for a query — either may hold a secret read through ``${VAR}``."""
+    parts = urlsplit(url)
+    user = "***@" if "@" in parts.netloc else ""
+    host = parts.netloc.rpartition("@")[2]
+    query = "?…" if parts.query else ""
+    return f"{parts.scheme}://{user}{host}{parts.path}{query}"
+
+
+def shown_url(text: str) -> str:
+    """A URL as written (in the YAML or the environment), for a message:
+    :func:`display_url`'s mask, and ``?…`` for a query. Never fails."""
+    text = display_url(text)
+    head, sep, _ = text.partition("?")
+    return f"{head}?…" if sep else text
+
+
+def url_problem(url: str) -> str | None:
+    """Why ``url`` can't be a ``base_url``, or ``None``. The reasons never
+    quote the URL: it may hold a secret read through ``${VAR}``."""
+    rest = url.partition("://")[2]
+    at = rest.rfind("@")
+    if at >= 0 and any(c in rest[:at] for c in "/?#"):
+        return (
+            "an '@' comes after a '/', '?' or '#': percent-encode those in a"
+            " user:password (%2F, %3F, %23), or an '@' in the query (%40)"
+        )
+    try:
+        parts = urlsplit(url)
+        port = parts.port  # ValueError when not a number or out of range
+    except ValueError:
+        return "a bad host or port"
+    if parts.scheme.lower() not in ("http", "https"):
+        return "it must start with http:// or https://"
+    if not parts.hostname:
+        return "it has no host"
+    if port == 0:
+        return "port 0"
+    if parts.fragment:
+        return "it ends in a #fragment"
+    try:
+        if not httpx.URL(url).host:  # decodes an IDNA (xn--) host, as a request will
+            return "it has no host"
+    except (httpx.InvalidURL, ValueError):
+        return "a bad host or port"
+    return None
+
+
+def is_loopback(url: str) -> bool:
+    """True for a URL on this machine (``localhost``, ``127.0.0.1``, ``[::1]``)."""
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 @dataclass(frozen=True)
 class Endpoint:
     provider: str  # "openrouter", or the prefix of a local id
     model: str  # the name the server knows: the id without its prefix
-    base_url: str  # no trailing slash
+    base_url: str  # no trailing slash; may hold ${VAR} (see `url`)
     api_key_env: str | None = None
+    api_key_header: str = "Authorization"
+    api_key_prefix: str | None = None  # None: "Bearer" for Authorization, else none
+    headers: tuple = ()  # ((name, value with ${VAR}), …)
+    ca_bundle: str | None = (
+        None  # a PEM file (${VAR}, ~, relative to base_dir) or "system"
+    )
+    base_dir: str | None = None  # the YAML's directory, for a relative ca_bundle
     concurrency: int | None = None  # None: only the run's `concurrency`
     timeout: float = OPENROUTER_TIMEOUT
-    check_models: bool = True
+    check_models: bool = True  # the `check_models` setting
+    any_model: bool = False  # a built-in server that serves whatever it loaded
     start: str | None = None
     pull: str | None = None
 
     @property
     def local(self) -> bool:
         return self.provider != OPENROUTER
+
+    @property
+    def builtin(self) -> bool:
+        return self.provider in BUILTIN
+
+    def url(self) -> str:
+        """``base_url`` with its ``${VAR}`` expanded; raises
+        :class:`ProviderError` for an unset variable or a URL that isn't one."""
+        where = f"providers.{self.provider}.base_url"
+        url = expand(self.base_url, where)
+        problem = url_problem(url)
+        if problem:
+            raise ProviderError(f"{where} is not a valid URL ({problem})")
+        parts = urlsplit(url)  # a trailing "/" of the path only, not of a query
+        return urlunsplit(parts._replace(path=parts.path.rstrip("/")))
+
+    def join(self, path: str) -> str:
+        """``url()`` with ``/path`` added to its path, keeping a query such as
+        ``?api-version=…`` at the end."""
+        parts = urlsplit(self.url())
+        return urlunsplit(parts._replace(path=f"{parts.path.rstrip('/')}/{path}"))
+
+    def label(self) -> str:
+        """``base_url`` expanded when it can be, as written otherwise; a
+        user:password and a query are masked (:func:`safe_url`)."""
+        try:
+            shown = safe_url(self.url())
+        except ProviderError:
+            return shown_url(self.base_url)
+        # A ${VAR} that holds a piece of the URL (a token in the path) shows as
+        # written; one that holds the whole URL shows expanded, masked above.
+        for name in variables(self.base_url):
+            value = (os.environ.get(name) or "").strip()
+            if value and "://" not in value:
+                shown = shown.replace(value, f"${{{name}}}")
+        return shown
+
+    def missing(self) -> list[str]:
+        """``"LLMAAS_API_KEY is not set (providers.llmaas.api_key_env reads
+        it)"`` for every environment variable this endpoint reads that is unset."""
+        where = f"providers.{self.provider}"
+        reads = []
+        if self.api_key_env:
+            reads.append(("api_key_env", [self.api_key_env]))
+        fields = [("base_url", self.base_url), ("ca_bundle", self.ca_bundle)]
+        fields += [(f"headers.{name}", value) for name, value in self.headers]
+        reads += [(field, variables(text)) for field, text in fields]
+        return [
+            f"{name} is not set ({where}.{field} reads it)"
+            for field, names in reads
+            for name in unset(names)
+        ]
+
+    def request_headers(self) -> dict:
+        """The headers every request to this server carries: the API key (when
+        ``api_key_env`` is set and non-blank) and the fixed ``headers``, with
+        their ``${VAR}`` expanded. Raises :class:`ProviderError` for an unset
+        ``${VAR}``, or a value with a non-ASCII or control character — naming
+        the setting, never the value, which may be a secret."""
+        where = f"providers.{self.provider}"
+        out = {}
+        for name, value in self.headers:
+            if not HEADER_NAME.match(str(name)):
+                raise ProviderError(f"{where}.headers: {name!r} is not a header name")
+            text = expand(str(value), f"{where}.headers.{name}").strip()
+            _check_header_text(text, f"{where}.headers.{name}")
+            out[name] = text
+        key = (os.getenv(self.api_key_env) or "").strip() if self.api_key_env else ""
+        # httpx would fail building the header, quoting the whole value.
+        # Typical cause: a pasted no-break space, curly quote or line break.
+        _check_header_text(key, str(self.api_key_env))
+        if key:
+            prefix = self.api_key_prefix
+            if prefix is None:
+                prefix = (
+                    "Bearer" if self.api_key_header.lower() == "authorization" else ""
+                )
+            prefix = str(prefix).strip()
+            _check_header_text(prefix, f"{where}.api_key_prefix")
+            out[self.api_key_header] = f"{prefix} {key}" if prefix else key
+        return out
+
+    def ca_path(self) -> str | None:
+        """The CA bundle to verify this server with: ``"system"``, an absolute
+        path, or ``None`` (httpx's default: certifi, or ``SSL_CERT_FILE``)."""
+        if not self.ca_bundle:
+            return None
+        if self.ca_bundle == SYSTEM_CA:
+            return SYSTEM_CA
+        path = os.path.expanduser(
+            expand(self.ca_bundle, f"providers.{self.provider}.ca_bundle")
+        )
+        return os.path.abspath(os.path.join(self.base_dir or "", path))
+
+
+def _check_header_text(text: str, what: str) -> None:
+    if not text.isascii():
+        raise ProviderError(f"{what} contains a non-ASCII character")
+    if has_control(text):
+        raise ProviderError(f"{what} contains a line break or control character")
 
 
 def split(model: str) -> tuple[str | None, str]:
@@ -91,8 +327,11 @@ def _entries(providers) -> dict:
     ``ollama:`` (null) keeps the built-in settings."""
     if not isinstance(providers, dict):
         return {}
+    # A null setting counts as absent, as everywhere in a config.
     return {
-        name: value if isinstance(value, dict) else {}
+        name: {k: v for k, v in value.items() if v is not None}
+        if isinstance(value, dict)
+        else {}
         for name, value in providers.items()
     }
 
@@ -112,14 +351,25 @@ def resolve(model: str, providers=None) -> Endpoint:
     base_url = settings.get("base_url")
     if not isinstance(base_url, str) or not base_url:
         raise ProviderError(f"unknown provider '{name}' in model '{model}'")
+    headers = settings.get("headers")
+    concurrency = settings.get("concurrency")
+    if not concurrency:
+        concurrency = DEFAULT_CONCURRENCY if name in BUILTIN else None
     return Endpoint(
         provider=name,
         model=rest,
-        base_url=base_url.rstrip("/"),
+        # A query's own trailing "/" stays; `url()` trims the path's.
+        base_url=base_url if "?" in base_url else base_url.rstrip("/"),
         api_key_env=settings.get("api_key_env"),
-        concurrency=settings.get("concurrency") or DEFAULT_CONCURRENCY,
+        api_key_header=settings.get("api_key_header") or "Authorization",
+        api_key_prefix=settings.get("api_key_prefix"),
+        headers=tuple(headers.items()) if isinstance(headers, dict) else (),
+        ca_bundle=settings.get("ca_bundle"),
+        base_dir=settings.get("_base_dir"),
+        concurrency=concurrency,
         timeout=settings.get("timeout") or DEFAULT_TIMEOUT,
-        check_models=settings.get("check_models", True),
+        check_models=settings.get("check_models", True) is not False,
+        any_model=bool(BUILTIN.get(name, {}).get("any_model")),
         start=settings.get("start"),
         pull=settings.get("pull"),
     )
