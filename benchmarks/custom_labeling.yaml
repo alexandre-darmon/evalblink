@@ -1,13 +1,13 @@
-# benchmarks/llmaas_labeling.yaml — label support conversations on a company
+# benchmarks/custom_labeling.yaml — label support conversations on a company
 # LLM gateway (an internal "LLM as a service", LiteLLM, Azure OpenAI behind a
 # proxy). Nothing goes to openrouter.ai and no OpenRouter key is needed.
 #
 #   # .env (or the environment) — the YAML holds no secret
-#   LLMAAS_URL=https://llmaas.example.com/v1   # the API root, before /chat/completions
-#   LLMAAS_API_KEY=...
+#   CUSTOM_URL=https://custom.example.com/v1   # the API root, before /chat/completions
+#   CUSTOM_API_KEY=...
 #
-#   evalblink validate benchmarks/llmaas_labeling.yaml
-#   evalblink run benchmarks/llmaas_labeling.yaml
+#   evalblink validate benchmarks/custom_labeling.yaml
+#   evalblink run benchmarks/custom_labeling.yaml
 #
 # Before the first call, `run` checks the gateway (GET /models): an unknown
 # model name stops the run and lists the names the gateway serves.
@@ -15,20 +15,20 @@
 name: "Conversation Labeling (company gateway)"
 
 providers:
-  llmaas:
-    base_url: "${LLMAAS_URL}"
-    api_key_env: LLMAAS_API_KEY        # the variable's name, never the key
+  custom:
+    base_url: "${CUSTOM_URL}"
+    api_key_env: CUSTOM_API_KEY        # the variable's name, never the key
     # api_key_header: X-API-Key        # if the key doesn't go in "Authorization: Bearer"
     # api_key_prefix: ""
-    # headers: {X-App-Id: "${LLMAAS_APP_ID}"}
+    # headers: {X-App-Id: "${CUSTOM_APP_ID}"}
     # ca_bundle: certs/company-ca.pem  # company CA (PEM), or `system` (pip install "evalblink[truststore]")
     # check_models: false              # if the gateway's /models list is incomplete
 
 concurrency: 4                         # requests at a time, against the gateway's rate limit
 
-models:                                # `llmaas:` + the gateway's model names
-  - "llmaas:mistral-large"
-  - "llmaas:llama-3.3-70b"
+models:                                # `custom:` + the gateway's model names
+  - "custom:mistral-large"
+  - "custom:llama-3.3-70b"
 
 inference:
   temperature: 0

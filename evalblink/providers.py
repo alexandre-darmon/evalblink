@@ -72,7 +72,7 @@ DEFAULT_TIMEOUT = 600
 OPENROUTER_TIMEOUT = 120
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-# `${LLMAAS_URL}`: an environment variable read when the request is built.
+# `${CUSTOM_URL}`: an environment variable read when the request is built.
 VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 # An HTTP header name (RFC 9110 token).
 HEADER_NAME = re.compile(r"\A[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
@@ -249,7 +249,7 @@ class Endpoint:
         return shown
 
     def missing(self) -> list[str]:
-        """``"LLMAAS_API_KEY is not set (providers.llmaas.api_key_env reads
+        """``"CUSTOM_API_KEY is not set (providers.custom.api_key_env reads
         it)"`` for every environment variable this endpoint reads that is unset."""
         where = f"providers.{self.provider}"
         reads = []
