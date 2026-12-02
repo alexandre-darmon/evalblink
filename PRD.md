@@ -141,7 +141,7 @@ inference:
   max_tokens: 200
 
 evaluation:
-  judge_model: "google/gemini-2.5-flash"
+  judge_model: "google/gemini-2.5-flash-lite"
   judge_threshold: 0.70
 
 models:
@@ -328,7 +328,7 @@ Then return ONLY valid JSON, no markdown:
 
 ```yaml
 evaluation:
-  judge_model: "google/gemini-2.5-flash"
+  judge_model: "google/gemini-2.5-flash-lite"
   judge_threshold: 0.70        # optional, default 0.70
 
 test_cases:
@@ -914,7 +914,7 @@ Four practitioner guides covering the full evaluation workflow. **Planned for V1
 > **Status:** `evalblink init` shipped in V1. It asks three questions and writes a commented starter instead of collecting every field at the prompt. V1.1 will extend the starter with pre-structured test case distributions (50/30/20 easy/medium/edge_case) and inline references to the `/docs/skills/` guides.
 
 Shipped behavior:
-- Three questions, each with a default (Enter accepts it): the benchmark name (`My benchmark`), the evaluation mode (`exact_match` or `llm_judge`), and the models to compare, comma-separated (trimmed and deduplicated; an empty list or an ID with spaces is asked again). The default model is the free `particle-ai/particle-1:free` (chosen on 2026-11-30, when OpenRouter retired `cohere/north-mini-code:free`, by running the example benchmarks on every free text model: it tied the best, 17/20, with no errors, and is the fastest of the two), or the first free catalog model if OpenRouter has retired it. A model absent from the catalog gets a warning.
+- Three questions, each with a default (Enter accepts it): the benchmark name (`My benchmark`), the evaluation mode (`exact_match` or `llm_judge`), and the models to compare, comma-separated (trimmed and deduplicated; an empty list or an ID with spaces is asked again). The default model is the free `liquid/lfm-3-1.7b:free` (chosen on 2026-12-02, when OpenRouter retired `particle-ai/particle-1:free`, by running the example benchmarks on every free text model outside the judge's vendor, then rerunning the three usable ones: they scored within noise of each other, 43–48 of 58 case runs (29 cases × 2); it is the fastest of the three (median 2.6 s per call) and a full release, its only errors were rate limits, while the preview that scored 48 ran out of tokens twice), or the first free catalog model if OpenRouter has retired it. A model absent from the catalog gets a warning.
 - Shows up to five free text models from the catalog, sorted by ID: text in, text-only out, judged from the catalog's `architecture` modalities (a model the catalog gives no modalities for is kept). Below them, a small paid option without free-tier rate limits, `openai/gpt-oss-20b`, with its catalog price, shown only while the catalog lists it and never preselected. If the catalog can't be fetched, `init` warns and continues without suggestions.
 - Writes a complete, commented starter (`evalblink/starter.py`): an example prompt, example test cases with tags, `temperature: 0`, `max_tokens: 1024`, `concurrency: 2` (free models rate-limit bursts) and, for `llm_judge`, the free judge `nvidia/nemotron-3-ultra-550b-a55b:free` with `judge_threshold: 0.70`. Optional keys (`quality_threshold`, `concurrency`, `max_cost_usd`, `system`, a second prompt, `judge_max_tokens`) are present as comments. The file validates and runs as-is; the user replaces the example test cases in an editor.
 - Output path: the optional positional argument, or `benchmarks/<slug>.yaml`, relative to the current directory (never the install directory); the absolute path is printed after writing using the results-file slug (`benchmarks/benchmark.yaml` for a name with no letters or digits). An existing file is overwritten only after confirmation.

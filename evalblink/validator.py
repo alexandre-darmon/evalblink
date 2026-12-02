@@ -509,7 +509,7 @@ def _check_providers(config: dict, errors: list[str], warnings: list[str]) -> No
                 " not ${…}"
                 if named
                 else f"{where}.api_key_env must be the name of an environment"
-                " variable, like LLMAAS_API_KEY — not the key itself"
+                " variable, like CUSTOM_API_KEY — not the key itself"
                 f" (got a {type(key_env).__name__})"
             )
         concurrency = settings.get("concurrency")

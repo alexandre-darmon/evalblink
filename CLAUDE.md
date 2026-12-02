@@ -21,7 +21,7 @@ evalblink run benchmarks/classification.yaml --no-cache  # bypass the response c
 evalblink run my_benchmark.yaml -m openai/gpt-4o-mini -p v2 --tag edge_case --limit 5
 evalblink run benchmarks/classification.yaml --dry-run   # estimate cost: no completion calls, no API key (fetches the public /models catalog)
 evalblink run benchmarks/local_models.yaml   # Ollama on this machine: no OpenRouter key
-evalblink run benchmarks/llmaas_labeling.yaml  # company gateway: LLMAAS_URL + LLMAAS_API_KEY in .env
+evalblink run benchmarks/custom_labeling.yaml  # company gateway: CUSTOM_URL + CUSTOM_API_KEY in .env
 
 # Validate a config (errors and warnings, no API calls)
 evalblink validate benchmarks/classification.yaml

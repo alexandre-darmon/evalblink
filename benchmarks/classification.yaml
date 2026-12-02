@@ -26,8 +26,8 @@ prompts:
       Conversation: {{ conversation }}
 
 models:
-  - "particle-ai/particle-1:free"
   - "liquid/lfm-3-1.7b:free"
+  - "recursive/flint-v1.0:free"
 
 variables:
   labels: "order_issue, billing, product_question, other"

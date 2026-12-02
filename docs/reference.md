@@ -254,7 +254,7 @@ prompts:
     template: "Customer message: {{ customer_message }}"
 
 models:
-  - "particle-ai/particle-1:free"
+  - "liquid/lfm-3-1.7b:free"
 
 test_cases:
   # Edge case — emotional frustration before resolution
@@ -315,7 +315,7 @@ prompts:
        Conversation: {{ conversation }}
 
 models:
-  - "particle-ai/particle-1:free"
+  - "liquid/lfm-3-1.7b:free"
 
 variables:
   use_cases: "Translate content, Analyze content, Summarize content, Generate new ideas, Write content, Generate simple code, Other"
@@ -395,33 +395,33 @@ A company gateway that speaks the OpenAI chat completions API — an internal "L
 
 ```yaml
 providers:
-  llmaas:
-    base_url: "${LLMAAS_URL}"          # e.g. https://llmaas.example.com/v1 — the API root
-    api_key_env: LLMAAS_API_KEY        # the key's variable (never the key itself)
+  custom:
+    base_url: "${CUSTOM_URL}"          # e.g. https://custom.example.com/v1 — the API root
+    api_key_env: CUSTOM_API_KEY        # the key's variable (never the key itself)
     api_key_header: X-API-Key          # default Authorization
     api_key_prefix: ""                 # default "Bearer" in Authorization, none elsewhere
     headers:                           # sent with every request
-      X-App-Id: "${LLMAAS_APP_ID}"
+      X-App-Id: "${CUSTOM_APP_ID}"
     ca_bundle: certs/company-ca.pem    # your company's CA (PEM), relative to this file; or `system`
 concurrency: 8                         # requests at a time, the gateway included
-models: ["llmaas:mistral-large", "llmaas:llama-3.3-70b"]
+models: ["custom:mistral-large", "custom:llama-3.3-70b"]
 evaluation:
-  judge_model: "llmaas:mistral-large"
+  judge_model: "custom:mistral-large"
 inference:
   max_tokens: 1000
   response_format: json_object         # if the gateway supports it
 ```
 
 - **`${VAR}`** in `base_url`, `headers` and `ca_bundle` reads that environment variable (or `.env`) when the request is built, so the YAML holds no secret and one file serves a test and a production gateway. `$VAR` without braces is sent as is (`validate` warns). An unset variable stops `run` before any call, naming each one and the setting that reads it.
-- **The key** goes in `Authorization: Bearer <key>` unless `api_key_header` / `api_key_prefix` say otherwise (`api_key_prefix: ""` sends the bare key). Surrounding blanks are stripped (a YAML `|` block's final newline too); a key or header value with a line break or another control character inside it stops the call with the setting's name, never its value. `api_key_env` is the variable's name (`LLMAAS_API_KEY`, not `${LLMAAS_API_KEY}`): `validate` says so, and never repeats a value that looks like a pasted key. When `/models` refuses the credentials (HTTP 401 / 403), `run` stops before any call; with `check_models: false` it warns and carries on.
+- **The key** goes in `Authorization: Bearer <key>` unless `api_key_header` / `api_key_prefix` say otherwise (`api_key_prefix: ""` sends the bare key). Surrounding blanks are stripped (a YAML `|` block's final newline too); a key or header value with a line break or another control character inside it stops the call with the setting's name, never its value. `api_key_env` is the variable's name (`CUSTOM_API_KEY`, not `${CUSTOM_API_KEY}`): `validate` says so, and never repeats a value that looks like a pasted key. When `/models` refuses the credentials (HTTP 401 / 403), `run` stops before any call; with `check_models: false` it warns and carries on.
 - **TLS.** A gateway signed by your company's CA fails with `CERTIFICATE_VERIFY_FAILED` until evalblink trusts that CA: `ca_bundle: <file.pem>` (relative to the YAML, `~` and `${VAR}` allowed) for this provider, `ca_bundle: system` for the operating system's certificates (macOS keychain, Windows store; needs `pip install "evalblink[truststore]"`), or `SSL_CERT_FILE=<file.pem>` for every request. evalblink's HTTP client (httpx) doesn't read `REQUESTS_CA_BUNDLE`; the error says so when that variable is set. Other certificate failures get their own hint: a certificate for another host name (use a name it lists in `base_url`), an expired one (check the clock), one the `ca_bundle` you set doesn't sign (ask for the full CA chain).
-- **Proxy.** `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` apply, with httpx's rules; with none of them set, the operating system's proxy settings do (macOS, Windows). An internal gateway usually belongs in `NO_PROXY`: its host name (`llmaas.example.com`), or host and port for a non-default port (`llmaas.example.com:8443` — an entry with `:443` or `:80` never matches). A proxy that refuses the connection, or can't be reached, is named in the error (`http://proxy.example.com:3128`, never its user:password); a proxy URL httpx can't parse stops the command with a message that doesn't quote it (percent-encode a `/`, `?` or `#` in its password).
+- **Proxy.** `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` apply, with httpx's rules; with none of them set, the operating system's proxy settings do (macOS, Windows). An internal gateway usually belongs in `NO_PROXY`: its host name (`custom.example.com`), or host and port for a non-default port (`custom.example.com:8443` — an entry with `:443` or `:80` never matches). A proxy that refuses the connection, or can't be reached, is named in the error (`http://proxy.example.com:3128`, never its user:password); a proxy URL httpx can't parse stops the command with a message that doesn't quote it (percent-encode a `/`, `?` or `#` in its password).
 - **What `run` checks first:** the variables of every provider (all the unset ones in one message), then `GET {base_url}/models`. A failure gives the cause and a fix: an untrusted certificate, a certificate for another host name, a host name that doesn't resolve (VPN?), a proxy that refuses or can't be reached, a refused connection, refused credentials. A gateway that doesn't list models runs anyway; one whose list is incomplete needs `check_models: false`, which skips the name check and says so. A model name the list lacks stops the run with the names it has: a quick way to see what the gateway serves.
 - **`base_url` is the API root**, the part before `/chat/completions`: `validate` rejects a URL that ends in `/chat/completions`, `/completions` or `/models` and gives the root, and one that isn't usable (a bad port or host, a `#fragment`) — once its `${VAR}` are expanded too. A query stays at the end of each request URL (`https://…/v1?api-version=2024-10` → `…/v1/chat/completions?api-version=2024-10`). A user:password in the URL works (as Basic auth; percent-encode a `/`, `?` or `#` in it — `validate` says so without quoting it), and `validate` refuses it next to a key sent in `Authorization`, which it would replace. Messages and records show the URL as `scheme://host:port/path`: a user:password as `***@`, a query as `?…`, and a `${VAR}` that holds part of the URL (a token in the path) as written, since any of them may hold a secret. A plain `http://` URL to another machine that sends credentials (a key, headers or a user:password) gets a warning.
 - **Request parameters** for candidate calls: `inference.response_format` (`json_object`, or a `json_schema`), `top_p`, `seed`, and any other body field in `inference.extra_body`, which must be plain JSON (quote a date). They are part of the cache key. The judge keeps its own request.
 - **Cost** reads $0 unless the gateway reports a cost in `usage` (LiteLLM does), used as is; `--dry-run` counts gateway models at $0. **Retries** are the usual ones (408, 429, 502, 503, 504, timeouts and connection failures); a 500 is not retried. A setting left empty (`base_url:` with no value) counts as absent and keeps the built-in default.
 
-Example: [`benchmarks/llmaas_labeling.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/llmaas_labeling.yaml) labels support conversations on a gateway, two prompts × two models, test cases from a CSV.
+Example: [`benchmarks/custom_labeling.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/custom_labeling.yaml) labels support conversations on a gateway, two prompts × two models, test cases from a CSV.
 
 ## Latency
 
@@ -457,17 +457,17 @@ evalblink run my_benchmark.yaml --dry-run    # the README Quickstart config
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┓
 ┃ Model                        ┃ Prompt ┃ Est prompt tok ┃ Est completion tok ┃  Est cost ┃
 ┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━┩
-│ openai/gpt-4o-mini           │ v1     │            191 │                800 │ $0.010830 │
-│ openai/gpt-4o-mini           │ v2     │            246 │                800 │ $0.010843 │
-│ anthropic/claude-sonnet-4.6  │ v1     │            191 │                800 │ $0.022895 │
-│ anthropic/claude-sonnet-4.6  │ v2     │            246 │                800 │ $0.023064 │
-│ mistralai/mistral-small-2603 │ v1     │            191 │                800 │ $0.010830 │
-│ mistralai/mistral-small-2603 │ v2     │            246 │                800 │ $0.010843 │
+│ openai/gpt-4o-mini           │ v1     │            191 │                800 │ $0.002174 │
+│ openai/gpt-4o-mini           │ v2     │            246 │                800 │ $0.002184 │
+│ anthropic/claude-sonnet-4.6  │ v1     │            191 │                800 │ $0.014239 │
+│ anthropic/claude-sonnet-4.6  │ v2     │            246 │                800 │ $0.014405 │
+│ mistralai/mistral-small-2603 │ v1     │            191 │                800 │ $0.002174 │
+│ mistralai/mistral-small-2603 │ v2     │            246 │                800 │ $0.002184 │
 └──────────────────────────────┴────────┴────────────────┴────────────────────┴───────────┘
-Judge cost (llm_judge cases): $0.061942
-Estimated total cost: $0.089304
+Judge cost (llm_judge cases): $0.009998
+Estimated total cost: $0.037360
 Estimate only — completion tokens assume max_tokens (capped at each model's output limit); prompt tokens ≈ chars/4.
-✓ Within budget: estimate $0.089304 ≤ max_cost_usd $10.000000.
+✓ Within budget: estimate $0.037360 ≤ max_cost_usd $10.000000.
 ```
 
 Per combo, **Est completion tok** is `max_tokens` (or the model's output limit, if lower) × the number of test cases × `repeats` (a ceiling — real outputs are usually shorter), and **Est cost** includes that combo's share of judge calls. The `Judge cost` line appears only when the estimated judge cost is non-zero — so not with a free (`:free`) judge model. A model that isn't in the catalog at all is almost always a typo: `--dry-run` prints `✗ Unknown model 'openai/gpt-4o-mni': not in the OpenRouter catalog — did you mean 'openai/gpt-4o-mini'?` and exits 1. A model listed with a negative or non-numeric price (such as the `openrouter/*` routers) has unknown pricing: it is excluded from the estimate with a warning (`No pricing for '<model>' — excluded from the estimate.`). Each budget is capped at the model's own output limit from the catalog (`top_provider.max_completion_tokens`); when `inference.max_tokens` or `evaluation.judge_max_tokens` is above it, `--dry-run` warns: `inference.max_tokens (5000) is above <model>'s output limit (2048 tokens) — lower it to 2048 or less.`
@@ -637,4 +637,4 @@ The regression check compares pass rates point for point; `compare` also marks t
 `evalblink run` and `evalblink validate` with no path use the only YAML in `benchmarks/` (what `init` writes) and print `Using <path>` to stderr. With several YAMLs there, they use `benchmarks/exact_match_classification.yaml` when it exists (as in this repo) and otherwise exit with the list to pick from; with none, they suggest `evalblink init`.
 
 - `models --min-context` takes values like `100k`, `8K` or `131072`; anything else is an argparse usage error (exit 2). A catalog price that is negative or non-numeric (OpenRouter quotes `-1` for its `openrouter/*` routers) is unknown: `models` shows it as `?` and `--free` leaves it out.
-- `init` asks three questions: a name, the evaluation mode (`exact_match` or `llm_judge`) and the models to compare, comma-separated. Press Enter at each for the defaults. It then writes a complete, commented starter: an example prompt and example test cases, `temperature: 0`, `max_tokens: 1024` (headroom for free reasoning models), `concurrency: 2` (free models rate-limit bursts) and, for `llm_judge`, the free judge `nvidia/nemotron-3-ultra-550b-a55b:free`. The file validates and runs as-is; replace the example test cases with your own in your editor. The default model is the free `particle-ai/particle-1:free` (or the first free catalog model if OpenRouter has retired it). While you choose, it lists up to five free text models from the catalog (text in, text-only out; audio and image generators are left out) and a small paid option without free-tier rate limits, `openai/gpt-oss-20b`, with its price. That option is never preselected. Models absent from the catalog get a warning, and an empty name or model list is asked again. `init` carries on without suggestions when the catalog can't be fetched. The output file is the optional path argument, or `benchmarks/<slug>.yaml`, relative to the directory you run `init` in (never the install directory); `init` prints its absolute path when done (`benchmarks/benchmark.yaml` for a name with no letters or digits); an existing file is only overwritten after you confirm. `init --yes` asks nothing and writes the `exact_match` starter with the default model, refusing to overwrite an existing file. Before writing, `init` runs `validate` on the result and exits 1 without writing if there are errors.
+- `init` asks three questions: a name, the evaluation mode (`exact_match` or `llm_judge`) and the models to compare, comma-separated. Press Enter at each for the defaults. It then writes a complete, commented starter: an example prompt and example test cases, `temperature: 0`, `max_tokens: 1024` (headroom for free reasoning models), `concurrency: 2` (free models rate-limit bursts) and, for `llm_judge`, the free judge `nvidia/nemotron-3-ultra-550b-a55b:free`. The file validates and runs as-is; replace the example test cases with your own in your editor. The default model is the free `liquid/lfm-3-1.7b:free` (or the first free catalog model if OpenRouter has retired it). While you choose, it lists up to five free text models from the catalog (text in, text-only out; audio and image generators are left out) and a small paid option without free-tier rate limits, `openai/gpt-oss-20b`, with its price. That option is never preselected. Models absent from the catalog get a warning, and an empty name or model list is asked again. `init` carries on without suggestions when the catalog can't be fetched. The output file is the optional path argument, or `benchmarks/<slug>.yaml`, relative to the directory you run `init` in (never the install directory); `init` prints its absolute path when done (`benchmarks/benchmark.yaml` for a name with no letters or digits); an existing file is only overwritten after you confirm. `init --yes` asks nothing and writes the `exact_match` starter with the default model, refusing to overwrite an existing file. Before writing, `init` runs `validate` on the result and exits 1 without writing if there are errors.

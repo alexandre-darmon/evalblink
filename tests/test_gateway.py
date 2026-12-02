@@ -14,15 +14,15 @@ from evalblink.providers import ProviderError
 from evalblink.validator import validate
 
 GATEWAY = {
-    "llmaas": {
-        "base_url": "https://llmaas.corp.example/v1",
-        "api_key_env": "LLMAAS_API_KEY",
+    "custom": {
+        "base_url": "https://custom.corp.example/v1",
+        "api_key_env": "CUSTOM_API_KEY",
     }
 }
 
 
 def _gateway(**settings):
-    return {"llmaas": {**GATEWAY["llmaas"], **settings}}
+    return {"custom": {**GATEWAY["custom"], **settings}}
 
 
 @pytest.fixture
@@ -38,10 +38,10 @@ def store(monkeypatch):
 
 
 def test_a_gateway_shares_the_run_concurrency_and_a_builtin_server_does_not():
-    assert providers.resolve("llmaas:m", GATEWAY).concurrency is None
-    assert providers.resolve("llmaas:m", _gateway(concurrency=3)).concurrency == 3
+    assert providers.resolve("custom:m", GATEWAY).concurrency is None
+    assert providers.resolve("custom:m", _gateway(concurrency=3)).concurrency == 3
     assert providers.resolve("ollama:m").concurrency == 1
-    config = {"models": ["llmaas:m", "ollama:a"], "providers": GATEWAY}
+    config = {"models": ["custom:m", "ollama:a"], "providers": GATEWAY}
     assert runner._local_limits(config) == " (ollama: 1 at a time)"
 
 
@@ -59,16 +59,16 @@ def test_a_gateway_shares_the_run_concurrency_and_a_builtin_server_does_not():
     ],
 )
 def test_the_key_goes_in_the_configured_header(monkeypatch, settings, expected):
-    monkeypatch.setenv("LLMAAS_API_KEY", " k-123 ")
-    endpoint = providers.resolve("llmaas:m", _gateway(**settings))
+    monkeypatch.setenv("CUSTOM_API_KEY", " k-123 ")
+    endpoint = providers.resolve("custom:m", _gateway(**settings))
     assert endpoint.request_headers() == expected
 
 
 def test_fixed_headers_read_the_environment(monkeypatch):
-    monkeypatch.setenv("LLMAAS_API_KEY", "k")
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
     monkeypatch.setenv("APP_ID", "conv-analysis")
     endpoint = providers.resolve(
-        "llmaas:m", _gateway(headers={"X-App-Id": "${APP_ID}", "X-Team": "risk"})
+        "custom:m", _gateway(headers={"X-App-Id": "${APP_ID}", "X-Team": "risk"})
     )
     assert endpoint.request_headers() == {
         "X-App-Id": "conv-analysis",
@@ -79,28 +79,28 @@ def test_fixed_headers_read_the_environment(monkeypatch):
     with pytest.raises(ProviderError, match=r"headers.X-App-Id uses \$\{APP_ID\}"):
         endpoint.request_headers()
     assert endpoint.missing() == [
-        "APP_ID is not set (providers.llmaas.headers.X-App-Id reads it)"
+        "APP_ID is not set (providers.custom.headers.X-App-Id reads it)"
     ]
 
 
 def test_a_non_ascii_key_or_header_is_refused(monkeypatch):
-    monkeypatch.setenv("LLMAAS_API_KEY", "k\u2019s")  # a pasted curly quote
+    monkeypatch.setenv("CUSTOM_API_KEY", "k\u2019s")  # a pasted curly quote
     with pytest.raises(ProviderError, match="non-ASCII"):
-        providers.resolve("llmaas:m", GATEWAY).request_headers()
-    monkeypatch.setenv("LLMAAS_API_KEY", "k")
+        providers.resolve("custom:m", GATEWAY).request_headers()
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
     monkeypatch.setenv("TEAM", "équipe")
-    endpoint = providers.resolve("llmaas:m", _gateway(headers={"X-Team": "${TEAM}"}))
+    endpoint = providers.resolve("custom:m", _gateway(headers={"X-Team": "${TEAM}"}))
     with pytest.raises(ProviderError, match="headers.X-Team contains a non-ASCII"):
         endpoint.request_headers()
 
 
 def test_base_url_reads_the_environment(monkeypatch):
-    endpoint = providers.resolve("llmaas:m", {"llmaas": {"base_url": "${LLMAAS_URL}/"}})
-    monkeypatch.delenv("LLMAAS_URL", raising=False)
-    with pytest.raises(ProviderError, match=r"base_url uses \$\{LLMAAS_URL\}"):
+    endpoint = providers.resolve("custom:m", {"custom": {"base_url": "${CUSTOM_URL}/"}})
+    monkeypatch.delenv("CUSTOM_URL", raising=False)
+    with pytest.raises(ProviderError, match=r"base_url uses \$\{CUSTOM_URL\}"):
         endpoint.url()
-    assert endpoint.label() == "${LLMAAS_URL}"
-    monkeypatch.setenv("LLMAAS_URL", "https://gw.example/v1/")
+    assert endpoint.label() == "${CUSTOM_URL}"
+    monkeypatch.setenv("CUSTOM_URL", "https://gw.example/v1/")
     assert endpoint.url() == "https://gw.example/v1"
 
 
@@ -131,12 +131,12 @@ def test_load_config_anchors_ca_bundle_at_the_yaml(tmp_path):
 
 
 def test_a_gateway_request(client_factory, completion, store, monkeypatch):
-    monkeypatch.setenv("LLMAAS_API_KEY", "k")
-    monkeypatch.setenv("LLMAAS_URL", "https://gw.example/v1")
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
+    monkeypatch.setenv("CUSTOM_URL", "https://gw.example/v1")
     config = {
-        "llmaas": {
-            "base_url": "${LLMAAS_URL}",
-            "api_key_env": "LLMAAS_API_KEY",
+        "custom": {
+            "base_url": "${CUSTOM_URL}",
+            "api_key_env": "CUSTOM_API_KEY",
             "api_key_header": "X-API-Key",
             "headers": {"X-App-Id": "evals"},
         }
@@ -144,7 +144,7 @@ def test_a_gateway_request(client_factory, completion, store, monkeypatch):
     client = client_factory(completion("ok"))
     params = {"response_format": {"type": "json_object"}, "seed": 7}
     openrouter_request(
-        client, "Hi", "llmaas:org/model:v2", providers_config=config, params=params
+        client, "Hi", "custom:org/model:v2", providers_config=config, params=params
     )
     call = client.calls[0]
     assert call["url"] == "https://gw.example/v1/chat/completions"
@@ -166,14 +166,14 @@ def test_params_never_replace_the_request_basics(client_factory, completion, sto
 def test_one_provider_name_on_two_gateways_never_shares_cache_entries(
     client_factory, completion, store, monkeypatch
 ):
-    config = {"llmaas": {"base_url": "${LLMAAS_URL}"}}
+    config = {"custom": {"base_url": "${CUSTOM_URL}"}}
     client = client_factory([completion("test gateway"), completion("prod gateway")])
-    monkeypatch.setenv("LLMAAS_URL", "https://test.gw/v1")
-    first = openrouter_request(client, "Hi", "llmaas:m", providers_config=config)
-    monkeypatch.setenv("LLMAAS_URL", "https://prod.gw/v1")
-    second = openrouter_request(client, "Hi", "llmaas:m", providers_config=config)
+    monkeypatch.setenv("CUSTOM_URL", "https://test.gw/v1")
+    first = openrouter_request(client, "Hi", "custom:m", providers_config=config)
+    monkeypatch.setenv("CUSTOM_URL", "https://prod.gw/v1")
+    second = openrouter_request(client, "Hi", "custom:m", providers_config=config)
     assert (first["response"], second["response"]) == ("test gateway", "prod gateway")
-    again = openrouter_request(client, "Hi", "llmaas:m", providers_config=config)
+    again = openrouter_request(client, "Hi", "custom:m", providers_config=config)
     assert again["from_cache"] and len(client.calls) == 2
 
 
@@ -187,24 +187,24 @@ def test_params_get_their_own_cache_entries(client_factory, completion, store):
 
 
 def test_an_unset_variable_fails_the_call_clearly(client_factory, store, monkeypatch):
-    monkeypatch.delenv("LLMAAS_URL", raising=False)
-    config = {"llmaas": {"base_url": "${LLMAAS_URL}"}}
-    with pytest.raises(RuntimeError, match=r"uses \$\{LLMAAS_URL\}, which is not set"):
+    monkeypatch.delenv("CUSTOM_URL", raising=False)
+    config = {"custom": {"base_url": "${CUSTOM_URL}"}}
+    with pytest.raises(RuntimeError, match=r"uses \$\{CUSTOM_URL\}, which is not set"):
         openrouter_request(
-            client_factory({}), "Hi", "llmaas:m", providers_config=config
+            client_factory({}), "Hi", "custom:m", providers_config=config
         )
 
 
 def test_a_rejected_key_says_what_to_check(client_factory, store, monkeypatch):
-    monkeypatch.setenv("LLMAAS_API_KEY", "k")
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
     denied = httpx.Response(401, json={"error": {"message": "invalid token"}})
     with pytest.raises(RuntimeError) as exc:
         openrouter_request(
-            client_factory([denied]), "Hi", "llmaas:m", providers_config=GATEWAY
+            client_factory([denied]), "Hi", "custom:m", providers_config=GATEWAY
         )
     message = str(exc.value)
     assert "invalid token" in message
-    assert "Check LLMAAS_API_KEY and how it is sent: in `Authorization`" in message
+    assert "Check CUSTOM_API_KEY and how it is sent: in `Authorization`" in message
 
 
 def test_request_params_from_inference():
@@ -238,16 +238,16 @@ def test_the_judge_never_gets_the_candidate_params(monkeypatch, completion):
     monkeypatch.setattr(runner, "openrouter_request", fake_request)
     monkeypatch.setattr(evaluator, "openrouter_request", fake_request)
     config = {
-        "models": ["llmaas:m"],
+        "models": ["custom:m"],
         "providers": GATEWAY,
         "inference": {"response_format": "json_object"},
-        "evaluation": {"judge_model": "llmaas:judge"},
+        "evaluation": {"judge_model": "custom:judge"},
     }
     case = {"id": "c", "evaluation": "llm_judge", "criteria": "ok"}
     prompt = {"id": "v1", "template": "x"}
-    runner._evaluate_case(None, "llmaas:m", prompt, config, case, False, False)
-    assert seen[0] == ("llmaas:m", {"response_format": {"type": "json_object"}})
-    assert seen[1][0] == "llmaas:judge" and not seen[1][1]
+    runner._evaluate_case(None, "custom:m", prompt, config, case, False, False)
+    assert seen[0] == ("custom:m", {"response_format": {"type": "json_object"}})
+    assert seen[1][0] == "custom:judge" and not seen[1][1]
 
 
 # ── TLS ───────────────────────────────────────────────────────────────────────
@@ -296,7 +296,7 @@ def test_ca_bundle_system_needs_truststore(monkeypatch):
 # ── diagnosis ─────────────────────────────────────────────────────────────────
 
 
-def _endpoint(name="llmaas"):
+def _endpoint(name="custom"):
     return providers.resolve(f"{name}:m", GATEWAY)
 
 
@@ -314,7 +314,7 @@ def test_connect_hints(monkeypatch):
     monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
     hint = openrouter.connect_hint(_tls_failure(), _endpoint())
     assert "TLS certificate is not trusted" in hint
-    assert "providers.llmaas.ca_bundle" in hint and "REQUESTS_CA_BUNDLE" not in hint
+    assert "providers.custom.ca_bundle" in hint and "REQUESTS_CA_BUNDLE" not in hint
     monkeypatch.setenv("REQUESTS_CA_BUNDLE", "/etc/corp.pem")
     monkeypatch.delenv("SSL_CERT_FILE", raising=False)
     assert "doesn't read it" in openrouter.connect_hint(_tls_failure(), _endpoint())
@@ -333,17 +333,17 @@ def test_connect_hints(monkeypatch):
 
 def test_a_tls_failure_in_a_call_names_the_fix(client_factory, store, monkeypatch):
     monkeypatch.setattr(openrouter.time, "sleep", lambda s: None)
-    monkeypatch.setenv("LLMAAS_API_KEY", "k")
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
     with pytest.raises(RuntimeError) as exc:
         openrouter_request(
-            client_factory([_tls_failure()]), "Hi", "llmaas:m", providers_config=GATEWAY
+            client_factory([_tls_failure()]), "Hi", "custom:m", providers_config=GATEWAY
         )
     assert "CERTIFICATE_VERIFY_FAILED" in str(exc.value)
     assert "ca_bundle" in str(exc.value)
 
 
 def test_fetch_local_models_reports_refused_credentials(client_factory, monkeypatch):
-    monkeypatch.setenv("LLMAAS_API_KEY", "k")
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
     for status, words in ((401, "refused the credentials"), (407, "proxy wants")):
         client = client_factory([httpx.Response(status, json={})])
         with pytest.raises(openrouter.Rejected, match=words):
@@ -356,7 +356,7 @@ def test_fetch_local_models_reports_refused_credentials(client_factory, monkeypa
 def _config(**extra):
     return {
         "name": "Gateway",
-        "models": ["llmaas:m"],
+        "models": ["custom:m"],
         "providers": GATEWAY,
         "prompts": [{"id": "v1", "template": "Classify"}],
         "test_cases": [
@@ -379,21 +379,21 @@ def _run(monkeypatch, config, fetch):
 
 
 def test_preflight_shows_the_real_cause(monkeypatch):
-    monkeypatch.setenv("LLMAAS_API_KEY", "k")
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
 
     def fail(client, endpoint):
         raise _tls_failure()
 
     message, ran = _run(monkeypatch, _config(), fail)
     assert not ran
-    assert message.startswith("✗  Can't reach llmaas at https://llmaas.corp.example/v1")
+    assert message.startswith("✗  Can't reach custom at https://custom.corp.example/v1")
     assert "CERTIFICATE_VERIFY_FAILED" in message and "ca_bundle" in message
 
 
 def test_preflight_stops_on_refused_credentials_unless_models_are_unchecked(
     monkeypatch, capsys
 ):
-    monkeypatch.setenv("LLMAAS_API_KEY", "k")
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
 
     def refuse(client, endpoint):
         raise openrouter.Rejected("it refused the credentials (HTTP 401).")
@@ -403,23 +403,23 @@ def test_preflight_stops_on_refused_credentials_unless_models_are_unchecked(
     unchecked = _config(providers=_gateway(check_models=False))
     code, ran = _run(monkeypatch, unchecked, refuse)
     assert (code, ran) == (0, True)
-    assert "⚠  llmaas at https://llmaas.corp.example/v1" in capsys.readouterr().err
+    assert "⚠  custom at https://custom.corp.example/v1" in capsys.readouterr().err
 
 
 def test_preflight_names_every_unset_variable(monkeypatch):
-    monkeypatch.delenv("LLMAAS_API_KEY", raising=False)
+    monkeypatch.delenv("CUSTOM_API_KEY", raising=False)
     monkeypatch.delenv("APP_ID", raising=False)
     config = _config(providers=_gateway(headers={"X-App-Id": "${APP_ID}"}))
     message, ran = _run(monkeypatch, config, lambda c, e: pytest.fail("fetched"))
     assert not ran
     assert (
-        "LLMAAS_API_KEY is not set (providers.llmaas.api_key_env reads it)" in message
+        "CUSTOM_API_KEY is not set (providers.custom.api_key_env reads it)" in message
     )
-    assert "APP_ID is not set (providers.llmaas.headers.X-App-Id reads it)" in message
+    assert "APP_ID is not set (providers.custom.headers.X-App-Id reads it)" in message
 
 
 def test_preflight_says_when_model_names_are_not_checked(monkeypatch, capsys):
-    monkeypatch.setenv("LLMAAS_API_KEY", "k")
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
     code, ran = _run(monkeypatch, _config(), lambda c, e: None)
     assert (code, ran) == (0, True)
     assert "doesn't list its models" in capsys.readouterr().err
@@ -432,9 +432,9 @@ def test_validate_accepts_a_full_gateway_config(tmp_path):
     (tmp_path / "ca.pem").write_text("x")
     config = _config(
         providers={
-            "llmaas": {
-                "base_url": "${LLMAAS_URL_UNSET_IN_TESTS}",
-                "api_key_env": "LLMAAS_API_KEY",
+            "custom": {
+                "base_url": "${CUSTOM_URL_UNSET_IN_TESTS}",
+                "api_key_env": "CUSTOM_API_KEY",
                 "api_key_header": "X-API-Key",
                 "api_key_prefix": "",
                 "headers": {"X-App-Id": "${APP_ID}", "X-Team": "risk"},
@@ -540,30 +540,30 @@ def test_validate_rejects_request_param_mistakes(inference, message):
 
 
 def test_validate_warns(monkeypatch):
-    monkeypatch.setenv("LLMAAS_URL", "http://10.1.2.3:8000/v1")
+    monkeypatch.setenv("CUSTOM_URL", "http://10.1.2.3:8000/v1")
     config = _config(
         providers={
-            "llmaas": {
-                "base_url": "${LLMAAS_URL}",
-                "api_key_env": "LLMAAS_API_KEY",
+            "custom": {
+                "base_url": "${CUSTOM_URL}",
+                "api_key_env": "CUSTOM_API_KEY",
                 "headers": {"X-App-Id": "$APP_ID"},
             },
             "lab": {"base_url": "http://localhost:8000/v1", "api_key_prefix": "Token"},
         }
     )
     _, warnings = validate(config)
-    assert any("providers.llmaas.base_url is plain http" in w for w in warnings)
+    assert any("providers.custom.base_url is plain http" in w for w in warnings)
     assert any("write ${APP_ID}" in w for w in warnings)
     assert any("providers.lab.api_key_prefix has no effect" in w for w in warnings)
     assert not any("providers.lab.base_url is plain http" in w for w in warnings)
 
 
 def test_validate_checks_an_expanded_base_url(monkeypatch):
-    config = _config(providers={"llmaas": {"base_url": "${LLMAAS_URL}"}})
-    monkeypatch.setenv("LLMAAS_URL", "gw.example/v1")
+    config = _config(providers={"custom": {"base_url": "${CUSTOM_URL}"}})
+    monkeypatch.setenv("CUSTOM_URL", "gw.example/v1")
     errors, _ = validate(config)
     assert any("base_url must be an http(s) URL" in e for e in errors)
-    monkeypatch.delenv("LLMAAS_URL")
+    monkeypatch.delenv("CUSTOM_URL")
     assert validate(config)[0] == []
 
 
@@ -636,14 +636,14 @@ def test_plain_http_with_a_password_in_the_url_warns():
 
 
 def test_a_line_break_in_a_secret_is_refused_without_echoing_it(monkeypatch):
-    monkeypatch.setenv("LLMAAS_API_KEY", "FAKE-KEY\nline2")
+    monkeypatch.setenv("CUSTOM_API_KEY", "FAKE-KEY\nline2")
     with pytest.raises(ProviderError) as exc:
-        providers.resolve("llmaas:m", GATEWAY).request_headers()
-    assert "LLMAAS_API_KEY contains a line break" in str(exc.value)
+        providers.resolve("custom:m", GATEWAY).request_headers()
+    assert "CUSTOM_API_KEY contains a line break" in str(exc.value)
     assert "FAKE-KEY" not in str(exc.value)
-    monkeypatch.setenv("LLMAAS_API_KEY", "k")
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
     monkeypatch.setenv("TOKEN", "FAKE-TOKEN\rx")
-    endpoint = providers.resolve("llmaas:m", _gateway(headers={"X-T": "${TOKEN}"}))
+    endpoint = providers.resolve("custom:m", _gateway(headers={"X-T": "${TOKEN}"}))
     with pytest.raises(ProviderError, match="headers.X-T contains a line break") as exc:
         endpoint.request_headers()
     assert "FAKE-TOKEN" not in str(exc.value)
@@ -729,16 +729,16 @@ def test_an_unreachable_proxy_is_named(monkeypatch):
     hint = openrouter.connect_hint(refused, _endpoint())
     assert "proxy http://proxy.corp:3128" in hint and "FAKE2" not in hint
     # NO_PROXY with host:port, as httpx matches it (a default port never matches).
-    monkeypatch.setenv("NO_PROXY", "llmaas.corp.example:8443")
-    monkeypatch.setenv("no_proxy", "llmaas.corp.example:8443")
+    monkeypatch.setenv("NO_PROXY", "custom.corp.example:8443")
+    monkeypatch.setenv("no_proxy", "custom.corp.example:8443")
     assert "proxy" not in openrouter.connect_hint(
         refused,
         providers.resolve(
-            "llmaas:m", _gateway(base_url="https://llmaas.corp.example:8443/v1")
+            "custom:m", _gateway(base_url="https://custom.corp.example:8443/v1")
         ),
     )
-    monkeypatch.setenv("NO_PROXY", "llmaas.corp.example")
-    monkeypatch.setenv("no_proxy", "llmaas.corp.example")
+    monkeypatch.setenv("NO_PROXY", "custom.corp.example")
+    monkeypatch.setenv("no_proxy", "custom.corp.example")
     assert "nothing listens" in openrouter.connect_hint(refused, _endpoint())
     # A host named like a proxy is not a proxy problem.
     for name in ("HTTPS_PROXY", "https_proxy"):
@@ -853,15 +853,15 @@ def _cert_error(code, text):
 def test_each_certificate_failure_gets_its_own_hint():
     plain, with_ca = (
         _endpoint(),
-        providers.resolve("llmaas:m", _gateway(ca_bundle="ca.pem")),
+        providers.resolve("custom:m", _gateway(ca_bundle="ca.pem")),
     )
     assert "expired" in openrouter.connect_hint(
         _cert_error(10, "certificate has expired"), with_ca
     )
     untrusted = _cert_error(20, "unable to get local issuer certificate")
-    assert "Set providers.llmaas.ca_bundle" in openrouter.connect_hint(untrusted, plain)
+    assert "Set providers.custom.ca_bundle" in openrouter.connect_hint(untrusted, plain)
     assert (
-        "isn't signed by a CA in providers.llmaas.ca_bundle"
+        "isn't signed by a CA in providers.custom.ca_bundle"
         in openrouter.connect_hint(untrusted, with_ca)
     )
     assert "was rejected" in openrouter.connect_hint(
@@ -899,9 +899,9 @@ def test_a_null_setting_keeps_the_builtin_default():
 
 
 def test_api_key_env_is_a_variable_name_and_never_echoed():
-    errors, _ = validate(_config(providers=_gateway(api_key_env="${LLMAAS_API_KEY}")))
+    errors, _ = validate(_config(providers=_gateway(api_key_env="${CUSTOM_API_KEY}")))
     assert any(
-        "api_key_env is the variable's name: write LLMAAS_API_KEY" in e for e in errors
+        "api_key_env is the variable's name: write CUSTOM_API_KEY" in e for e in errors
     )
     errors, _ = validate(
         _config(providers=_gateway(api_key_env="sk-FAKE-pasted-key-1234"))
@@ -928,7 +928,7 @@ def test_an_unparsable_proxy_stops_without_quoting_it(monkeypatch, capsys):
     with pytest.raises(openrouter.ClientSetupError) as exc:
         openrouter.make_client()
     assert "PX" not in str(exc.value) and exc.value.__cause__ is None
-    monkeypatch.setenv("LLMAAS_API_KEY", "k")
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
     monkeypatch.setattr(main, "load_config", lambda p: _config())
     monkeypatch.setattr(main.sys, "argv", ["evalblink", "run", "bench.yaml"])
     with pytest.raises(SystemExit) as stop:
@@ -971,14 +971,14 @@ def test_proxy_routing_follows_httpx(monkeypatch):
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3999")
     monkeypatch.setenv("https_proxy", "http://127.0.0.1:3999")
     refused = httpx.ConnectError("[Errno 61] Connection refused")
-    for no_proxy in ("https://llmaas.corp.example", "llmaas.corp.example"):
+    for no_proxy in ("https://custom.corp.example", "custom.corp.example"):
         monkeypatch.setenv("NO_PROXY", no_proxy)
         monkeypatch.setenv("no_proxy", no_proxy)
         assert "proxy" not in openrouter.connect_hint(refused, _endpoint()), no_proxy
     monkeypatch.setenv(
-        "NO_PROXY", "llmaas.corp.example:443"
+        "NO_PROXY", "custom.corp.example:443"
     )  # a default port never matches
-    monkeypatch.setenv("no_proxy", "llmaas.corp.example:443")
+    monkeypatch.setenv("no_proxy", "custom.corp.example:443")
     assert "through the proxy http://127.0.0.1:3999" in openrouter.connect_hint(
         refused, _endpoint()
     )
@@ -1001,7 +1001,7 @@ def test_system_trust_store_failures_are_read_from_their_text(text, words):
     cause.verify_code = -67818  # an OSStatus, as truststore reports on macOS
     exc = httpx.ConnectError(text)
     exc.__cause__ = cause
-    system = providers.resolve("llmaas:m", _gateway(ca_bundle="system"))
+    system = providers.resolve("custom:m", _gateway(ca_bundle="system"))
     assert words in openrouter.connect_hint(exc, system)
 
 
@@ -1012,6 +1012,6 @@ def test_an_odd_gateway_cost_counts_zero(cost, client_factory, store):
         "usage": {"prompt_tokens": 3, "completion_tokens": 1, "cost": cost},
     }
     result = openrouter_request(
-        client_factory(body), "Hi", "llmaas:m", providers_config=GATEWAY
+        client_factory(body), "Hi", "custom:m", providers_config=GATEWAY
     )
     assert (result["response"], result["cost"]) == ("ok", 0)
