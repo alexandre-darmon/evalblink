@@ -119,7 +119,7 @@ inference:
   max_tokens: 200
 
 evaluation:
-  judge_model: "google/gemini-2.5-flash"  # vendor shared by no candidate (avoids self-preference)
+  judge_model: "google/gemini-2.5-flash-lite"  # vendor shared by no candidate (avoids self-preference)
   judge_threshold: 0.70      # per-case pass threshold for llm_judge (default: 0.70)
 
 prompts:
@@ -260,7 +260,7 @@ How each number is computed: [Statistics](https://github.com/alexandre-darmon/ev
 evalblink run my_benchmark.yaml --dry-run    # the Quickstart config above
 ```
 
-![Output of evalblink run --dry-run: estimated tokens and cost per model and prompt, $0.089304 in total, within the $10 budget.](https://raw.githubusercontent.com/alexandre-darmon/evalblink/main/docs/assets/dry-run.svg)
+![Output of evalblink run --dry-run: estimated tokens and cost per model and prompt, $0.037360 in total, within the $10 budget.](https://raw.githubusercontent.com/alexandre-darmon/evalblink/main/docs/assets/dry-run.svg)
 
 <details>
 <summary>Full output as text</summary>
@@ -270,17 +270,17 @@ evalblink run my_benchmark.yaml --dry-run    # the Quickstart config above
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┓
 ┃ Model                        ┃ Prompt ┃ Est prompt tok ┃ Est completion tok ┃  Est cost ┃
 ┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━┩
-│ openai/gpt-4o-mini           │ v1     │            191 │                800 │ $0.010830 │
-│ openai/gpt-4o-mini           │ v2     │            246 │                800 │ $0.010843 │
-│ anthropic/claude-sonnet-4.6  │ v1     │            191 │                800 │ $0.022895 │
-│ anthropic/claude-sonnet-4.6  │ v2     │            246 │                800 │ $0.023064 │
-│ mistralai/mistral-small-2603 │ v1     │            191 │                800 │ $0.010830 │
-│ mistralai/mistral-small-2603 │ v2     │            246 │                800 │ $0.010843 │
+│ openai/gpt-4o-mini           │ v1     │            191 │                800 │ $0.002174 │
+│ openai/gpt-4o-mini           │ v2     │            246 │                800 │ $0.002184 │
+│ anthropic/claude-sonnet-4.6  │ v1     │            191 │                800 │ $0.014239 │
+│ anthropic/claude-sonnet-4.6  │ v2     │            246 │                800 │ $0.014405 │
+│ mistralai/mistral-small-2603 │ v1     │            191 │                800 │ $0.002174 │
+│ mistralai/mistral-small-2603 │ v2     │            246 │                800 │ $0.002184 │
 └──────────────────────────────┴────────┴────────────────┴────────────────────┴───────────┘
-Judge cost (llm_judge cases): $0.061942
-Estimated total cost: $0.089304
+Judge cost (llm_judge cases): $0.009998
+Estimated total cost: $0.037360
 Estimate only — completion tokens assume max_tokens (capped at each model's output limit); prompt tokens ≈ chars/4.
-✓ Within budget: estimate $0.089304 ≤ max_cost_usd $10.000000.
+✓ Within budget: estimate $0.037360 ≤ max_cost_usd $10.000000.
 ```
 
 </details>

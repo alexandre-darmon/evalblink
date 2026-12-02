@@ -402,7 +402,7 @@ def dry_run(fonts):
     c = Canvas(
         fonts,
         "evalblink run --dry-run: estimated tokens and cost per model and prompt,"
-        " $0.089304 in total, within the $10 budget, with no API calls.",
+        " $0.037360 in total, within the $10 budget, with no API calls.",
     )
     y = header(c, "evalblink run my_benchmark.yaml --dry-run")
     y = table(
@@ -417,20 +417,20 @@ def dry_run(fonts):
             ("Est cost", 9, True),
         ),
         (
-            ("openai/gpt-4o-mini", "v1", "191", "800", "$0.010830"),
-            ("openai/gpt-4o-mini", "v2", "246", "800", "$0.010843"),
-            ("anthropic/claude-sonnet-4.6", "v1", "191", "800", "$0.022895"),
-            ("anthropic/claude-sonnet-4.6", "v2", "246", "800", "$0.023064"),
-            ("mistralai/mistral-small-2603", "v1", "191", "800", "$0.010830"),
-            ("mistralai/mistral-small-2603", "v2", "246", "800", "$0.010843"),
+            ("openai/gpt-4o-mini", "v1", "191", "800", "$0.002174"),
+            ("openai/gpt-4o-mini", "v2", "246", "800", "$0.002184"),
+            ("anthropic/claude-sonnet-4.6", "v1", "191", "800", "$0.014239"),
+            ("anthropic/claude-sonnet-4.6", "v2", "246", "800", "$0.014405"),
+            ("mistralai/mistral-small-2603", "v1", "191", "800", "$0.002174"),
+            ("mistralai/mistral-small-2603", "v2", "246", "800", "$0.002184"),
         ),
     )
     y += 34
     c.text(MARGIN, y, "Judge cost (llm_judge cases)", MUTED)
-    c.text(WIDTH - MARGIN, y, "$0.061942", BODY, end=True)
+    c.text(WIDTH - MARGIN, y, "$0.009998", BODY, end=True)
     y += 32
     c.text(MARGIN, y, "Estimated total cost", INK, BOLD, 21)
-    c.text(WIDTH - MARGIN, y, "$0.089304", INK, end=True)
+    c.text(WIDTH - MARGIN, y, "$0.037360", INK, end=True)
     y += 28
     c.text(
         MARGIN,
@@ -441,7 +441,7 @@ def dry_run(fonts):
         size=16,
     )
     y += 20
-    y = verdict(c, y, "WITHIN BUDGET", "estimate $0.089304 ≤ max_cost_usd $10.000000")
+    y = verdict(c, y, "WITHIN BUDGET", "estimate $0.037360 ≤ max_cost_usd $10.000000")
     return c.svg(y + 40)
 
 

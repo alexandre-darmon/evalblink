@@ -20,7 +20,7 @@ prompts:
     template: "Ticket: {{ ticket }}"
 
 models:
-  - "particle-ai/particle-1:free"
+  - "liquid/lfm-3-1.7b:free"
 
 variables:
   labels: "billing, order_issue, product_question, other"
