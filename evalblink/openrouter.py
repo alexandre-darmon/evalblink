@@ -46,7 +46,7 @@ MAX_RETRIES = 4
 RATE_LIMIT_BACKOFF = 5
 MAX_BACKOFF = 60
 RATE_LIMIT_HINT = (
-    " Rate-limited: free models allow few calls per minute. Retry later, lower"
+    "Rate-limited: free models allow few calls per minute. Retry later, lower"
     " `concurrency`, or add a paid model (e.g. openai/gpt-oss-20b)."
 )
 
@@ -89,6 +89,67 @@ def clean_text(text: str) -> str:
     replaced, so it can be UTF-8 encoded for the request body, files and the
     terminal."""
     return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def _own_text(exc: BaseException) -> str:
+    """``exc``'s message: its single string argument as is — ``str()`` of an
+    ``OSError`` with one argument is the tuple ``('…',)`` — else ``str(exc)``."""
+    args = getattr(exc, "args", ())
+    if len(args) == 1 and isinstance(args[0], BaseException):
+        return _own_text(args[0])
+    if len(args) == 1 and isinstance(args[0], str):
+        return args[0].strip()
+    return str(exc).strip()
+
+
+def _timeout_seconds(exc: BaseException) -> float | None:
+    """The timeout (seconds) an ``httpx.TimeoutException`` ran into, read from
+    its request; ``None`` when unknown."""
+    phase = {
+        httpx.ConnectTimeout: "connect",
+        httpx.ReadTimeout: "read",
+        httpx.WriteTimeout: "write",
+        httpx.PoolTimeout: "pool",
+    }.get(type(exc))
+    try:
+        seconds = exc.request.extensions["timeout"][phase]
+    except (RuntimeError, AttributeError, KeyError, TypeError):
+        return None
+    return seconds if is_number(seconds) else None
+
+
+def _seconds(value) -> str:
+    return f"{value:g}" if is_number(value) else str(value)
+
+
+def error_text(exc: BaseException) -> str:
+    """``exc`` as plain text for the user: a timeout with the seconds it ran
+    into, else the message of the deepest exception in its chain that carries
+    the same text — httpx repeats ``str()`` of its cause, which for
+    truststore's one-argument ``SSLCertVerificationError`` is a tuple repr —
+    with no-break spaces as spaces; the type's name when there is no text."""
+    if isinstance(exc, httpx.TimeoutException):
+        seconds = _timeout_seconds(exc)
+        if seconds is not None:
+            return f"timed out after {_seconds(seconds)} s"
+    chain = list(_chain(exc))
+    same = [e for e in chain if str(e) == str(exc)]
+    for e in [*reversed(same), *chain]:
+        text = _own_text(e).replace("\xa0", " ").replace(" ", " ")
+        if text:
+            return clean_text(text)
+    return type(exc).__name__
+
+
+def with_hint(text: str, hint: str) -> str:
+    """``text`` followed by the sentence ``hint``, with a period between them
+    unless ``text`` already ends a sentence."""
+    text, hint = text.rstrip(), hint.strip()
+    if not hint:
+        return text
+    if text and not text.endswith((".", "!", "?")):
+        text += "."
+    return f"{text} {hint}" if text else hint
 
 
 # The fields of a completion result, as returned and as cached.
@@ -135,7 +196,7 @@ def _cache_set(key: str, value: dict) -> None:
         if not _cache_write_warned:
             _cache_write_warned = True
             print(
-                f"⚠️  Could not write the response cache ({exc}); continuing.",
+                f"⚠️  Could not write the response cache ({error_text(exc)}); continuing.",
                 file=sys.stderr,
             )
 
@@ -212,7 +273,9 @@ def _ssl_context(ca: str) -> ssl.SSLContext:
     try:
         return ssl.create_default_context(cafile=ca)
     except (ssl.SSLError, OSError, ValueError) as exc:
-        raise RuntimeError(f"ca_bundle {ca} is not a PEM CA bundle ({exc})") from exc
+        raise RuntimeError(
+            f"ca_bundle {ca} is not a PEM CA bundle ({error_text(exc)})"
+        ) from exc
 
 
 class ClientSetupError(RuntimeError):
@@ -364,8 +427,20 @@ def connect_hint(exc: BaseException, endpoint: Endpoint) -> str:
         )
     ):
         return "the host name doesn't resolve. Check base_url, and the VPN if it is internal"
-    if isinstance(exc, httpx.ConnectTimeout):
-        return "no answer while connecting. Check the VPN, a firewall or the proxy settings"
+    if isinstance(exc, httpx.TimeoutException):
+        # The setting only matters when it set this timeout (`run`'s /models
+        # check waits at most 30 s whatever it says).
+        seconds = _timeout_seconds(exc)
+        setting = seconds is None or seconds >= endpoint.timeout
+        if isinstance(exc, httpx.ConnectTimeout):
+            return "no answer while connecting. Check the VPN, a firewall or the" + (
+                f" proxy settings, or raise {where}.timeout if it is too low"
+                if setting
+                else " proxy settings"
+            )
+        return "the server took longer than its timeout to answer" + (
+            f". Raise {where}.timeout if it is just slow" if setting else ""
+        )
     if isinstance(exc, httpx.ConnectError):
         if endpoint.start:
             return f"is it running? Start it: {endpoint.start}"
@@ -406,15 +481,15 @@ def _env_proxy(endpoint: Endpoint) -> str | None:
 def auth_hint(endpoint: Endpoint) -> str:
     """What to check when ``endpoint`` rejects the request's credentials."""
     if not endpoint.local:
-        return " Check OPENROUTER_API_KEY."
+        return "Check OPENROUTER_API_KEY."
     where = f"providers.{endpoint.provider}"
     if endpoint.api_key_env:
         return (
-            f" Check {endpoint.api_key_env} and how it is sent: in"
+            f"Check {endpoint.api_key_env} and how it is sent: in"
             f" `{endpoint.api_key_header}`, set by {where}.api_key_header and"
             " api_key_prefix."
         )
-    return f" The server wants credentials: set {where}.api_key_env or headers."
+    return f"The server wants credentials: set {where}.api_key_env or headers."
 
 
 class Rejected(RuntimeError):
@@ -528,7 +603,7 @@ def openrouter_request(
         json_problem(payload)
     except (TypeError, ValueError) as exc:
         raise RuntimeError(
-            f"the request holds a value that isn't JSON ({exc}): check"
+            f"the request holds a value that isn't JSON ({error_text(exc)}): check"
             " inference.extra_body and inference.response_format"
         ) from exc
     key = cache.sha256_key({**keyed, "sample": sample} if sample else keyed)
@@ -582,18 +657,22 @@ def openrouter_request(
             # Local timeout / connection failure — treat like an upstream 504.
             # Any other client-side error (bad gzip, redirect loop) fails at once.
             if last or not isinstance(exc, httpx.TransportError):
-                detail = str(exc) or type(exc).__name__
+                tries = f"after {attempt + 1} attempt(s)"
                 if isinstance(exc, httpx.TimeoutException):
-                    what = "timed out"
+                    seconds = _seconds(_timeout_seconds(exc) or timeout)
+                    setting = (
+                        f"providers.{endpoint.provider}.timeout"
+                        if endpoint.local
+                        else "the default for OpenRouter"
+                    )
+                    what = f"timed out {tries} ({seconds} s each, {setting})"
                 elif isinstance(exc, httpx.TransportError):
-                    what = f"failed to connect ({detail})"
+                    what = f"failed to connect ({error_text(exc)}) {tries}"
                 else:
-                    what = f"failed ({detail})"
+                    what = f"failed ({error_text(exc)}) {tries}"
                 hint = connect_hint(exc, endpoint) if endpoint.local else ""
                 hint = f" — {hint}" if hint else ""
-                raise RuntimeError(
-                    f"{label} request {what} after {attempt + 1} attempt(s){hint}"
-                ) from exc
+                raise RuntimeError(f"{label} request {what}{hint}") from exc
             time.sleep(2**attempt)
             continue
 
@@ -621,22 +700,30 @@ def openrouter_request(
         break
 
     # The free-model advice is OpenRouter's; a local server's 429 is its own.
-    rate_hint = RATE_LIMIT_HINT if rate_limited and not endpoint.local else ""
+    hint = RATE_LIMIT_HINT if rate_limited and not endpoint.local else ""
     if endpoint.local and (status in (401, 403) or code in (401, 403)):
-        rate_hint = auth_hint(endpoint)
+        hint = auth_hint(endpoint)
     if error is not None:
         message = error.get("message") if isinstance(error, dict) else error
+        # The body's own code only when it says more than the status line
+        # (local servers send `"code": null`).
+        shown = f" {code}" if code is not None and str(code) != str(status) else ""
         raise RuntimeError(
-            f"{label} error {code if code is not None else status}"
-            f" (HTTP {status}): {clean_text(str(message))}" + rate_hint
+            with_hint(
+                f"{label} error{shown} (HTTP {status}): {clean_text(str(message))}",
+                hint,
+            )
         )
     if full is None:
         raise RuntimeError(
-            f"{label} returned a non-JSON response (HTTP {status}):"
-            f" {response.text[:200]!r}" + rate_hint
+            with_hint(
+                f"{label} returned a non-JSON response (HTTP {status}):"
+                f" {response.text[:200]!r}",
+                hint,
+            )
         )
     if status >= 400:
-        raise RuntimeError(f"{label} HTTP {status}: {str(full)[:200]}" + rate_hint)
+        raise RuntimeError(with_hint(f"{label} HTTP {status}: {str(full)[:200]}", hint))
     try:
         usage = full["usage"] if not endpoint.local else full.get("usage") or {}
         request_result = {
@@ -799,7 +886,7 @@ def fetch_models(client: httpx.Client, use_cache: bool = True) -> dict:
             )
     except OSError as exc:
         print(
-            f"⚠️  Could not cache the model catalog ({exc}); continuing.",
+            f"⚠️  Could not cache the model catalog ({error_text(exc)}); continuing.",
             file=sys.stderr,
         )
     return models
@@ -830,7 +917,7 @@ def fetch_local_models(client: httpx.Client, endpoint: Endpoint) -> list[str] | 
             if response.status_code == 407
             else auth_hint(endpoint)
         )
-        raise Rejected(f"{what} (HTTP {response.status_code}).{hint}")
+        raise Rejected(with_hint(f"{what} (HTTP {response.status_code})", hint))
     try:
         data = response.json().get("data") if response.status_code < 400 else None
     except (ValueError, AttributeError):

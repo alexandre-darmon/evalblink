@@ -205,6 +205,83 @@ def test_a_rejected_key_says_what_to_check(client_factory, store, monkeypatch):
     message = str(exc.value)
     assert "invalid token" in message
     assert "Check CUSTOM_API_KEY and how it is sent: in `Authorization`" in message
+    assert "invalid token. Check CUSTOM_API_KEY" in message
+
+
+@pytest.mark.parametrize(
+    "settings, server, joined",
+    [
+        (
+            {},
+            "Missing Authentication header",
+            "error (HTTP 401): Missing Authentication header. Check CUSTOM_API_KEY",
+        ),
+        ({}, "Invalid key.", "Invalid key. Check CUSTOM_API_KEY"),
+        (
+            {"api_key_env": None},
+            "Unauthorized",
+            "Unauthorized. The server wants credentials:",
+        ),
+    ],
+)
+def test_the_auth_hint_is_its_own_sentence(
+    client_factory, store, monkeypatch, settings, server, joined
+):
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
+    denied = httpx.Response(401, json={"error": {"message": server, "code": 401}})
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(
+            client_factory([denied]),
+            "Hi",
+            "custom:m",
+            providers_config=_gateway(**settings),
+        )
+    assert joined in str(exc.value) and ".." not in str(exc.value)
+    assert "401 (HTTP 401)" not in str(exc.value)
+
+
+def test_a_rejected_non_json_reply_gets_a_separate_hint(
+    client_factory, store, monkeypatch
+):
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
+    denied = httpx.Response(403, text="Forbidden")
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(
+            client_factory([denied]), "Hi", "custom:m", providers_config=GATEWAY
+        )
+    assert "(HTTP 403): 'Forbidden'. Check CUSTOM_API_KEY" in str(exc.value)
+
+
+def test_a_provider_timeout_names_its_setting(client_factory, store, monkeypatch):
+    monkeypatch.setattr(openrouter.time, "sleep", lambda s: None)
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
+    request = httpx.Request(
+        "POST",
+        "https://custom.corp.example/v1/chat/completions",
+        extensions={
+            "timeout": dict.fromkeys(("connect", "read", "write", "pool"), 0.6)
+        },
+    )
+    slow = httpx.ReadTimeout("timed out", request=request)
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(
+            client_factory([slow]), "Hi", "custom:m", providers_config=GATEWAY
+        )
+    message = str(exc.value)
+    assert message.startswith(
+        "custom (https://custom.corp.example/v1) request timed out after"
+        f" {openrouter.MAX_RETRIES} attempt(s) (0.6 s each, providers.custom.timeout)"
+    )
+    # Without the request, the configured value.
+    with pytest.raises(
+        RuntimeError, match=r"\(0\.25 s each, providers\.custom\.timeout\)"
+    ):
+        openrouter_request(
+            client_factory([httpx.ReadTimeout("timed out")]),
+            "Hi",
+            "custom:m",
+            providers_config=_gateway(timeout=0.25),
+        )
 
 
 def test_request_params_from_inference():
@@ -324,6 +401,17 @@ def test_connect_hints(monkeypatch):
     assert "doesn't resolve" in openrouter.connect_hint(dns, _endpoint())
     slow = httpx.ConnectTimeout("timed out")
     assert "VPN" in openrouter.connect_hint(slow, _endpoint())
+    assert "providers.custom.timeout" in openrouter.connect_hint(slow, _endpoint())
+    late = openrouter.connect_hint(httpx.ReadTimeout("timed out"), _endpoint())
+    assert "VPN" not in late and "Raise providers.custom.timeout" in late
+    # `run`'s /models check waits 30 s at most: a 600 s setting didn't decide it.
+    capped = httpx.Request(
+        "GET",
+        "https://custom.corp.example/v1/models",
+        extensions={"timeout": {"read": 30}},
+    )
+    late = openrouter.connect_hint(httpx.ReadTimeout("x", request=capped), _endpoint())
+    assert late == "the server took longer than its timeout to answer"
     refused = httpx.ConnectError("[Errno 61] Connection refused")
     assert "nothing listens" in openrouter.connect_hint(refused, _endpoint())
     assert "Start it: ollama serve" in openrouter.connect_hint(
@@ -346,8 +434,15 @@ def test_fetch_local_models_reports_refused_credentials(client_factory, monkeypa
     monkeypatch.setenv("CUSTOM_API_KEY", "k")
     for status, words in ((401, "refused the credentials"), (407, "proxy wants")):
         client = client_factory([httpx.Response(status, json={})])
-        with pytest.raises(openrouter.Rejected, match=words):
+        with pytest.raises(openrouter.Rejected, match=words) as exc:
             openrouter.fetch_local_models(client, _endpoint())
+        assert f"(HTTP {status}). " in str(exc.value) and ".." not in str(exc.value)
+    client = client_factory([httpx.Response(401, json={})])
+    with pytest.raises(openrouter.Rejected) as exc:
+        openrouter.fetch_local_models(client, _endpoint())
+    assert str(exc.value).startswith(
+        "it refused the credentials (HTTP 401). Check CUSTOM_API_KEY"
+    )
 
 
 # ── run preflight ─────────────────────────────────────────────────────────────
@@ -388,6 +483,47 @@ def test_preflight_shows_the_real_cause(monkeypatch):
     assert not ran
     assert message.startswith("✗  Can't reach custom at https://custom.corp.example/v1")
     assert "CERTIFICATE_VERIFY_FAILED" in message and "ca_bundle" in message
+
+
+def test_preflight_shows_a_trust_store_reason_as_text(monkeypatch):
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
+
+    def fail(client, endpoint):
+        # As truststore and httpx raise it: the OS reason as the single
+        # argument, its tuple str() copied by httpx.
+        cause = ssl.SSLCertVerificationError(
+            "Le certificat «\xa0srv\xa0» n’est pas fiable."
+        )
+        middle = httpx.ConnectError(str(cause))
+        middle.__cause__ = cause
+        exc = httpx.ConnectError(str(middle))
+        exc.__cause__ = middle
+        raise exc
+
+    config = _config(providers=_gateway(ca_bundle="system"))
+    message, ran = _run(monkeypatch, config, fail)
+    assert not ran
+    assert message.startswith(
+        "✗  Can't reach custom at https://custom.corp.example/v1"
+        " (Le certificat « srv » n’est pas fiable.). The operating system"
+    )
+
+
+def test_preflight_timeout_names_the_setting(monkeypatch):
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
+
+    def fail(client, endpoint):
+        request = httpx.Request(
+            "GET",
+            "https://custom.corp.example/v1/models",
+            extensions={"timeout": dict.fromkeys(("connect", "read"), 0.001)},
+        )
+        raise httpx.ConnectTimeout("timed out", request=request)
+
+    message, ran = _run(monkeypatch, _config(providers=_gateway(timeout=0.001)), fail)
+    assert not ran
+    assert "(timed out after 0.001 s). No answer while connecting." in message
+    assert "VPN" in message and "providers.custom.timeout" in message
 
 
 def test_preflight_stops_on_refused_credentials_unless_models_are_unchecked(
@@ -582,7 +718,7 @@ def test_a_password_in_base_url_never_shows(client_factory, store, monkeypatch):
             client_factory([denied]), "Hi", "gw:m", providers_config=config
         )
     assert "FAKE-PASS-42" not in str(exc.value)
-    assert "gw (http://***@gw.example:8080/v1) error 400" in str(exc.value)
+    assert "gw (http://***@gw.example:8080/v1) error (HTTP 400)" in str(exc.value)
     # As written: everything up to the last "@" is masked, odd passwords too.
     assert providers.display_url("https://u:p/w@h/x") == "https://***@h/x"
     assert providers.display_url("user:pw@proxy:3128") == "***@proxy:3128"
