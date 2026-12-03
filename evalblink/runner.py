@@ -290,8 +290,21 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
         f"Completion tokens: {response['completion_tokens']} "
         f"Cost: ${response['cost']:.6f}"
     )
-    detail.append(f"Expected: {test_case.get('expected_output')}")
-    detail.append(f"Match result: {match_result}")
+    # What the reply was checked against: a judge's criteria, a Python scorer,
+    # else the expected output (those two modes have none).
+    if evaluation == "llm_judge":
+        detail.append(f"Criteria: {test_case.get('criteria')}")
+        if test_case.get("reference") is not None:
+            detail.append(f"Reference: {test_case['reference']}")
+    elif evaluation == "python":
+        detail.append(f"Scorer: {test_case.get('scorer')}")
+    else:
+        detail.append(f"Expected: {test_case.get('expected_output')}")
+    # A pipeline error is not a fail: the case has no score at all.
+    if status in ERROR_LABELS:
+        detail.append(f"Match result: not scored ({ERROR_LABELS[status]})")
+    else:
+        detail.append(f"Match result: {match_result}")
 
     cost = response["cost"]
     result = {

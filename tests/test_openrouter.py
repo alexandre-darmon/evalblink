@@ -799,7 +799,7 @@ def test_an_openrouter_timeout_names_its_seconds(client_factory, monkeypatch):
         )
     assert str(exc.value) == (
         f"OpenRouter request timed out after {MAX_RETRIES} attempt(s)"
-        " (120 s each, the default for OpenRouter)"
+        " (120 s each, the default for OpenRouter)."
     )
     with pytest.raises(RuntimeError, match=r"\(7\.5 s each, the default"):
         openrouter_request(
@@ -834,3 +834,94 @@ def test_error_text():
     slow = _timed_out(httpx.ConnectTimeout, 0.001)
     assert openrouter.error_text(slow) == "timed out after 0.001 s"
     assert openrouter.error_text(httpx.ConnectTimeout("timed out")) == "timed out"
+
+
+# --- refused credentials and timeouts: whole sentences, hint once ----------
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_rejected_openrouter_key_names_the_variable(client_factory, status):
+    body = {"error": {"code": status, "message": "User not found"}}
+    client = client_factory(httpx.Response(status, json=body))
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(client, "p", "m/x", use_cache=False)
+    assert str(exc.value) == (
+        f"OpenRouter error (HTTP {status}): User not found. Check OPENROUTER_API_KEY."
+    )
+    assert len(client.calls) == 1
+
+
+def test_a_rejected_openrouter_key_in_a_non_json_reply(client_factory):
+    client = client_factory(httpx.Response(401, text="Unauthorized"))
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(client, "p", "m/x", use_cache=False)
+    message = str(exc.value)
+    assert message.endswith("(HTTP 401): 'Unauthorized'. Check OPENROUTER_API_KEY.")
+    assert message.count("OPENROUTER_API_KEY") == 1
+
+
+def test_a_rejected_key_code_in_the_body_only(client_factory):
+    body = {"error": {"code": 401, "message": "No auth credentials found"}}
+    client = client_factory(httpx.Response(200, json=body))
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(client, "p", "m/x", use_cache=False)
+    assert str(exc.value) == (
+        "OpenRouter error 401 (HTTP 200): No auth credentials found."
+        " Check OPENROUTER_API_KEY."
+    )
+
+
+def test_the_judge_gets_the_openrouter_key_hint_once(client_factory):
+    from evalblink import evaluator
+
+    body = {"error": {"code": 401, "message": "User not found"}}
+    client = client_factory(httpx.Response(401, json=body))
+    result = evaluator.evaluate_llm_judge(
+        client, {"judge_model": "j/x"}, "reply", "task", "criteria", use_cache=False
+    )
+    assert result["status"] == "judge_api_error"
+    assert result["error"] == (
+        "OpenRouter error (HTTP 401): User not found. Check OPENROUTER_API_KEY."
+    )
+
+
+def test_a_rate_limit_keeps_its_own_hint(client_factory, monkeypatch):
+    _sleeps(monkeypatch)
+    body = {"error": {"code": 429, "message": "Rate limit exceeded"}}
+    client = client_factory(httpx.Response(429, json=body))
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(client, "p", "m/x", use_cache=False)
+    message = str(exc.value)
+    assert message == (
+        "OpenRouter error (HTTP 429): Rate limit exceeded."
+        f" {openrouter.RATE_LIMIT_HINT}"
+    )
+    assert "OPENROUTER_API_KEY" not in message and ".." not in message
+
+
+def test_a_hint_already_in_the_text_is_not_repeated():
+    text = "error (HTTP 401): bad key. Check OPENROUTER_API_KEY."
+    assert openrouter.with_hint(text, "Check OPENROUTER_API_KEY.") == text
+
+
+@pytest.mark.parametrize("kind", [httpx.ReadTimeout, httpx.ConnectTimeout])
+def test_an_openrouter_timeout_ends_a_sentence(client_factory, monkeypatch, kind):
+    _sleeps(monkeypatch)
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(client_factory(kind("slow")), "p", "m/x", use_cache=False)
+    message = str(exc.value)
+    assert message.endswith("(120 s each, the default for OpenRouter).")
+    assert ".." not in message
+
+
+def test_a_connection_failure_is_left_as_it_was(client_factory, monkeypatch):
+    # Only timeouts gained a full stop: a start hint ends with a command.
+    _sleeps(monkeypatch)
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(
+            client_factory(httpx.ConnectError("Connection refused")),
+            "p",
+            "ollama:m",
+            use_cache=False,
+        )
+    assert str(exc.value).endswith("is it running? Start it: ollama serve")

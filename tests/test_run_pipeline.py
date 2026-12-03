@@ -650,3 +650,72 @@ def test_verbose_still_prints_a_case_that_crashes(monkeypatch, capsys):
     assert "Rendered prompt: hello\n" in out
     assert "Raw response: raw reply\n" in out
     assert "Error: TypeError: cannot compare\n" in out
+
+
+def _verbose_block(capsys):
+    [block] = [b for b in capsys.readouterr().out.split("\n\n") if b.strip()]
+    return block.splitlines()
+
+
+def test_verbose_shows_a_pipeline_error_as_not_scored(monkeypatch, capsys):
+    def fake_candidate(*a, **k):
+        raise RuntimeError("OpenRouter error (HTTP 503): down")
+
+    monkeypatch.setattr(runner, "openrouter_request", fake_candidate)
+    case = {"id": "c0", "variables": {"q": "x"}, "expected_output": "y"}
+    runner.run(_config([{**case, "evaluation": "exact_match"}]), verbose=True)
+    lines = _verbose_block(capsys)
+    assert lines[-2:] == ["Expected: y", "Match result: not scored (API error)"]
+    assert "Match result: False" not in lines
+
+
+def test_verbose_shows_a_judge_case_criteria_not_expected(monkeypatch, capsys):
+    evaluation = {"judge_model": "j/m"}
+    case = {
+        "id": "c1",
+        "variables": {"q": "x"},
+        "evaluation": "llm_judge",
+        "criteria": "be polite",
+        "reference": "Thanks!",
+    }
+    monkeypatch.setattr(runner, "openrouter_request", lambda *a, **k: _resp("hi"))
+    verdict = _resp(json.dumps({"reasoning": "fine", "score": 5}))
+    monkeypatch.setattr(evaluator, "openrouter_request", lambda *a, **k: verdict)
+    runner.run(_config([case], evaluation=evaluation), verbose=True)
+    lines = _verbose_block(capsys)
+    assert lines[-3:] == [
+        "Criteria: be polite",
+        "Reference: Thanks!",
+        "Match result: True",
+    ]
+    assert not any(line.startswith("Expected:") for line in lines)
+
+
+def test_verbose_shows_a_judge_error_as_not_scored(monkeypatch, capsys):
+    case = {"id": "c1", "variables": {"q": "x"}, "evaluation": "llm_judge"}
+    monkeypatch.setattr(runner, "openrouter_request", lambda *a, **k: _resp("hi"))
+
+    def judge_down(*a, **k):
+        raise RuntimeError("OpenRouter error (HTTP 401): User not found.")
+
+    monkeypatch.setattr(evaluator, "openrouter_request", judge_down)
+    config = _config([{**case, "criteria": "c"}], evaluation={"judge_model": "j/m"})
+    runner.run(config, verbose=True)
+    lines = _verbose_block(capsys)
+    assert lines[-2:] == ["Criteria: c", "Match result: not scored (judge API error)"]
+
+
+def test_verbose_shows_a_python_case_scorer(monkeypatch, capsys):
+    monkeypatch.setattr(runner, "openrouter_request", lambda *a, **k: _resp("hi"))
+    monkeypatch.setattr(runner, "load_scorer", lambda spec, base: None)
+    monkeypatch.setattr(runner, "python_score", lambda fn, r, c: (True, 1.0, None))
+    case = {
+        "id": "c1",
+        "variables": {"q": "x"},
+        "evaluation": "python",
+        "scorer": "check.py:score",
+    }
+    runner.run(_config([case]), verbose=True)
+    lines = _verbose_block(capsys)
+    assert lines[-2:] == ["Scorer: check.py:score", "Match result: True"]
+    assert not any(line.startswith("Expected:") for line in lines)

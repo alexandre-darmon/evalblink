@@ -301,6 +301,44 @@ def test_a_provider_timeout_names_its_setting(client_factory, store, monkeypatch
         )
 
 
+@pytest.mark.parametrize(
+    "kind, end",
+    [
+        (
+            httpx.ReadTimeout,
+            (
+                " — the server took longer than its timeout to answer. Raise"
+                " providers.custom.timeout if it is just slow."
+            ),
+        ),
+        (
+            httpx.ConnectTimeout,
+            (
+                " — no answer while connecting. Check the VPN, a firewall or the"
+                " proxy settings, or raise providers.custom.timeout if it is too low."
+            ),
+        ),
+    ],
+)
+def test_a_provider_timeout_ends_with_a_full_stop(
+    client_factory, store, monkeypatch, kind, end
+):
+    monkeypatch.setattr(openrouter.time, "sleep", lambda s: None)
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
+    for var in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(
+            client_factory([kind("timed out")]),
+            "Hi",
+            "custom:m",
+            providers_config=GATEWAY,
+        )
+    message = str(exc.value)
+    assert message.endswith(end), message
+    assert ".." not in message
+
+
 def test_request_params_from_inference():
     assert runner.request_params({"temperature": 0, "max_tokens": 9}) == {}
     assert runner.request_params(
