@@ -6,8 +6,8 @@ which combo wins on quality, which wins on value, and how each combo's quality
 breaks down per tag. The reporter only formats what ``summarize`` returns.
 
 A "combo" is one ``model × prompt`` entry of ``results``; each carries a ``score``
-(pass-rate %, ``success/total*100``) and a ``test_cases`` list whose entries hold
-``tags``, ``match_result`` and ``latency_s``.
+(pass-rate % over its scored cases, ``None`` when none was scored) and a
+``test_cases`` list whose entries hold ``tags``, ``match_result`` and ``latency_s``.
 
 It also owns the statistics: the 95 % interval on a score (:func:`score_interval`),
 whether two scores differ beyond noise (:func:`within_noise`), latency
@@ -202,26 +202,54 @@ def tag_breakdown(combo) -> list[dict]:
     return rows
 
 
-def best_quality(results) -> dict:
-    """Combo with the highest score; ties broken by lower total cost."""
-    return max(results, key=lambda c: (c["score"], -c["total_cost"]))
+def combo_score(combo) -> float | None:
+    """The combo's score (%), or ``None`` when none of its cases was scored.
+
+    Every case a pipeline error leaves the pass rate undefined, not 0: such a
+    combo is never ranked, compared or shown as a score. Records from before
+    this rule stored ``0.0`` for it; their ``scored`` count gives them away.
+    """
+    score = combo.get("score")
+    scored = combo.get("scored")
+    if scored is None and combo.get("total") is not None:
+        scored = combo["total"] - (combo.get("errors") or 0)
+    if score is None or scored == 0:
+        return None
+    return score
 
 
-def best_value(results) -> dict:
-    """Combo with the best score-per-dollar.
+def _ranked(results) -> list:
+    """The combos with a score: the only ones a pick can name."""
+    return [c for c in results if combo_score(c) is not None]
+
+
+def best_quality(results) -> dict | None:
+    """Combo with the highest score; ties broken by lower total cost.
+    ``None`` when no combo has a score."""
+    ranked = _ranked(results)
+    if not ranked:
+        return None
+    return max(ranked, key=lambda c: (combo_score(c), -c["total_cost"]))
+
+
+def best_value(results) -> dict | None:
+    """Combo with the best score-per-dollar (``None`` when none has a score).
 
     ``score / max(total_cost, _COST_FLOOR)`` — with free models (cost 0) the floor
     makes this fall back to the highest-scoring combo. A documented heuristic; easy
     to retune later.
     """
-    return max(results, key=lambda c: c["score"] / max(c["total_cost"], _COST_FLOOR))
+    ranked = _ranked(results)
+    if not ranked:
+        return None
+    return max(ranked, key=lambda c: combo_score(c) / max(c["total_cost"], _COST_FLOOR))
 
 
 def fail_safe_score(combo) -> float:
     """Pass rate (%) with unscored cases counted as failures."""
     total = combo.get("total")
     if total is None:  # a hand-built combo without counts: its score is all we have
-        return combo["score"]
+        return combo_score(combo) or 0.0
     return combo.get("success", 0) / total * 100 if total else 0.0
 
 
@@ -241,7 +269,7 @@ def _brief(combo) -> dict:
     return {
         "model": combo["model"],
         "prompt_id": combo["prompt_id"],
-        "score": combo["score"],
+        "score": combo_score(combo),
         "latency_p50_s": latency_p50(combo),
     }
 
@@ -249,41 +277,46 @@ def _brief(combo) -> dict:
 def summarize(results, quality_threshold, gate=None) -> dict | None:
     """Single entry point: winners, the best combo's tag breakdown, and the gate.
 
-    ``passed`` is the CI/CD verdict against ``quality_threshold``. It is
+    Only combos with a score (at least one scored case) can be picked: with
+    none, ``best_quality`` / ``best_value`` are ``None`` and the breakdown is
+    empty. ``passed`` is the CI/CD verdict against ``quality_threshold``. It is
     fail-safe: ``gate_score`` is the best combo's pass rate with every unscored
     (pipeline-error) case counted as a failure, so a run where most calls failed
     can't pass on the few that were scored. ``gate`` (``{model?, prompt?}``)
     restricts the verdict to the combos it names; by default the best combo of
-    the run decides. When ``quality_threshold`` is
-    ``None`` no gate is configured, so ``passed`` is ``True`` — unless no case
-    at all could be scored, which never passes (``run`` exits 1 then too).
-    Returns ``None`` when ``results`` is empty.
+    the run decides, and gated combos without a score never pass. When
+    ``quality_threshold`` is ``None`` no gate is configured, so ``passed`` is
+    ``True`` — unless no case at all could be scored, which never passes
+    (``run`` exits 1 then too). Returns ``None`` when ``results`` is empty.
     """
     if not results:
         return None
+    ranked = _ranked(results)
     top = best_quality(results)
-    breakdown = tag_breakdown(top)
+    breakdown = tag_breakdown(top) if top else []
     # Combos whose score is statistically indistinguishable from the best one.
     tied = sorted(
-        (c for c in results if c is not top and within_noise(top, c)),
-        key=lambda c: -c["score"],
+        (c for c in ranked if c is not top and within_noise(top, c)),
+        key=lambda c: -combo_score(c),
     )
-    timed = [c for c in results if latency_p50(c) is not None]
+    timed = [c for c in ranked if latency_p50(c) is not None]
     # Only a choice between combos is worth a line.
     fastest = (
-        min(timed, key=lambda c: (latency_p50(c), -c["score"]))
+        min(timed, key=lambda c: (latency_p50(c), -combo_score(c)))
         if len(timed) > 1
         else None
     )
     errors = sum(c.get("errors") or 0 for c in results)
     gated = _gated(results, gate)
     gate_score = max((fail_safe_score(c) for c in gated), default=0.0)
+    # A gate over combos that scored nothing has nothing to pass on.
+    gate_scored = any(combo_score(c) is not None for c in gated)
     total = sum(c.get("total") or 0 for c in results)
-    nothing_scored = bool(total) and errors >= total
+    nothing_scored = not ranked or (bool(total) and errors >= total)
     return {
         "best_quality": top,
         "best_value": best_value(results),
-        "best_interval": score_interval(top),
+        "best_interval": score_interval(top) if top else None,
         # Just enough to name them: the full combos are already in `results`.
         "within_noise": [_brief(c) for c in tied],
         "fastest": _brief(fastest) if fastest else None,
@@ -294,7 +327,10 @@ def summarize(results, quality_threshold, gate=None) -> dict | None:
         "errors": errors,
         "gate_score": gate_score,
         "passed": not nothing_scored
-        and (quality_threshold is None or gate_score >= quality_threshold),
+        and (
+            quality_threshold is None
+            or (gate_scored and gate_score >= quality_threshold)
+        ),
         "quality_threshold": quality_threshold,
         "gate": gate or None,
     }

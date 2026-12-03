@@ -86,6 +86,16 @@ def render_template(prompt, variables, test_case):
 # Modes whose score is graded (0–1), not just 1/0: the progress line shows it.
 GRADED = {"llm_judge", "weighted_match", "json_match", "python"}
 
+# Cases run in parallel: each prints its whole verbose block under this lock,
+# so lines of concurrent cases never interleave.
+_VERBOSE_LOCK = threading.Lock()
+
+
+def _print_block(lines):
+    """Print one case's verbose detail in one go, followed by a blank line."""
+    with _VERBOSE_LOCK:
+        print("\n".join(lines) + "\n", flush=True)
+
 
 def _run_case(client, model, prompt, config, test_case, verbose, use_cache, sample):
     """``_evaluate_case``, but no single case can crash the run.
@@ -143,14 +153,16 @@ def _evaluate_case(
 
     Returned dict has ``"model"``, ``"prompt_id"``, and ``"test_case"`` keys.
     The caller collects these and re-groups them after all futures complete.
+    With ``verbose``, the case's detail is collected and printed as one block
+    once the case is done (:func:`_print_block`), headed by its model / prompt /
+    case, so concurrent cases never mix their lines.
     """
-    if verbose:
-        print(f"Test case: {model} / {prompt['id']} / {test_case['id']}")
+    case = analysis.case_label({"id": test_case["id"], "sample": sample})
+    detail = [f"Test case: {model} / {prompt['id']} / {case}"]
     rendered, rendered_system = render_template(
         prompt, config.get("variables"), test_case
     )
-    if verbose:
-        print(f"Rendered prompt: {rendered}")
+    detail.append(f"Rendered prompt: {rendered}")
     inference = config.get("inference") or {}
     eval_config = config.get("evaluation") or {}
     error = None
@@ -178,8 +190,7 @@ def _evaluate_case(
             "cost": 0.0,
             "latency_s": None,
         }
-    if verbose:
-        print(f"Raw response: {response['response']}")
+    detail.append(f"Raw response: {response['response']}")
 
     match_result = False
     match_score = None
@@ -222,10 +233,10 @@ def _evaluate_case(
         )
         threshold = eval_config.get("quality_threshold", 0.7)
         match_result = match_score >= threshold
-        if verbose:
-            print(
-                f"Match score: {match_score:.4f} (threshold: {threshold:.4f}) match result: {match_result}"
-            )
+        detail.append(
+            f"Match score: {match_score:.4f} (threshold: {threshold:.4f})"
+            f" match result: {match_result}"
+        )
     elif evaluation == "llm_judge":
         judge_result = evaluate_llm_judge(
             client,
@@ -248,22 +259,25 @@ def _evaluate_case(
         judge_cost = judge_result["judge_cost"]
         if judge_result.get("error"):
             error = judge_result["error"]
-        if verbose:
-            print(
-                f"Judge status: {judge_result['status']} "
-                f"raw: {judge_result['score_raw']} "
-                f"score: {match_score} match result: {match_result}"
-            )
+        detail.append(
+            f"Judge status: {judge_result['status']} "
+            f"raw: {judge_result['score_raw']} "
+            f"score: {match_score} match result: {match_result}"
+        )
     else:
         raise ValueError(f"Unknown evaluation type: {evaluation!r}")
 
     if verbose:
-        print(
-            f"Response: {response['response']} Prompt tokens: {response['prompt_tokens']} "
-            f"Completion tokens: {response['completion_tokens']} Cost: ${response['cost']:.6f}"
+        if error is not None:
+            detail.append(f"Error: {error}")
+        detail.append(
+            f"Prompt tokens: {response['prompt_tokens']} "
+            f"Completion tokens: {response['completion_tokens']} "
+            f"Cost: ${response['cost']:.6f}"
         )
-        print(f"Expected: {test_case.get('expected_output')}")
-        print(f"Match result: {match_result}\n")
+        detail.append(f"Expected: {test_case.get('expected_output')}")
+        detail.append(f"Match result: {match_result}")
+        _print_block(detail)
 
     cost = response["cost"]
     result = {
@@ -421,8 +435,9 @@ def run(config, verbose=False, use_cache=True):
                 tc["completion_tokens"] for tc in test_case_results
             )
             total_cost = sum(tc["total_cost"] for tc in test_case_results)
-            # Quality is over genuinely-scored cases only.
-            score = success / scored * 100 if scored else 0.0
+            # Quality is over genuinely-scored cases only; with none scored
+            # (every case a pipeline error) there is no score, not a 0.
+            score = success / scored * 100 if scored else None
             combo = {
                 "success": success,
                 "scored": scored,
