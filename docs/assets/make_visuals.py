@@ -253,7 +253,7 @@ def run_output(fonts):
         size=17,
     )
     y += 24
-    c.text(left, y, "(120 s each, the default for OpenRouter)", WARN, size=17)
+    c.text(left, y, "(120 s each, the default for OpenRouter).", WARN, size=17)
     y += 28
     c.text(MARGIN, y, "…", MUTED)
     y += 22
@@ -390,8 +390,7 @@ def run_output(fonts):
     c.text(
         left,
         y,
-        "3 of 300 case(s) hit a pipeline error (API / judge failure) and are excluded"
-        " from scores.",
+        "3 of 300 case(s) hit a pipeline error (API error) and are excluded from scores.",
         WARN,
         size=18,
     )

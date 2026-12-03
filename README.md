@@ -37,7 +37,7 @@ Running 300 cases (3 models × 2 prompts × 50 test cases), 5 at a time
 [  1/300] openai/gpt-4o-mini / v1 / conv_001  pass  0.58s
 [  2/300] openai/gpt-4o-mini / v1 / conv_002  fail  0.66s
 …
-[ 48/300] openai/gpt-4o-mini / v1 / conv_048  ⚠ API error: OpenRouter request timed out after 4 attempt(s) (120 s each, the default for OpenRouter)
+[ 48/300] openai/gpt-4o-mini / v1 / conv_048  ⚠ API error: OpenRouter request timed out after 4 attempt(s) (120 s each, the default for OpenRouter).
 …
                     Customer Support Classification — 2026-06-10_143205_customer-support-classification
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━┓
@@ -50,7 +50,6 @@ Running 300 cases (3 models × 2 prompts × 50 test cases), 5 at a time
 │ mistralai/mistral-small-2603 │ v1     │  85.4% (73–93) │       41/48 │      2 │      3936/288 │ $0.000768 │      0.52 s │
 │ mistralai/mistral-small-2603 │ v2     │  88.0% (76–94) │       44/50 │      0 │      5000/300 │ $0.000960 │      0.50 s │
 └──────────────────────────────┴────────┴────────────────┴─────────────┴────────┴───────────────┴───────────┴─────────────┘
-          QUALITY BY TAG — best combo
           QUALITY BY TAG — best combo
       (anthropic/claude-sonnet-4.6 / v2)
 ┏━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━┳━━━━━━━━┳━━━━┓
@@ -74,7 +73,7 @@ Fastest      : mistralai/mistral-small-2603 / v2 (p50 0.50 s · 88.0%)
 Results saved to results/2026-06-10_143205_customer-support-classification.json
 Markdown report saved to results/2026-06-10_143205_customer-support-classification.md
 
-⚠  3 of 300 case(s) hit a pipeline error (API / judge failure) and are excluded from scores.
+⚠  3 of 300 case(s) hit a pipeline error (API error) and are excluded from scores.
 
 PASS: best score meets quality_threshold (85).
 ```
@@ -292,7 +291,7 @@ The estimate is a ceiling (every reply assumed to use `max_tokens`), from OpenRo
 ## Comparing runs
 
 ```bash
-evalblink compare                       # the two latest runs of a benchmark
+evalblink compare                       # the latest run vs the previous one with the same filters
 evalblink compare <run_a> <run_b> --detailed   # which test cases changed
 ```
 
@@ -317,7 +316,7 @@ Verdict: Run B improves quality on 2/3 shared combo(s). None of these gains is b
 
 ## CI/CD
 
-Use the GitHub Action: it runs the benchmark, puts the report in the job summary, and fails the job when the best combo is below `quality_threshold`, when nothing could be scored, or when a combo drops against a kept baseline.
+Use the GitHub Action: it runs the benchmark, puts the report in the job summary, and fails the job when the best combo is below `quality_threshold`, when nothing could be scored, when a combo drops against a kept baseline, or when the run can't be compared with it (other `args` filters, a renamed benchmark, no shared combo with a score).
 
 ```yaml
 # .github/workflows/llm-eval.yml
@@ -349,7 +348,7 @@ python -m evalblink run …                                 # same CLI when `eva
 evalblink validate benchmarks/classification.yaml
 
 # Compare two runs (quality, cost and latency deltas; offline)
-evalblink compare                                        # the two latest runs of a benchmark
+evalblink compare                                        # the latest run vs the previous one with the same filters
 evalblink compare results/<run_a>.json results/<run_b>.json
 evalblink compare <run_a> <run_b> --detailed             # run IDs or unique prefixes; per-case transitions
 evalblink compare baseline.json --fail-on-regression 2   # CI: the latest run vs a kept baseline; exit 1 on a drop > 2 points

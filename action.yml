@@ -8,7 +8,9 @@
 #
 # The job fails when the run fails its quality_threshold gate, when nothing
 # could be scored, or when `baseline` is set and a combo's pass rate drops by
-# more than `max-drop` points. The Markdown report goes to the job summary.
+# more than `max-drop` points or the run can't be compared with it (other
+# `args` filters, a renamed benchmark, no shared combo with a score). The
+# Markdown report goes to the job summary.
 name: evalblink
 description: Benchmark LLM prompts × models on your own data; fail the job on a quality gate or regression.
 author: Alexandre Darmon
