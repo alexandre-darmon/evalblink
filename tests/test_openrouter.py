@@ -784,6 +784,11 @@ def test_with_hint_joins_sentences():
     assert openrouter.with_hint("bad header.", "Check K.") == "bad header. Check K."
     assert openrouter.with_hint("Is it?", "Check K.") == "Is it? Check K."
     assert openrouter.with_hint("bad header", "") == "bad header"
+    # A detail that turned out empty leaves no stray colon.
+    assert openrouter.with_hint("error (HTTP 401):", "Check K.") == (
+        "error (HTTP 401). Check K."
+    )
+    assert openrouter.with_hint("error (HTTP 401): ", "") == "error (HTTP 401)"
 
 
 def test_an_openrouter_timeout_names_its_seconds(client_factory, monkeypatch):
