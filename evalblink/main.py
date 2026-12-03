@@ -219,7 +219,7 @@ def _check_local_servers(config, called, console):
             try:
                 listed = openrouter.fetch_local_models(client, first)
             except httpx.HTTPError as exc:
-                detail = str(exc) or type(exc).__name__
+                detail = openrouter.error_text(exc)
                 hint = openrouter.connect_hint(exc, first)
                 sys.exit(
                     f"✗  Can't reach {name} at {base_url} ({detail})."

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 import time
 
 import httpx
@@ -722,3 +723,109 @@ def test_other_failures_carry_no_rate_limit_hint(
     with pytest.raises(RuntimeError) as exc:
         openrouter_request(client_factory(error_body(504)), "p", "m/x", use_cache=False)
     assert "Rate-limited" not in str(exc.value)
+
+
+# --- error messages -----------------------------------------------------------
+
+
+def _timed_out(kind, seconds):
+    """An httpx timeout carrying its request, as httpx raises it."""
+    phases = dict.fromkeys(("connect", "read", "write", "pool"), seconds)
+    request = httpx.Request(
+        "POST",
+        "https://openrouter.ai/api/v1/chat/completions",
+        extensions={"timeout": phases},
+    )
+    return kind("timed out", request=request)
+
+
+def test_the_status_is_shown_once_when_the_body_has_no_code(client_factory):
+    body = {"error": {"message": "model x not found", "code": None}}
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(
+            client_factory([httpx.Response(404, json=body)]),
+            "p",
+            "m/x",
+            use_cache=False,
+        )
+    assert str(exc.value) == "OpenRouter error (HTTP 404): model x not found"
+    same = httpx.Response(400, json={"error": {"message": "bad", "code": 400}})
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(client_factory([same]), "p", "m/x", use_cache=False)
+    assert str(exc.value) == "OpenRouter error (HTTP 400): bad"
+
+
+def test_a_body_code_other_than_the_status_is_kept(client_factory):
+    other = httpx.Response(200, json={"error": {"message": "no route", "code": 404}})
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(client_factory([other]), "p", "m/x", use_cache=False)
+    assert str(exc.value) == "OpenRouter error 404 (HTTP 200): no route"
+
+
+@pytest.mark.parametrize(
+    "message, joined",
+    [
+        ("Provider returned error", "Provider returned error. Rate-limited:"),
+        ("Slow down.", "Slow down. Rate-limited:"),
+    ],
+)
+def test_the_rate_limit_hint_is_its_own_sentence(
+    client_factory, monkeypatch, message, joined
+):
+    _sleeps(monkeypatch)
+    body = {"error": {"code": 429, "message": message}}
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(client_factory(body), "p", "m/x", use_cache=False)
+    assert joined in str(exc.value) and ".." not in str(exc.value)
+
+
+def test_with_hint_joins_sentences():
+    assert openrouter.with_hint("bad header", " Check K.") == "bad header. Check K."
+    assert openrouter.with_hint("bad header.", "Check K.") == "bad header. Check K."
+    assert openrouter.with_hint("Is it?", "Check K.") == "Is it? Check K."
+    assert openrouter.with_hint("bad header", "") == "bad header"
+
+
+def test_an_openrouter_timeout_names_its_seconds(client_factory, monkeypatch):
+    _sleeps(monkeypatch)
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(
+            client_factory(httpx.ReadTimeout("slow")), "p", "m/x", use_cache=False
+        )
+    assert str(exc.value) == (
+        f"OpenRouter request timed out after {MAX_RETRIES} attempt(s)"
+        " (120 s each, the default for OpenRouter)"
+    )
+    with pytest.raises(RuntimeError, match=r"\(7\.5 s each, the default"):
+        openrouter_request(
+            client_factory(_timed_out(httpx.ReadTimeout, 7.5)),
+            "p",
+            "m/x",
+            use_cache=False,
+        )
+
+
+def test_error_text_reads_a_trust_store_failure():
+    # truststore raises the OS's reason as the error's single argument, whose
+    # str() is a tuple; httpx copies that str() into its own error.
+    cause = ssl.SSLCertVerificationError(
+        "Le certificat «\xa0srv\xa0» n’est pas fiable."
+    )
+    middle = httpx.ConnectError(str(cause))
+    middle.__cause__ = cause
+    outer = httpx.ConnectError(str(middle))
+    outer.__cause__ = middle
+    assert str(outer).startswith("('")
+    assert openrouter.error_text(outer) == "Le certificat « srv » n’est pas fiable."
+
+
+def test_error_text():
+    refused = httpx.ConnectError("[Errno 61] refused")
+    assert openrouter.error_text(refused) == "[Errno 61] refused"
+    assert openrouter.error_text(httpx.ReadError("")) == "ReadError"
+    quiet = httpx.ReadError("")
+    quiet.__cause__ = OSError(54, "Connection reset by peer")
+    assert openrouter.error_text(quiet) == "[Errno 54] Connection reset by peer"
+    slow = _timed_out(httpx.ConnectTimeout, 0.001)
+    assert openrouter.error_text(slow) == "timed out after 0.001 s"
+    assert openrouter.error_text(httpx.ConnectTimeout("timed out")) == "timed out"
