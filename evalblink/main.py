@@ -26,6 +26,7 @@ from evalblink import (
     providers,
     reporter,
     runner,
+    schemas,
     starter,
 )
 from evalblink.validator import validate as _validate_config
@@ -318,7 +319,7 @@ def cmd_run(args):
     if errors:
         console.print(
             f"\n⚠  {errors} of {total} case(s) hit a pipeline error"
-            " (API / judge failure) and are excluded from scores.",
+            f" ({_error_kinds(results)}) and are excluded from scores.",
             style="bold red",
         )
     if errors and errors == total:
@@ -360,6 +361,21 @@ def cmd_run(args):
         sys.exit(1)
     print(f"\nFAIL: {subject} is below quality_threshold ({threshold}).")
     sys.exit(1)
+
+
+def _error_kinds(results) -> str:
+    """The kinds of pipeline error the run's unscored cases hit, as labels:
+    ``scorer error``, or ``API error, judge error`` (in ``ERROR_LABELS`` order)."""
+    seen = {
+        tc.get("status")
+        for combo in results
+        for tc in combo.get("test_cases") or []
+        if tc.get("match_score") is None
+    }
+    kinds = [label for key, label in schemas.ERROR_LABELS.items() if key in seen]
+    if seen - set(schemas.ERROR_LABELS):  # no status, or one this release lacks
+        kinds.append("error")
+    return ", ".join(kinds)
 
 
 def _run_records():
@@ -425,6 +441,13 @@ def _load(path):
         sys.exit(str(exc))
 
 
+def _benchmark_names(runs, limit=3) -> str:
+    """The benchmarks of ``runs`` (newest first), each once: ``'A', 'B', …``."""
+    names = list(dict.fromkeys(record["benchmark"] for _, record in runs))
+    shown = ", ".join(repr(name) for name in names[:limit])
+    return shown + (", …" if len(names) > limit else "")
+
+
 def _fmt_filters(filters) -> str:
     """A run record's ``filters`` as the `run` flags that made them."""
     if not filters:
@@ -474,6 +497,16 @@ def cmd_compare(args):
         if not others:
             message = f"No other run of {what} in {RESULTS_DIR}/ to compare with."
             if args.fail_on_regression is not None:
+                if record_a is not None and pool:
+                    # Runs there are, none of the baseline's benchmark: a
+                    # renamed config would otherwise pass every check unseen.
+                    print(
+                        f"FAIL: no regression check possible. No run of {what} in"
+                        f" {RESULTS_DIR}/: the latest runs are of other benchmarks"
+                        f" ({_benchmark_names(pool)}). Renamed the benchmark?"
+                        " Refresh the baseline."
+                    )
+                    sys.exit(1)
                 print(f"{message} Nothing to check.")
                 sys.exit(0)
             sys.exit(message)
@@ -493,13 +526,21 @@ def cmd_compare(args):
                     f"The latest run of {what} in {RESULTS_DIR}/, {used}, not the"
                     f" same filters as the baseline ({filters})."
                 )
+            if args.fail_on_regression is not None:
+                # Naming both runs would fail the check too: nothing to compare.
+                if record_a is None:
+                    message += " Run the benchmark with the same filters as that run."
+                else:
+                    message += (
+                        " Run the benchmark with the same filters as the baseline,"
+                        " or refresh the baseline."
+                    )
+                print(f"FAIL: no regression check possible. {message}")
+                sys.exit(1)
             message += (
                 " Run the benchmark with the same filters, or name both runs to"
                 " compare them anyway."
             )
-            if args.fail_on_regression is not None:
-                print(f"FAIL: no regression check possible. {message}")
-                sys.exit(1)
             sys.exit(message)
         if record_a is None:
             (path_b, record_b), (path_a, record_a) = pool[0], (path, other)
@@ -516,10 +557,17 @@ def cmd_compare(args):
     if not compare.compared(result):
         # Fail closed: a renamed model or an edited test set must not turn the
         # CI check into a silent pass.
-        print(
-            "FAIL: nothing to compare — the runs share no model × prompt combo"
-            " with the same test cases. Refresh the baseline."
-        )
+        if compare.unscored_shared(result):
+            print(
+                "FAIL: nothing to compare — no shared combo with the same test"
+                " cases has a score in either run (every case hit a pipeline"
+                " error)."
+            )
+        else:
+            print(
+                "FAIL: nothing to compare — the runs share no model × prompt combo"
+                " with the same test cases. Refresh the baseline."
+            )
         sys.exit(1)
     dropped = compare.regressions(result, args.fail_on_regression)
     for row in dropped:
@@ -571,8 +619,9 @@ def cmd_history(args):
             continue
         # Recomputed from results, so every record reads the same way: best
         # combo score, and the run-total pipeline error count.
-        # A combo with no scored case has no score (None): never the best.
-        scores = [c["score"] for c in data["results"]]
+        # A combo with no scored case has no score (None): never the best —
+        # also in an older record that stored 0.0 for it, as report/compare read it.
+        scores = [analysis.combo_score(c) for c in data["results"]]
         records.append(
             {
                 "run_id": data.get("run_id") or fname,
@@ -1045,8 +1094,9 @@ OUTPUT COLUMNS
                   "different test cases" when the runs ran other cases (yellow)
 
 --fail-on-regression POINTS (for CI) exits 1 when a shared combo's pass rate —
-unscored cases counted as failures — drops by more than POINTS, or when no
-combo could be compared at all (refresh the baseline).
+unscored cases counted as failures — drops by more than POINTS, when no
+combo could be compared at all, or when results/ holds runs but none of the
+baseline's benchmark (refresh the baseline).
 
 --detailed also shows per-combo case transitions and a global summary:
   regressed   pass → fail

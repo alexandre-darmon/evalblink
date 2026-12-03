@@ -314,6 +314,18 @@ def compared(diff_result) -> int:
     )
 
 
+def unscored_shared(diff_result) -> int:
+    """Shared combos with the same test cases but no score in either run: the
+    ones :func:`compared` leaves out because every case hit a pipeline error."""
+    return sum(
+        r["present_in"] == "both"
+        and r["same_cases"] is not False
+        and r["score_a"] is None
+        and r["score_b"] is None
+        for r in diff_result["rows"]
+    )
+
+
 def _is_stable(row) -> bool:
     """Whether a both-sides row's quality is unchanged (for sort ordering)."""
     delta = row["score_delta"]
@@ -332,7 +344,8 @@ def _noise_note(count, beyond, what) -> str:
         return ""
     if beyond == 0:
         return f" None of these {what} is beyond noise (95%)."
-    return f" {beyond} of these {what} are beyond noise (95%)."
+    verb = "is" if beyond == 1 else "are"
+    return f" {beyond} of these {what} {verb} beyond noise (95%)."
 
 
 def _verdict(
