@@ -30,7 +30,7 @@ inputs:
     required: false
     default: ""
   baseline:
-    description: A kept run record (JSON). When set, the run is compared with it and a drop beyond `max-drop` fails the job.
+    description: A kept run record (JSON). When set, the run is compared with it and a drop beyond `max-drop` fails the job. Make it with the same `args` filters as the run; otherwise the compare step fails.
     required: false
     default: ""
   max-drop:
