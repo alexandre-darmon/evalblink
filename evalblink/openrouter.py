@@ -720,7 +720,9 @@ def openrouter_request(
     # The free-model advice is OpenRouter's; a local server's 429 is its own.
     hint = RATE_LIMIT_HINT if rate_limited and not endpoint.local else ""
     # Refused credentials: which key (OPENROUTER_API_KEY, or the provider's).
-    if status in (401, 403) or code in (401, 403):
+    # OpenRouter's 403 is a moderation block, not the key: only its 401 is.
+    refused = (401, 403) if endpoint.local else (401,)
+    if status in refused or code in refused:
         hint = auth_hint(endpoint)
     if error is not None:
         message = error.get("message") if isinstance(error, dict) else error

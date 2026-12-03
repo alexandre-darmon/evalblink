@@ -703,6 +703,8 @@ def test_verbose_shows_a_judge_error_as_not_scored(monkeypatch, capsys):
     runner.run(config, verbose=True)
     lines = _verbose_block(capsys)
     assert lines[-2:] == ["Criteria: c", "Match result: not scored (judge API error)"]
+    assert "Judge status: judge_api_error" in lines
+    assert not any("match result: False" in line.lower() for line in lines)
 
 
 def test_verbose_shows_a_python_case_scorer(monkeypatch, capsys):

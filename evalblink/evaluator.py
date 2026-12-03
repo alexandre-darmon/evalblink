@@ -58,8 +58,12 @@ _DECODER = json.JSONDecoder()
 _VERDICT_START = re.compile(r'\{\s*"')
 _VERDICT_SCAN = 32_768
 _VERDICT_MAX_TRIES = 1_000
-# A fence that opens right before an object (``` or ```json, then whitespace).
-_FENCE_BEFORE = re.compile(r"```[\w.+-]*\Z")
+# A fence that opens right before an object (``` or ```json, then whitespace);
+# a space before the language tag only on a fence line ("the ``` fence." is prose).
+_FENCE_BEFORE = re.compile(r"(?:^[ \t]{0,3}```[ \t]*|```)[\w.+-]*\Z", re.MULTILINE)
+# A markdown fence line: ``` at the start of a line (up to 3 spaces of indent,
+# as in CommonMark). A ``` inside a sentence ("omits the ``` fence") is prose.
+_FENCE_LINE = re.compile(r"(?m)^[ \t]{0,3}```")
 
 
 def _last_object(raw):
@@ -95,15 +99,19 @@ def _last_object(raw):
         return value, "the reply looks cut off after its last object", False
     after = text[end:]
     # A fence that opens right before the object is its own, and the first
-    # fence after the object closes it. Any other fence after it opens a block.
+    # fence line after the object closes it. Any other fence line after it
+    # opens a block; a ``` inside a sentence ("omits the ``` fence") is prose.
     unclosed = False
     if _FENCE_BEFORE.search(text[max(0, begin - 64) : begin].rstrip()):
         rest = after.lstrip()
+        fence = _FENCE_LINE.search(after)
         if rest.startswith("```"):
             after = rest[3:]
+        elif fence:
+            after = after[fence.end() :]
         else:
             unclosed = True
-    if after.count("```") % 2 == 1:
+    if len(_FENCE_LINE.findall(after)) % 2 == 1:
         problem = "the reply looks cut off (an unclosed ``` after its last object)"
         return value, problem, unclosed
     return value, None, unclosed
@@ -124,7 +132,7 @@ def _judge_verdict(raw):
     verdict, or when the reply looks cut off after it: an object that starts
     after the last complete one and doesn't parse (the judge was still
     writing, perhaps a final verdict to replace a draft), or a
-    ```` ``` ```` fence opened after it and never closed. A fence before the
+    ```` ``` ```` fence line opened after it and never closed. A fence before the
     verdict (prose that mentions ```` ``` ````, a reasoning string quoting
     one) doesn't count.
 
@@ -162,7 +170,8 @@ def _looks_cut_off(raw, completion_tokens, budget) -> bool:
         return True
     value, problem, unclosed = _last_object(raw)
     if value is None:
-        return raw.count("{") > raw.count("}") or raw.count("```") % 2 == 1
+        fences = len(_FENCE_LINE.findall(raw))
+        return raw.count("{") > raw.count("}") or fences % 2 == 1
     return problem is not None or unclosed
 
 

@@ -839,16 +839,25 @@ def test_error_text():
 # --- refused credentials and timeouts: whole sentences, hint once ----------
 
 
-@pytest.mark.parametrize("status", [401, 403])
-def test_a_rejected_openrouter_key_names_the_variable(client_factory, status):
-    body = {"error": {"code": status, "message": "User not found"}}
-    client = client_factory(httpx.Response(status, json=body))
+def test_a_rejected_openrouter_key_names_the_variable(client_factory):
+    body = {"error": {"code": 401, "message": "User not found"}}
+    client = client_factory(httpx.Response(401, json=body))
     with pytest.raises(RuntimeError) as exc:
         openrouter_request(client, "p", "m/x", use_cache=False)
     assert str(exc.value) == (
-        f"OpenRouter error (HTTP {status}): User not found. Check OPENROUTER_API_KEY."
+        "OpenRouter error (HTTP 401): User not found. Check OPENROUTER_API_KEY."
     )
     assert len(client.calls) == 1
+
+
+def test_an_openrouter_moderation_block_doesnt_blame_the_key(client_factory):
+    # OpenRouter's 403 is "your input was flagged", not a bad key (that's 401).
+    message = "Your chosen model requires moderation and your input was flagged"
+    body = {"error": {"code": 403, "message": message}}
+    client = client_factory(httpx.Response(403, json=body))
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(client, "p", "m/x", use_cache=False)
+    assert str(exc.value) == f"OpenRouter error (HTTP 403): {message}"
 
 
 def test_a_rejected_openrouter_key_in_a_non_json_reply(client_factory):

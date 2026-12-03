@@ -431,6 +431,14 @@ def test_judge_errors_name_the_judge_budget(disable_cache, client_factory):
         ('Verdict:\n```json\n{"reasoning": "ok", "score": 4}', 4),
         # A closed code block after the verdict is fine.
         ('{"reasoning": "ok", "score": 5}\nFor example:\n```\nprint(1)\n```', 5),
+        # Text between a fenced verdict and its closing fence.
+        ('Verdict:\n```json\n{"reasoning": "ok", "score": 4}\n// end\n```', 4),
+        # A space before the language tag (CommonMark allows it).
+        ('Verdict:\n``` json\n{"reasoning": "ok", "score": 4}\n```', 4),
+        # The closing fence right after the object, on the same line.
+        ('```json\n{"reasoning": "ok", "score": 4}```', 4),
+        # A ``` inside a sentence after the verdict is prose, not a fence.
+        ('{"reasoning": "ok", "score": 4} Note: it omits the ``` fence.', 4),
     ],
 )
 def test_judge_finds_the_verdict_after_its_reasoning(
