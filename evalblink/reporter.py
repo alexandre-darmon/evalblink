@@ -474,20 +474,19 @@ def render_estimate(est, console: Console | None = None) -> None:
     table.add_column("Est completion tok", justify="right", overflow="fold")
     table.add_column("Est cost", justify="right", overflow="fold")
     for row in est["rows"]:
-        costs = (row["est_cost"], row["est_judge_cost"])
-        # A model with no price has no estimate: never shown as a free $0.
-        combo_cost = "unknown" if None in costs else f"${sum(costs):.6f}"
         table.add_row(
             row["model"],
             row["prompt_id"],
             str(row["est_prompt_tokens"]),
             str(row["est_completion_tokens"]),
-            combo_cost,
+            _fmt_est_cost(row),
         )
     console.print(table)
 
     unpriced = _unpriced(est)
-    if est["judge_cost"]:
+    if any(row["est_judge_cost"] is None for row in est["rows"]):
+        console.print("Judge cost (llm_judge cases): unknown (the judge has no price)")
+    elif est["judge_cost"]:
         console.print(f"Judge cost (llm_judge cases): ${est['judge_cost']:.6f}")
     console.print(f"Estimated total cost: ${est['total_cost']:.6f}", style="bold")
     if unpriced:
@@ -530,13 +529,6 @@ def render_estimate(est, console: Console | None = None) -> None:
             soft_wrap=True,
         )
 
-    for model in est["missing_pricing"]:
-        console.print(
-            f"⚠️  No pricing for '{model}' — excluded from the estimate.",
-            style="yellow",
-            soft_wrap=True,
-        )
-
     budget = est["max_cost_usd"]
     if budget is not None:
         if est["over_budget"]:
@@ -558,6 +550,20 @@ def render_estimate(est, console: Console | None = None) -> None:
                 f"max_cost_usd ${budget:.6f}.",
                 style="green",
             )
+
+
+def _fmt_est_cost(row) -> str:
+    """A ``--dry-run`` row's cost: the known part, never an unpriced model as $0.
+
+    An unpriced candidate makes the row ``unknown``; a priced candidate with an
+    unpriced judge shows its own cost (the part the total counts) + ``judge ?``.
+    """
+    cost, judge_cost = row["est_cost"], row["est_judge_cost"]
+    if cost is None:
+        return "unknown"
+    if judge_cost is None:
+        return f"${cost:.6f} + judge ?"
+    return f"${cost + judge_cost:.6f}"
 
 
 def _unpriced(est) -> list:

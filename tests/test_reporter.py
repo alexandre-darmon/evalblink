@@ -230,25 +230,37 @@ def test_estimate_shows_an_unpriced_model_as_unknown_not_free():
     assert "unknown" in typo and "$" not in typo
     assert "$0.000038" in out and "$0.000000" not in out
     assert "The total leaves out m/typo, m/router: no price, cost unknown." in out
+    assert "No pricing for" not in out and out.count("m/router") == 2  # row + line
     # No clean "✓ Within budget" when part of the run has no price.
     assert "✓" not in out
     assert "Within budget without the unpriced models" in out
 
 
-def test_estimate_shows_an_unpriced_judge_as_unknown():
+def test_estimate_shows_the_known_part_of_a_row_with_an_unpriced_judge():
     est = {
-        "rows": [_estimate_row("m/real", 0.5, judge_cost=None)],
-        "total_cost": 0.5,
+        "rows": [
+            _estimate_row("m/real", 0.00006, judge_cost=None),
+            _estimate_row("m/none", None, judge_cost=None),
+        ],
+        "total_cost": 0.00006,
         "judge_cost": 0.0,
-        "missing_pricing": ["j/none"],
+        "missing_pricing": ["m/none", "j/none"],
         "over_output_limit": [],
         "max_cost_usd": 1.0,
         "over_budget": False,
     }
     out = _rendered(reporter.render_estimate, est)
-    [row] = [line for line in out.splitlines() if "m/real" in line]
-    assert "unknown" in row and "$" not in row
-    assert "The total leaves out j/none" in out
+    [real] = [line for line in out.splitlines() if "m/real" in line]
+    [none] = [line for line in out.splitlines() if "m/none" in line and "│" in line]
+    # The candidate's cost is known and in the total: the row shows it.
+    assert "$0.000060 + judge ?" in real
+    assert "unknown" in none and "$" not in none  # an unpriced candidate
+    assert "Judge cost (llm_judge cases): unknown (the judge has no price)" in out
+    assert "Estimated total cost: $0.000060" in out
+    assert "The total leaves out m/none, j/none: no price, cost unknown." in out
+    # Named once, by the line above — no second per-model warning.
+    assert "No pricing for" not in out
+    assert out.count("j/none") == 1
 
 
 def test_estimate_of_priced_models_is_unchanged():
