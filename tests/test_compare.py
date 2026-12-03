@@ -396,19 +396,40 @@ def test_an_unscored_combo_has_no_quality_delta(capsys):
     assert "left out" in result["verdict"]  # its error count changed
     reporter.render_comparison(result)  # no crash on the None score
     assert "pipeline errors" in capsys.readouterr().out
-    # Both sides unscored: comparable, but neither a gain nor a drop.
+    # Both sides unscored: no quality on either side, so left out of the verdict.
     both = compare.diff(_record("a", [_unscored()]), _record("b", [_unscored()]))
     assert both["rows"][0]["score_delta"] is None
-    assert both["verdict"] == "Run B leaves quality unchanged on all 1 shared combo(s)."
+    assert both["verdict"] == (
+        "No like-for-like shared combos. 1 shared combo(s) left out: nothing could"
+        " be scored in either run."
+    )
 
 
 def test_an_old_unscored_record_compares_with_a_new_one():
     old = {**_unscored(), "score": 0.0}  # how records stored it before
     result = compare.diff(_record("a", [old]), _record("b", [_unscored()]))
+    assert result["rows"][0]["score_a"] is None  # 0.0 over no scored case
     assert result["rows"][0]["score_delta"] is None
     assert compare.regressions(result, 0) == []  # fail-safe rate 0 → 0
     assert compare.diff(_record("a", [old]), _record("b", [old]))["verdict"] == (
-        "Run B leaves quality unchanged on all 1 shared combo(s)."
+        "No like-for-like shared combos. 1 shared combo(s) left out: nothing could"
+        " be scored in either run."
+    )
+
+
+@pytest.mark.parametrize("old_side", [False, True])
+def test_compare_renders_a_combo_unscored_in_both_runs(capsys, old_side):
+    a = {**_unscored(), "score": 0.0} if old_side else _unscored()
+    result = compare.diff(
+        _record("a", [a, _counted("m/y", 5)]),
+        _record("b", [_unscored(), _counted("m/y", 7)]),
+    )
+    reporter.render_comparison(result)  # no TypeError on the None Δ
+    out = capsys.readouterr().out
+    assert "no score in either run" in out
+    assert "Verdict: Run B improves quality on all 1 shared combo(s)." in out
+    assert result["verdict"].endswith(
+        " 1 shared combo(s) left out: nothing could be scored in either run."
     )
 
 

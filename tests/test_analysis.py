@@ -5,6 +5,8 @@ All pure — no API, no I/O.
 
 from __future__ import annotations
 
+import pytest
+
 from evalblink.analysis import (
     best_quality,
     best_value,
@@ -288,3 +290,41 @@ def test_a_gated_combo_with_no_score_fails_the_gate():
     assert summarize(results, 0)["passed"] is True  # the best combo decides
     gated = summarize(results, 0, {"model": "b"})
     assert gated["passed"] is False and gated["gate_score"] == 0.0
+    # Nothing to blame: 0 % is not below 0, the gate failed on having no score.
+    assert gated["gate_scored"] is False and gated["gate_blamed"] == []
+    assert gated["gate_combos"] == 1
+
+
+def _mixed(model, success, errors, total=4):
+    """A combo with ``errors`` unscored cases, ``success`` of the rest passed."""
+    combo = _combo(model, "v1", None, 0.0, [])
+    if total > errors:
+        combo["score"] = success / (total - errors) * 100
+    return {**combo, "success": success, "total": total, "errors": errors}
+
+
+@pytest.mark.parametrize(
+    "results, threshold, gate, blamed",
+    [
+        # Passing: nothing to blame.
+        ([_mixed("a", 3, 1)], 50, None, []),
+        # Its scored cases alone clear the bar: the unscored one decided it.
+        ([_mixed("a", 3, 1)], 90, None, [("a", 1)]),
+        # It fails on its scored cases anyway.
+        ([_mixed("a", 1, 1)], 90, None, []),
+        # Only the gated combos' unscored cases count, never another's.
+        ([_mixed("a", 3, 1), _mixed("b", 1, 0)], 90, {"model": "b"}, []),
+        # A combo with nothing scored, beside one with a score: not blamed.
+        ([_mixed("a", 3, 1), _mixed("b", 0, 4)], 90, None, [("a", 1)]),
+        # No gated score at all: its unscored cases are the whole score.
+        ([_mixed("a", 4, 0), _mixed("b", 0, 4)], 50, {"model": "b"}, [("b", 4)]),
+    ],
+)
+def test_the_gate_names_the_combos_whose_errors_failed_it(
+    results, threshold, gate, blamed
+):
+    summary = summarize(results, threshold, gate)
+    assert [(c["model"], c["errors"]) for c in summary["gate_blamed"]] == blamed
+    assert summary["gate_combos"] == (1 if gate else len(results))
+    assert summary["gate_scored"] is (blamed != [("b", 4)])
+    assert summarize(results, None, gate)["gate_blamed"] == []  # no gate set

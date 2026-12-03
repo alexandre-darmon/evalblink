@@ -1574,13 +1574,82 @@ def test_a_baseline_with_other_filters_fails_the_regression_check(
     out = " ".join(capsys.readouterr().out.split())
     assert out.startswith("FAIL: no regression check possible.")
     assert (
-        "No other run of 'B' in results/ with the same filters as the baseline" in out
-    )
-    assert "(no filters)" in out and "used --tag fact --limit 5." in out
-    assert "2026-01-02_000000_b.json" in out
+        "The latest run of 'B' in results/, results/2026-01-02_000000_b.json, used"
+        " --tag fact --limit 5, not the same filters as the baseline (no filters)."
+    ) in out
     # Without --fail-on-regression it is an error too, with the same reason.
     code = _run_cli(["compare", str(baseline)])
-    assert isinstance(code, str) and "with the same filters as the baseline" in code
+    assert isinstance(code, str) and "same filters as the baseline" in code
+
+
+def test_an_older_matching_run_never_stands_in_for_the_latest(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "kept").mkdir()
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 10, 0),  # the full run kept as the baseline
+        ("2026-01-02_000000_b", "B", 10, 0),  # an older full run: no regression
+        ("2026-01-03_000000_b", "B", 0, 0, {"tag": ["fact"]}),  # `run --tag fact`
+    )
+    baseline = tmp_path / "kept" / "baseline.json"
+    (tmp_path / "results" / "2026-01-01_000000_b.json").rename(baseline)
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert out.startswith("FAIL: no regression check possible. The latest run of")
+    assert "2026-01-03_000000_b.json, used --tag fact, not the same filters" in out
+    # A newer full run is the latest again: it is the one checked.
+    _results_dir(tmp_path, ("2026-01-04_000000_b", "B", 9, 0))
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "5"]) == 1
+    assert "REGRESSION: a/b / v1 pass rate -10.0 points" in capsys.readouterr().out
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "10"]) == 0
+
+
+def test_compare_shows_a_combo_scored_in_neither_run(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    # Every case a pipeline error in both: an old record (score 0.0), a new one.
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 0, 10),
+        ("2026-01-02_000000_b", "B", 0, 10),
+    )
+    path = tmp_path / "results" / "2026-01-02_000000_b.json"
+    record = json.loads(path.read_text())
+    record["results"][0]["score"] = None
+    path.write_text(json.dumps(record))
+    assert _run_cli(["compare"]) == 0  # no TypeError
+    out = " ".join(capsys.readouterr().out.split())
+    assert "no score in either run" in out
+    assert (
+        "Verdict: No like-for-like shared combos. 1 shared combo(s) left out:"
+        " nothing could be scored in either run."
+    ) in out
+
+
+def test_without_arguments_the_latest_run_is_the_one_checked(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 10, 0),
+        ("2026-01-02_000000_b", "B", 10, 0),  # a matching pair, but older
+        ("2026-01-03_000000_b", "B", 0, 0, {"tag": ["fact"]}),
+    )
+    # Not 01 → 02 (a stale pass): the latest run has no earlier run to match.
+    assert _run_cli(["compare", "--fail-on-regression", "0"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "with the same filters as the latest run (--tag fact)" in out
+    assert "2026-01-02_000000_b.json, used no filters." in out
+    # Once it has one, they are compared — and the drop is caught.
+    _results_dir(tmp_path, ("2026-01-04_000000_b", "B", 9, 0))
+    assert _run_cli(["compare", "--fail-on-regression", "0"]) == 1
+    captured = capsys.readouterr()
+    assert "2026-01-02_000000_b.json → results/2026-01-04_000000_b.json" in (
+        captured.err
+    )
+    assert "REGRESSION: a/b / v1 pass rate -10.0 points" in captured.out
 
 
 def test_the_latest_run_with_new_filters_fails_the_regression_check(
@@ -1682,6 +1751,13 @@ def per_model_http(monkeypatch, tmp_path):
                 "FAIL: m/b score is below quality_threshold (50) once the 2 case(s)"
                 " that could not be scored count as failures."
             ),
+        ),
+        # The same at a 0 threshold: 0 % isn't below 0; having no score fails it.
+        (
+            {"m/a": ["yes", "yes"], "m/b": [None, None]},
+            0,
+            {"model": "m/b"},
+            "FAIL: m/b has no score: every gated case hit a pipeline error.",
         ),
     ],
 )

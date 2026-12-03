@@ -17,6 +17,7 @@ from rich.table import Table
 
 from evalblink import (
     __version__,
+    analysis,
     cache,
     compare,
     dataset,
@@ -27,7 +28,6 @@ from evalblink import (
     runner,
     starter,
 )
-from evalblink.analysis import _gated
 from evalblink.validator import validate as _validate_config
 
 DEFAULT_CONFIG = "benchmarks/exact_match_classification.yaml"
@@ -337,15 +337,13 @@ def cmd_run(args):
     if result["passed"]:
         print(f"\nPASS: {subject} meets quality_threshold ({threshold}).")
         sys.exit(0)
-    # Blame unscored cases only when they decided it: those of the combos the
-    # gate looks at (not the run total), whose scored cases alone clear the bar.
-    combos = _gated(results, gate)
-    nothing_scored = all(_scored(c) == 0 for c in combos)
-    blamed = [c for c in combos if _errors_fail_the_gate(c, threshold, nothing_scored)]
+    # The gate's own reading of the failure (see analysis.summarize).
+    summary = analysis.summarize(results, threshold, gate)
+    blamed = summary["gate_blamed"]
     if blamed:
         unscored = sum(c["errors"] for c in blamed)
         where = ""
-        if len(combos) > 1:  # the subject doesn't already name the combo
+        if summary["gate_combos"] > 1:  # the subject doesn't already name the combo
             where = " of " + ", ".join(
                 f"{c['model']} / {c['prompt_id']}" for c in blamed
             )
@@ -354,27 +352,14 @@ def cmd_run(args):
             f" {unscored} case(s){where} that could not be scored count as failures."
         )
         sys.exit(1)
+    if not summary["gate_scored"]:
+        print(
+            f"\nFAIL: {gated or 'the run'} has no score: every gated case hit a"
+            " pipeline error."
+        )
+        sys.exit(1)
     print(f"\nFAIL: {subject} is below quality_threshold ({threshold}).")
     sys.exit(1)
-
-
-def _scored(combo) -> int:
-    """How many of the combo's cases were scored (not a pipeline error)."""
-    return (combo.get("total") or 0) - (combo.get("errors") or 0)
-
-
-def _errors_fail_the_gate(combo, threshold, nothing_scored) -> bool:
-    """Whether ``combo``'s unscored cases are what keeps it below ``threshold``.
-
-    True when it has some and its scored cases alone meet the threshold — or,
-    for a combo with no scored case, when no gated combo has one either.
-    """
-    if not combo.get("errors"):
-        return False
-    scored = _scored(combo)
-    if not scored:
-        return nothing_scored
-    return combo.get("success", 0) / scored * 100 >= threshold
 
 
 def _run_records():
@@ -459,9 +444,10 @@ def cmd_compare(args):
         record_a = _load(_record_path(args.file_a))
         record_b = _load(_record_path(args.file_b))
     else:
-        # One run: it is the baseline for the latest run of its benchmark.
-        # None: the latest run against the previous one. Either way, only runs
-        # of the same benchmark with the same `run` filters are paired.
+        # One run: it is the baseline for the latest run of its benchmark,
+        # whatever that run's `run` filters — an older run that matches the
+        # baseline must not stand in for it (a stale check passes). None: the
+        # latest run against the latest earlier run with the same filters.
         runs = _run_records()
         if args.file_a is not None:
             path_a = _record_path(args.file_a)
@@ -478,46 +464,47 @@ def cmd_compare(args):
                 sys.exit(f"No run records in {RESULTS_DIR}/ — run a benchmark first.")
             path_a, record_a = None, None
             pool = runs
-        key = record_a or (pool[0][1] if pool else {})
-        same = [
-            pr
-            for pr in pool
-            if pr[1]["benchmark"] == key.get("benchmark")
-            and pr[1].get("filters") == key.get("filters")
-        ]
-        if record_a is None and len(same) >= 2:
-            (path_b, record_b), (path_a, record_a) = same[0], same[1]
-        elif record_a is not None and same:
-            path_b, record_b = same[0]
-        else:
-            what = f"{key.get('benchmark')!r}" if key else "it"
-            # Runs of the benchmark made with other `run` filters: they ran other
-            # test cases, so there is nothing to check — fail closed, not open.
-            sliced = [
-                pr
-                for pr in pool
-                if pr[1]["benchmark"] == key.get("benchmark")
-                and pr[1].get("filters") != key.get("filters")
-            ]
-            if sliced:
-                side = "the baseline" if args.file_a is not None else "the latest run"
-                path, other = sliced[0]
-                message = (
-                    f"No other run of {what} in {RESULTS_DIR}/ with the same filters"
-                    f" as {side} ({_fmt_filters(key.get('filters'))}): its latest"
-                    f" other run, {path}, used {_fmt_filters(other.get('filters'))}."
-                    " Run the benchmark with the same filters, or name both runs"
-                    " to compare them anyway."
-                )
-                if args.fail_on_regression is not None:
-                    print(f"FAIL: no regression check possible. {message}")
-                    sys.exit(1)
-                sys.exit(message)
+        key = record_a or pool[0][1]
+        what = repr(key.get("benchmark"))
+        others = [pr for pr in pool if pr[1]["benchmark"] == key.get("benchmark")]
+        if record_a is None:
+            others = others[1:]  # the first one is the latest run itself
+            same = [pr for pr in others if pr[1].get("filters") == key.get("filters")]
+            others = same or others
+        if not others:
             message = f"No other run of {what} in {RESULTS_DIR}/ to compare with."
             if args.fail_on_regression is not None:
                 print(f"{message} Nothing to check.")
                 sys.exit(0)
             sys.exit(message)
+        path, other = others[0]
+        if other.get("filters") != key.get("filters"):
+            # Made with other `run` filters, it ran other test cases: there is
+            # nothing to check — fail closed, not open.
+            filters = _fmt_filters(key.get("filters"))
+            used = f"{path}, used {_fmt_filters(other.get('filters'))}"
+            if record_a is None:
+                message = (
+                    f"No other run of {what} in {RESULTS_DIR}/ with the same filters"
+                    f" as the latest run ({filters}): its latest other run, {used}."
+                )
+            else:
+                message = (
+                    f"The latest run of {what} in {RESULTS_DIR}/, {used}, not the"
+                    f" same filters as the baseline ({filters})."
+                )
+            message += (
+                " Run the benchmark with the same filters, or name both runs to"
+                " compare them anyway."
+            )
+            if args.fail_on_regression is not None:
+                print(f"FAIL: no regression check possible. {message}")
+                sys.exit(1)
+            sys.exit(message)
+        if record_a is None:
+            (path_b, record_b), (path_a, record_a) = pool[0], (path, other)
+        else:
+            path_b, record_b = path, other
         print(f"Comparing {path_a} → {path_b}", file=sys.stderr)
     if args.detailed:
         reporter.render_detailed(compare.detailed_diff(record_a, record_b))

@@ -17,6 +17,7 @@ import json
 from .analysis import (
     case_key,
     case_label,
+    combo_score,
     fail_safe_score,
     latency_p50,
     within_noise,
@@ -152,9 +153,10 @@ def diff(record_a, record_b) -> dict:
     cost_b, cost_delta, errors_a, errors_b, present_in}`` where ``present_in``
     is ``"both" | "a_only" | "b_only"``. Combos missing from one side carry
     ``None`` for that side's score/cost/errors and a ``None`` delta; so does a
-    combo with no scored case (its score is ``None``). Scores
-    exclude pipeline-error cases, so a shared combo whose error count differs
-    is not like-for-like; the verdict says how many there are. Rows are sorted with
+    combo with no scored case (its score is ``None``, even in an older record
+    that stored ``0.0``). Scores exclude pipeline-error cases, so a shared combo
+    whose error count differs is not like-for-like, and one with no score has
+    no quality to compare; the verdict says how many there are. Rows are sorted with
     changed-or-missing combos first, then by model/prompt name.
     """
     index_a = _index(record_a)
@@ -167,14 +169,15 @@ def diff(record_a, record_b) -> dict:
     comparable = 0
     uneven = 0
     other_cases = 0
+    unscored = 0
     for key in keys:
         a = index_a.get(key)
         b = index_b.get(key)
         same_cases = gate_delta = noise = latency_delta = None
         latency_a = latency_p50(a) if a else None
         latency_b = latency_p50(b) if b else None
-        score_a = a["score"] if a else None
-        score_b = b["score"] if b else None
+        score_a = combo_score(a) if a else None
+        score_b = combo_score(b) if b else None
         if a and b:
             present_in = "both"
             score_delta = (
@@ -201,13 +204,15 @@ def diff(record_a, record_b) -> dict:
             # was scored over different cases, so it isn't counted either way.
             elif (a.get("errors") or 0) != (b.get("errors") or 0):
                 uneven += 1
+            # Every case an error (on both sides): no quality to compare.
+            elif score_delta is None:
+                unscored += 1
             else:
                 comparable += 1
-                # Both unscored (every case an error, on both sides): no Δ.
-                if score_delta is not None and score_delta > _SCORE_EPS:
+                if score_delta > _SCORE_EPS:
                     improved += 1
                     beyond_noise += not noise
-                elif score_delta is not None and score_delta < -_SCORE_EPS:
+                elif score_delta < -_SCORE_EPS:
                     regressed += 1
                     drops_beyond_noise += not noise
         elif b:
@@ -275,6 +280,7 @@ def diff(record_a, record_b) -> dict:
             beyond_noise,
             regressed,
             drops_beyond_noise,
+            unscored,
         ),
     }
 
@@ -334,6 +340,7 @@ def _verdict(
     beyond_noise=None,
     regressed=0,
     drops_beyond_noise=None,
+    unscored=0,
 ) -> str:
     """One-line summary of B versus A over like-for-like shared combos."""
     only = [r for r in rows if r["present_in"] != "both"]
@@ -349,8 +356,13 @@ def _verdict(
             " (excluded from scores) changed, so their quality Δ is not"
             " like-for-like."
         )
+    if unscored:
+        only_note += (
+            f" {unscored} shared combo(s) left out: nothing could be scored in"
+            " either run."
+        )
     if not comparable:
-        if uneven or other_cases:
+        if uneven or other_cases or unscored:
             return "No like-for-like shared combos." + only_note
         return "No combos in common between the two runs." + only_note
 
