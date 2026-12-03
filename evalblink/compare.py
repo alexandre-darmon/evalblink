@@ -303,9 +303,13 @@ def regressions(diff_result, tolerance=0.0) -> list:
 
 
 def compared(diff_result) -> int:
-    """How many shared combos ``regressions`` actually checks."""
+    """How many shared combos ``regressions`` actually checks: same test cases,
+    and a score on at least one side (with nothing scored in either run there
+    is no quality to compare, so a run of only such combos fails closed)."""
     return sum(
-        r["present_in"] == "both" and r["same_cases"] is not False
+        r["present_in"] == "both"
+        and r["same_cases"] is not False
+        and (r["score_a"] is not None or r["score_b"] is not None)
         for r in diff_result["rows"]
     )
 

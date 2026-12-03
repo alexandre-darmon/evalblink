@@ -1627,6 +1627,25 @@ def test_compare_shows_a_combo_scored_in_neither_run(monkeypatch, tmp_path, caps
     ) in out
 
 
+def test_a_regression_check_over_only_unscored_combos_fails_closed(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    # The only shared combo has nothing scored in either run: no quality to
+    # check, so --fail-on-regression can't pass ("nothing to compare").
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 0, 10),
+        ("2026-01-02_000000_b", "B", 0, 10),
+    )
+    path = tmp_path / "results" / "2026-01-02_000000_b.json"
+    record = json.loads(path.read_text())
+    record["results"][0]["score"] = None
+    path.write_text(json.dumps(record))
+    assert _run_cli(["compare", "--fail-on-regression", "0"]) == 1
+    assert "No regression beyond" not in capsys.readouterr().out
+
+
 def test_without_arguments_the_latest_run_is_the_one_checked(
     monkeypatch, tmp_path, capsys
 ):

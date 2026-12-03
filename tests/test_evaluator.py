@@ -402,6 +402,14 @@ def test_judge_errors_name_the_judge_budget(disable_cache, client_factory):
             ),
             4,
         ),
+        # Nested objects side by side inside the verdict.
+        ('So: {"reasoning": "a", "d": {"k": 1}, "e": {"j": 2}, "score": 3}', 3),
+        # A reasoning string that ends with "{": not the start of an object.
+        ('Ok: {"reasoning": "the set {", "score": 2} done.', 2),
+        # Many unparseable fragments before the verdict don't hide it.
+        ('bad {"a" ' * 600 + '{"reasoning": "ok", "score": 4}', 4),
+        # Prose after the verdict, with a stray quote.
+        ('{"reasoning": "ok", "score": 4} That is 5" tall.', 4),
     ],
 )
 def test_judge_finds_the_verdict_after_its_reasoning(
@@ -435,6 +443,11 @@ def test_judge_finds_the_verdict_after_its_reasoning(
             'The response returned {"score": 1, "label": "neg"} which matches'
             " the criteria well because"
         ),
+        # Cut off after a "}" inside a string of the final verdict.
+        'Draft: {"reasoning": "first", "score": 2}\nFinal: {"reasoning": "x}", "score"',
+        # A final object without the verdict's keys: never the draft's score.
+        'Draft: {"reasoning": "first", "score": 2}\nFinal: {"score": 5}',
+        'Draft: {"reasoning": "first", "score": 2}\nFinal: {"reasoning": "none"}',
     ],
 )
 def test_judge_reply_without_a_verdict_is_still_a_pipeline_error(
@@ -447,7 +460,15 @@ def test_judge_reply_without_a_verdict_is_still_a_pipeline_error(
 
 
 @pytest.mark.parametrize(
-    "reply", ["{" * 200_000, "x{" * 100_000, '{"a":' * 20_000, '{"a":[' * 20_000]
+    "reply",
+    [
+        "{" * 200_000,
+        "x{" * 100_000,
+        '{"a":' * 20_000,
+        '{"a":[' * 20_000,
+        '{"' * 100_000,
+        'x {"a": 1} ' * 20_000,
+    ],
 )
 def test_judge_verdict_scan_is_fast_on_degenerate_replies(reply):
     # A judge stuck in a repetition loop: the scan must not hold a worker

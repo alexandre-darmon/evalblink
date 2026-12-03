@@ -263,6 +263,23 @@ def test_estimate_shows_the_known_part_of_a_row_with_an_unpriced_judge():
     assert out.count("j/none") == 1
 
 
+def test_estimate_shows_a_priced_judge_share_of_an_unpriced_candidate():
+    est = {
+        "rows": [_estimate_row("m/none", None, judge_cost=0.000022)],
+        "total_cost": 0.000022,
+        "judge_cost": 0.000022,
+        "missing_pricing": ["m/none"],
+        "over_output_limit": [],
+        "max_cost_usd": None,
+        "over_budget": False,
+    }
+    out = _rendered(reporter.render_estimate, est)
+    [row] = [line for line in out.splitlines() if "m/none" in line and "│" in line]
+    # The judge's share is in the total, so the row shows it too.
+    assert "? + judge $0.000022" in row
+    assert "Estimated total cost: $0.000022" in out
+
+
 def test_estimate_of_priced_models_is_unchanged():
     est = {
         "rows": [_estimate_row("m/real", 0.25, judge_cost=0.25)],

@@ -52,12 +52,12 @@ def _extract_json(raw):
 
 _DECODER = json.JSONDecoder()
 # Where a verdict can start: "{" then a key. The scan reads only the end of the
-# reply (where the verdict is) and gives up after a number of starts that don't
-# parse, so a degenerate reply ("{{{{…", a repetition loop) can't hold a worker
-# thread: each failed parse builds an error that counts lines up to its start.
+# reply (where the verdict is), from the end, and tries a bounded number of
+# starts, so a degenerate reply ("{"a":{"a":…", a repetition loop) can't hold a
+# worker thread: each failed parse builds an error that counts lines up to it.
 _VERDICT_START = re.compile(r'\{\s*"')
 _VERDICT_SCAN = 32_768
-_VERDICT_MAX_FAILURES = 500
+_VERDICT_MAX_TRIES = 1_000
 
 
 def _judge_verdict(raw):
@@ -68,13 +68,13 @@ def _judge_verdict(raw):
     many judges write their reasoning first and end with the verdict, bare or
     in a ```` ```json ```` fence (``…so the score is 5. {"reasoning": …,
     "score": 5}``). Then the verdict is the last top-level ``{…}`` object in
-    the reply's last 32 KB that parses and has both ``"reasoning"`` and
-    ``"score"`` (the schema the prompt asks for, so a quoted candidate reply
-    such as ``{"score": 1, "label": "neg"}`` is not taken for it). Raises
-    ``json.JSONDecodeError`` when there is none, or when the reply looks cut
-    off after it (an unclosed ```` ``` ```` fence anywhere, or an unclosed
-    ``{`` or string after the verdict): the judge was still writing, perhaps
-    a final verdict to replace a draft.
+    the reply's last 32,768 characters, and it must have both ``"reasoning"``
+    and ``"score"`` (the schema the prompt asks for). An object quoted earlier
+    (a draft verdict, the candidate's own ``{"score": 1, …}``) is never used
+    in its place. Raises ``json.JSONDecodeError`` when the last object isn't a
+    verdict, or when the reply looks cut off: an unclosed ```` ``` ```` fence,
+    or an object that starts after the last complete one and doesn't parse
+    (the judge was still writing, perhaps a final verdict to replace a draft).
 
     The candidate scorers (``json_match``, ``json_schema``, ``weighted_match``)
     keep the strict :func:`_extract_json`: they grade whether the model
@@ -84,28 +84,34 @@ def _judge_verdict(raw):
         return _extract_json(raw)
     except json.JSONDecodeError:
         pass
+    if raw.count("```") % 2 == 1:
+        raise json.JSONDecodeError("the reply looks cut off (an unclosed ```)", raw, 0)
     text = raw[-_VERDICT_SCAN:]
-    verdict, verdict_end, failures = None, 0, 0
-    match = _VERDICT_START.search(text)
-    while match and failures < _VERDICT_MAX_FAILURES:
+    starts = [m.start() for m in _VERDICT_START.finditer(text)]
+    # From the end: the first object that parses is the last one; an earlier
+    # start whose object ends at or after it contains it (the verdict around a
+    # nested object). Starts that don't parse are remembered: one after the
+    # verdict means the reply ends in an unfinished object.
+    verdict = start = end = None
+    failed = []
+    for at in reversed(starts[-_VERDICT_MAX_TRIES:]):
         try:
-            value, end = _DECODER.raw_decode(text, match.start())
-        except (ValueError, RecursionError):  # no object starts here: next one
-            failures += 1
-            match = _VERDICT_START.search(text, match.start() + 1)
+            value, stop = _DECODER.raw_decode(text, at)
+        except (ValueError, RecursionError):
+            failed.append(at)
             continue
-        if isinstance(value, dict) and "reasoning" in value and "score" in value:
-            verdict, verdict_end = value, end
-        match = _VERDICT_START.search(text, end)  # past this object, nested included
-    if verdict is None or failures >= _VERDICT_MAX_FAILURES:
+        if verdict is None or stop >= end:
+            verdict, start, end = value, at, stop
+    if verdict is None:
         raise json.JSONDecodeError("no JSON verdict in the reply", raw, 0)
-    rest = text[verdict_end:]
-    if (
-        raw.count("```") % 2 == 1
-        or rest.count("{") > rest.count("}")
-        or rest.count('"') % 2 == 1
+    if any(at >= end for at in failed):
+        raise json.JSONDecodeError(
+            "the reply looks cut off after its last object", raw, 0
+        )
+    if not (
+        isinstance(verdict, dict) and "reasoning" in verdict and "score" in verdict
     ):
-        raise json.JSONDecodeError("the reply looks cut off after its verdict", raw, 0)
+        raise json.JSONDecodeError("the reply's last object isn't a verdict", raw, 0)
     return verdict
 
 

@@ -555,12 +555,13 @@ def render_estimate(est, console: Console | None = None) -> None:
 def _fmt_est_cost(row) -> str:
     """A ``--dry-run`` row's cost: the known part, never an unpriced model as $0.
 
-    An unpriced candidate makes the row ``unknown``; a priced candidate with an
-    unpriced judge shows its own cost (the part the total counts) + ``judge ?``.
+    An unpriced candidate makes the row ``unknown`` (or ``? + judge $x`` when
+    its judge is priced, since the total counts that part); a priced candidate
+    with an unpriced judge shows its own cost + ``judge ?``.
     """
     cost, judge_cost = row["est_cost"], row["est_judge_cost"]
     if cost is None:
-        return "unknown"
+        return f"? + judge ${judge_cost:.6f}" if judge_cost else "unknown"
     if judge_cost is None:
         return f"${cost:.6f} + judge ?"
     return f"${cost + judge_cost:.6f}"
