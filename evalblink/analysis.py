@@ -287,7 +287,11 @@ def summarize(results, quality_threshold, gate=None) -> dict | None:
     the run decides, and gated combos without a score never pass. When
     ``quality_threshold`` is ``None`` no gate is configured, so ``passed`` is
     ``True`` — unless no case at all could be scored, which never passes
-    (``run`` exits 1 then too). Returns ``None`` when ``results`` is empty.
+    (``run`` exits 1 then too). For ``run``'s FAIL line: ``gate_combos`` counts
+    the combos the gate looks at, ``gate_scored`` says whether any has a score,
+    and ``gate_blamed`` (``{model, prompt_id, errors}``, empty unless the gate
+    failed) names those whose unscored cases decided the failure. Returns
+    ``None`` when ``results`` is empty.
     """
     if not results:
         return None
@@ -313,6 +317,26 @@ def summarize(results, quality_threshold, gate=None) -> dict | None:
     gate_scored = any(combo_score(c) is not None for c in gated)
     total = sum(c.get("total") or 0 for c in results)
     nothing_scored = not ranked or (bool(total) and errors >= total)
+    passed = not nothing_scored and (
+        quality_threshold is None or (gate_scored and gate_score >= quality_threshold)
+    )
+    # Blame unscored cases only when they decided a failure: a gated combo's,
+    # when its scored cases alone meet the bar — or, with no gated score at
+    # all, when counting them as failures (0 %) is what falls below it.
+    blamed = []
+    for c in gated:
+        unscored = c.get("errors") or 0
+        if passed or quality_threshold is None or not unscored:
+            continue
+        scored = (c.get("total") or 0) - unscored
+        if scored:
+            decided = c.get("success", 0) / scored * 100 >= quality_threshold
+        else:
+            decided = not gate_scored and quality_threshold > 0
+        if decided:
+            blamed.append(
+                {"model": c["model"], "prompt_id": c["prompt_id"], "errors": unscored}
+            )
     return {
         "best_quality": top,
         "best_value": best_value(results),
@@ -326,11 +350,10 @@ def summarize(results, quality_threshold, gate=None) -> dict | None:
         # Run total (every combo), matching the end-of-run pipeline-error warning.
         "errors": errors,
         "gate_score": gate_score,
-        "passed": not nothing_scored
-        and (
-            quality_threshold is None
-            or (gate_scored and gate_score >= quality_threshold)
-        ),
+        "gate_combos": len(gated),
+        "gate_scored": gate_scored,
+        "gate_blamed": blamed,
+        "passed": passed,
         "quality_threshold": quality_threshold,
         "gate": gate or None,
     }

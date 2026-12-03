@@ -609,6 +609,8 @@ def _comparison_note_and_style(row) -> tuple[str, str | None]:
     if errors_a != errors_b:
         return note, "yellow"  # scored over different cases: not like-for-like
     delta = row["score_delta"]
+    if delta is None:  # every case a pipeline error, on both sides
+        return "no score in either run", None
     if row.get("noise"):
         # Real-looking arrows, but chance alone can produce a gap this size.
         return "within noise", None
