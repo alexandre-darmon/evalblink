@@ -92,7 +92,7 @@ def _judge_verdict(raw):
     # start whose object ends at or after it contains it (the verdict around a
     # nested object). Starts that don't parse are remembered: one after the
     # verdict means the reply ends in an unfinished object.
-    verdict = start = end = None
+    verdict = end = None
     failed = []
     for at in reversed(starts[-_VERDICT_MAX_TRIES:]):
         try:
@@ -101,7 +101,7 @@ def _judge_verdict(raw):
             failed.append(at)
             continue
         if verdict is None or stop >= end:
-            verdict, start, end = value, at, stop
+            verdict, end = value, stop
     if verdict is None:
         raise json.JSONDecodeError("no JSON verdict in the reply", raw, 0)
     if any(at >= end for at in failed):
