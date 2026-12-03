@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 
-from evalblink import compare
+import pytest
+
+from evalblink import compare, reporter
 
 
 def _combo(model, prompt_id, score, cost):
@@ -279,3 +281,140 @@ def test_regressions_boundaries():
     assert hits(-50, 0, errors=(0, 3)) == 1  # broke with new errors: a regression
     rows = [{"present_in": "a_only", "gate_delta": None, "same_cases": None}]
     assert compare.regressions({"rows": rows}, 0) == []
+
+
+# ── the verdict counts regressions ────────────────────────────────────────────
+
+
+def _counted(model, success, total=10):
+    """A combo with counts, so ``within_noise`` can judge its score."""
+    return {
+        **_combo(model, "v1", success / total * 100, 0.1),
+        "success": success,
+        "total": total,
+        "errors": 0,
+    }
+
+
+def test_the_verdict_tells_a_regression_from_no_change():
+    a = _record("a", [_combo("m/x", "v1", 80.0, 0.1)])
+    worse = _record("b", [_combo("m/x", "v1", 60.0, 0.1)])
+    assert compare.diff(a, worse)["verdict"] == (
+        "Run B regresses quality on all 1 shared combo(s)."
+    )
+    assert compare.diff(a, a)["verdict"] == (
+        "Run B leaves quality unchanged on all 1 shared combo(s)."
+    )
+    assert compare.diff(worse, a)["verdict"] == (
+        "Run B improves quality on all 1 shared combo(s)."
+    )
+
+
+def test_the_verdict_names_gains_and_drops_together():
+    a = _record(
+        "a",
+        [
+            _combo("m/x", "v1", 50.0, 0.1),
+            _combo("m/y", "v1", 50.0, 0.1),
+            _combo("m/z", "v1", 50.0, 0.1),
+        ],
+    )
+    b = _record(
+        "b",
+        [
+            _combo("m/x", "v1", 70.0, 0.1),
+            _combo("m/y", "v1", 30.0, 0.1),
+            _combo("m/z", "v1", 50.0, 0.1),
+        ],
+    )
+    assert compare.diff(a, b)["verdict"] == (
+        "Run B improves quality on 1/3 shared combo(s) and regresses on 1/3."
+    )
+    only_down = _record("b", [_combo("m/x", "v1", 50.0, 0.1), *b["results"][1:]])
+    assert compare.diff(a, only_down)["verdict"] == (
+        "Run B regresses quality on 1/3 shared combo(s)."
+    )
+
+
+def test_the_verdict_says_when_a_drop_is_within_noise():
+    result = compare.diff(
+        _record("a", [_counted("m/x", 9)]), _record("b", [_counted("m/x", 8)])
+    )
+    assert result["rows"][0]["noise"] is True
+    assert result["verdict"] == (
+        "Run B regresses quality on all 1 shared combo(s)."
+        " None of these drops is beyond noise (95%)."
+    )
+    big = compare.diff(
+        _record("a", [_counted("m/x", 90, 100), _counted("m/y", 9)]),
+        _record("b", [_counted("m/x", 20, 100), _counted("m/y", 8)]),
+    )
+    assert big["verdict"].endswith("1 of these drops are beyond noise (95%).")
+
+
+# ── a combo with no scored case has score None ────────────────────────────────
+
+
+def _unscored(model="m/x", total=3):
+    return {
+        **_combo(model, "v1", None, 0.0),
+        "success": 0,
+        "total": total,
+        "errors": total,
+    }
+
+
+def test_load_record_accepts_a_null_score(tmp_path):
+    case = {"id": "c1", "match_score": None, "total_cost": 0.0}
+    combo = {
+        **_unscored(total=1),
+        "total_prompt_tokens": 0,
+        "total_completion_tokens": 0,
+        "test_cases": [case],
+    }
+    record = {"benchmark": "b", "timestamp": "t", "results": [combo]}
+    path = tmp_path / "r.json"
+    path.write_text(json.dumps(record))
+    assert compare.load_record(str(path))["results"][0]["score"] is None
+    combo.pop("score")
+    for broken in ({**combo, "score": "80"}, {**combo, "score": 1e999}, combo):
+        path.write_text(json.dumps({**record, "results": [broken]}))
+        with pytest.raises(compare.RecordError, match=r"results\[0\]\.score is miss"):
+            compare.load_record(str(path))
+
+
+def test_an_unscored_combo_has_no_quality_delta(capsys):
+    result = compare.diff(
+        _record("a", [_counted("m/x", 8)]), _record("b", [_unscored(total=10)])
+    )
+    [row] = result["rows"]
+    assert (row["score_a"], row["score_b"], row["score_delta"]) == (80.0, None, None)
+    assert row["noise"] is False
+    # Still a regression for the fail-safe check: it broke with new errors.
+    assert row["gate_delta"] == -80.0
+    assert compare.regressions(result, 0) == [row]
+    assert "left out" in result["verdict"]  # its error count changed
+    reporter.render_comparison(result)  # no crash on the None score
+    assert "pipeline errors" in capsys.readouterr().out
+    # Both sides unscored: comparable, but neither a gain nor a drop.
+    both = compare.diff(_record("a", [_unscored()]), _record("b", [_unscored()]))
+    assert both["rows"][0]["score_delta"] is None
+    assert both["verdict"] == "Run B leaves quality unchanged on all 1 shared combo(s)."
+
+
+def test_an_old_unscored_record_compares_with_a_new_one():
+    old = {**_unscored(), "score": 0.0}  # how records stored it before
+    result = compare.diff(_record("a", [old]), _record("b", [_unscored()]))
+    assert result["rows"][0]["score_delta"] is None
+    assert compare.regressions(result, 0) == []  # fail-safe rate 0 → 0
+    assert compare.diff(_record("a", [old]), _record("b", [old]))["verdict"] == (
+        "Run B leaves quality unchanged on all 1 shared combo(s)."
+    )
+
+
+def test_detailed_diff_handles_an_unscored_combo():
+    passed = {"id": "c1", "match_score": 1.0, "match_result": True}
+    failed = {"id": "c1", "match_score": None, "match_result": False}
+    a = _record("a", [{**_counted("m/x", 1, 1), "test_cases": [passed]}])
+    b = _record("b", [{**_unscored(total=1), "test_cases": [failed]}])
+    assert compare.detailed_diff(a, b)["summary"]["new_error"] == 1
