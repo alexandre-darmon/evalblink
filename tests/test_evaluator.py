@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -393,6 +394,14 @@ def test_judge_errors_name_the_judge_budget(disable_cache, client_factory):
             ),
             3,
         ),
+        (
+            # A quoted candidate reply with a "score" is not the verdict.
+            (
+                'The response returned {"score": 1, "label": "neg"}, as asked. '
+                'I said "fine".\n{"reasoning": "matches", "score": 4}\nDone.'
+            ),
+            4,
+        ),
     ],
 )
 def test_judge_finds_the_verdict_after_its_reasoning(
@@ -414,6 +423,18 @@ def test_judge_finds_the_verdict_after_its_reasoning(
         # A whole-JSON reply keeps the strict parse: no verdict fished out of it.
         '[{"reasoning": "r", "score": 5}]',
         '{"result": {"reasoning": "r", "score": 5}}',
+        # Cut off while writing the final verdict: not the draft's score.
+        (
+            'Draft: {"reasoning": "first", "score": 2}\n'
+            'Final:\n```json\n{"reasoning": "on refl'
+        ),
+        'Draft: {"reasoning": "first", "score": 2}\nFinal: {"reasoning": "a } b',
+        'Draft: {"reasoning": "first", "score": 2}\nFinal: {"reasoning": "a",',
+        # The candidate's own JSON, quoted, then cut off: not a verdict.
+        (
+            'The response returned {"score": 1, "label": "neg"} which matches'
+            " the criteria well because"
+        ),
     ],
 )
 def test_judge_reply_without_a_verdict_is_still_a_pipeline_error(
@@ -423,6 +444,23 @@ def test_judge_reply_without_a_verdict_is_still_a_pipeline_error(
     result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
     assert result["status"] == "judge_error"
     assert result["score_normalized"] is None
+
+
+@pytest.mark.parametrize(
+    "reply", ["{" * 200_000, "x{" * 100_000, '{"a":' * 20_000, '{"a":[' * 20_000]
+)
+def test_judge_verdict_scan_is_fast_on_degenerate_replies(reply):
+    # A judge stuck in a repetition loop: the scan must not hold a worker
+    # thread for seconds (it took 8.7 s on "{" * 200_000 when it was quadratic).
+    started = time.perf_counter()
+    with pytest.raises(json.JSONDecodeError):
+        evaluator._judge_verdict(reply)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_judge_verdict_is_found_at_the_end_of_a_long_reply():
+    reply = "thinking " * 20_000 + '{"reasoning": "ok", "score": 4}'
+    assert evaluator._judge_verdict(reply)["score"] == 4
 
 
 def test_judge_error_blames_the_budget_only_when_the_reply_was_cut_off(
