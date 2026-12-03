@@ -252,6 +252,8 @@ def run_output(fonts):
         WARN,
         size=17,
     )
+    y += 24
+    c.text(left, y, "(120 s each, the default for OpenRouter)", WARN, size=17)
     y += 28
     c.text(MARGIN, y, "…", MUTED)
     y += 22

@@ -37,7 +37,7 @@ Running 300 cases (3 models × 2 prompts × 50 test cases), 5 at a time
 [  1/300] openai/gpt-4o-mini / v1 / conv_001  pass  0.58s
 [  2/300] openai/gpt-4o-mini / v1 / conv_002  fail  0.66s
 …
-[ 48/300] openai/gpt-4o-mini / v1 / conv_048  ⚠ API error: OpenRouter request timed out after 4 attempt(s)
+[ 48/300] openai/gpt-4o-mini / v1 / conv_048  ⚠ API error: OpenRouter request timed out after 4 attempt(s) (120 s each, the default for OpenRouter)
 …
                     Customer Support Classification — 2026-06-10_143205_customer-support-classification
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━┓
