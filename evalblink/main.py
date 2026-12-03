@@ -27,7 +27,7 @@ from evalblink import (
     runner,
     starter,
 )
-from evalblink.analysis import summarize
+from evalblink.analysis import _gated
 from evalblink.validator import validate as _validate_config
 
 DEFAULT_CONFIG = "benchmarks/exact_match_classification.yaml"
@@ -337,14 +337,44 @@ def cmd_run(args):
     if result["passed"]:
         print(f"\nPASS: {subject} meets quality_threshold ({threshold}).")
         sys.exit(0)
-    if errors:
+    # Blame unscored cases only when they decided it: those of the combos the
+    # gate looks at (not the run total), whose scored cases alone clear the bar.
+    combos = _gated(results, gate)
+    nothing_scored = all(_scored(c) == 0 for c in combos)
+    blamed = [c for c in combos if _errors_fail_the_gate(c, threshold, nothing_scored)]
+    if blamed:
+        unscored = sum(c["errors"] for c in blamed)
+        where = ""
+        if len(combos) > 1:  # the subject doesn't already name the combo
+            where = " of " + ", ".join(
+                f"{c['model']} / {c['prompt_id']}" for c in blamed
+            )
         print(
             f"\nFAIL: {subject} is below quality_threshold ({threshold}) once the"
-            f" {errors} case(s) that could not be scored count as failures."
+            f" {unscored} case(s){where} that could not be scored count as failures."
         )
         sys.exit(1)
     print(f"\nFAIL: {subject} is below quality_threshold ({threshold}).")
     sys.exit(1)
+
+
+def _scored(combo) -> int:
+    """How many of the combo's cases were scored (not a pipeline error)."""
+    return (combo.get("total") or 0) - (combo.get("errors") or 0)
+
+
+def _errors_fail_the_gate(combo, threshold, nothing_scored) -> bool:
+    """Whether ``combo``'s unscored cases are what keeps it below ``threshold``.
+
+    True when it has some and its scored cases alone meet the threshold — or,
+    for a combo with no scored case, when no gated combo has one either.
+    """
+    if not combo.get("errors"):
+        return False
+    scored = _scored(combo)
+    if not scored:
+        return nothing_scored
+    return combo.get("success", 0) / scored * 100 >= threshold
 
 
 def _run_records():
@@ -410,6 +440,19 @@ def _load(path):
         sys.exit(str(exc))
 
 
+def _fmt_filters(filters) -> str:
+    """A run record's ``filters`` as the `run` flags that made them."""
+    if not filters:
+        return "no filters"
+    if not isinstance(filters, dict):
+        return str(filters)
+    return " ".join(
+        f"--{name} {value}"
+        for name, values in filters.items()
+        for value in (values if isinstance(values, list) else [values])
+    )
+
+
 def cmd_compare(args):
     """Print the quality/cost delta between two persisted run records."""
     if args.file_b is not None:
@@ -448,6 +491,28 @@ def cmd_compare(args):
             path_b, record_b = same[0]
         else:
             what = f"{key.get('benchmark')!r}" if key else "it"
+            # Runs of the benchmark made with other `run` filters: they ran other
+            # test cases, so there is nothing to check — fail closed, not open.
+            sliced = [
+                pr
+                for pr in pool
+                if pr[1]["benchmark"] == key.get("benchmark")
+                and pr[1].get("filters") != key.get("filters")
+            ]
+            if sliced:
+                side = "the baseline" if args.file_a is not None else "the latest run"
+                path, other = sliced[0]
+                message = (
+                    f"No other run of {what} in {RESULTS_DIR}/ with the same filters"
+                    f" as {side} ({_fmt_filters(key.get('filters'))}): its latest"
+                    f" other run, {path}, used {_fmt_filters(other.get('filters'))}."
+                    " Run the benchmark with the same filters, or name both runs"
+                    " to compare them anyway."
+                )
+                if args.fail_on_regression is not None:
+                    print(f"FAIL: no regression check possible. {message}")
+                    sys.exit(1)
+                sys.exit(message)
             message = f"No other run of {what} in {RESULTS_DIR}/ to compare with."
             if args.fail_on_regression is not None:
                 print(f"{message} Nothing to check.")
@@ -519,15 +584,16 @@ def cmd_history(args):
             continue
         # Recomputed from results, so every record reads the same way: best
         # combo score, and the run-total pipeline error count.
-        insights = summarize(data["results"], None) or {}
+        # A combo with no scored case has no score (None): never the best.
+        scores = [c["score"] for c in data["results"]]
         records.append(
             {
                 "run_id": data.get("run_id") or fname,
                 "benchmark": data["benchmark"],
                 "timestamp": data["timestamp"],
-                "best_score": (insights.get("best_quality") or {}).get("score"),
+                "best_score": max((s for s in scores if s is not None), default=None),
                 "total_cost": sum(r["total_cost"] for r in data["results"]),
-                "errors": insights.get("errors", 0),
+                "errors": sum(r.get("errors") or 0 for r in data["results"]),
             }
         )
 

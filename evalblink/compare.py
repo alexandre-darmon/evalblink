@@ -56,8 +56,12 @@ def _record_problem(record) -> str | None:
         for key in ("model", "prompt_id"):
             if not isinstance(combo.get(key), str):
                 return f"{where}.{key} is missing or not a string"
+        # `None`: no case of the combo could be scored.
+        if "score" not in combo or (
+            combo["score"] is not None and not is_number(combo["score"])
+        ):
+            return f"{where}.score is missing or not a finite number"
         for key in (
-            "score",
             "total_cost",
             "success",
             "total",
@@ -147,7 +151,8 @@ def diff(record_a, record_b) -> dict:
     Each row is ``{model, prompt_id, score_a, score_b, score_delta, cost_a,
     cost_b, cost_delta, errors_a, errors_b, present_in}`` where ``present_in``
     is ``"both" | "a_only" | "b_only"``. Combos missing from one side carry
-    ``None`` for that side's score/cost/errors and a ``None`` delta. Scores
+    ``None`` for that side's score/cost/errors and a ``None`` delta; so does a
+    combo with no scored case (its score is ``None``). Scores
     exclude pipeline-error cases, so a shared combo whose error count differs
     is not like-for-like; the verdict says how many there are. Rows are sorted with
     changed-or-missing combos first, then by model/prompt name.
@@ -157,8 +162,8 @@ def diff(record_a, record_b) -> dict:
     keys = sorted(set(index_a) | set(index_b))
 
     rows = []
-    improved = 0
-    beyond_noise = 0
+    improved = regressed = 0
+    beyond_noise = drops_beyond_noise = 0
     comparable = 0
     uneven = 0
     other_cases = 0
@@ -168,15 +173,25 @@ def diff(record_a, record_b) -> dict:
         same_cases = gate_delta = noise = latency_delta = None
         latency_a = latency_p50(a) if a else None
         latency_b = latency_p50(b) if b else None
+        score_a = a["score"] if a else None
+        score_b = b["score"] if b else None
         if a and b:
             present_in = "both"
-            score_delta = b["score"] - a["score"]
+            score_delta = (
+                score_b - score_a
+                if score_a is not None and score_b is not None
+                else None
+            )
             cost_delta = b["total_cost"] - a["total_cost"]
             # Fail-safe pass rate (unscored cases count as failures), as the
             # CI gate computes it: comparable even when errors changed.
             gate_delta = fail_safe_score(b) - fail_safe_score(a)
             same_cases = _same_cases(a, b)
-            noise = abs(score_delta) > _SCORE_EPS and within_noise(a, b)
+            noise = (
+                score_delta is not None
+                and abs(score_delta) > _SCORE_EPS
+                and within_noise(a, b)
+            )
             if latency_a is not None and latency_b is not None:
                 latency_delta = latency_b - latency_a
             # A slice (`run --tag/--limit`) against a full run: not comparable.
@@ -188,9 +203,13 @@ def diff(record_a, record_b) -> dict:
                 uneven += 1
             else:
                 comparable += 1
-                if score_delta > _SCORE_EPS:
+                # Both unscored (every case an error, on both sides): no Δ.
+                if score_delta is not None and score_delta > _SCORE_EPS:
                     improved += 1
                     beyond_noise += not noise
+                elif score_delta is not None and score_delta < -_SCORE_EPS:
+                    regressed += 1
+                    drops_beyond_noise += not noise
         elif b:
             present_in = "b_only"
             score_delta = cost_delta = None
@@ -201,8 +220,8 @@ def diff(record_a, record_b) -> dict:
             {
                 "model": key[0],
                 "prompt_id": key[1],
-                "score_a": a["score"] if a else None,
-                "score_b": b["score"] if b else None,
+                "score_a": score_a,
+                "score_b": score_b,
                 "score_delta": score_delta,
                 "cost_a": a["total_cost"] if a else None,
                 "cost_b": b["total_cost"] if b else None,
@@ -248,7 +267,14 @@ def diff(record_a, record_b) -> dict:
         "version_note": version_note,
         "rows": rows,
         "verdict": _verdict(
-            improved, comparable, uneven, other_cases, rows, beyond_noise
+            improved,
+            comparable,
+            uneven,
+            other_cases,
+            rows,
+            beyond_noise,
+            regressed,
+            drops_beyond_noise,
         ),
     }
 
@@ -289,7 +315,26 @@ def _uneven(row) -> bool:
     return row["present_in"] == "both" and row["errors_a"] != row["errors_b"]
 
 
-def _verdict(improved, comparable, uneven, other_cases, rows, beyond_noise=None) -> str:
+def _noise_note(count, beyond, what) -> str:
+    """`` None of these gains is beyond noise (95%).`` — or ``""`` when every
+    one of the ``count`` changes is beyond noise (or noise wasn't assessed)."""
+    if not count or beyond is None or beyond >= count:
+        return ""
+    if beyond == 0:
+        return f" None of these {what} is beyond noise (95%)."
+    return f" {beyond} of these {what} are beyond noise (95%)."
+
+
+def _verdict(
+    improved,
+    comparable,
+    uneven,
+    other_cases,
+    rows,
+    beyond_noise=None,
+    regressed=0,
+    drops_beyond_noise=None,
+) -> str:
     """One-line summary of B versus A over like-for-like shared combos."""
     only = [r for r in rows if r["present_in"] != "both"]
     only_note = f" {len(only)} combo(s) present in only one run." if only else ""
@@ -308,23 +353,30 @@ def _verdict(improved, comparable, uneven, other_cases, rows, beyond_noise=None)
         if uneven or other_cases:
             return "No like-for-like shared combos." + only_note
         return "No combos in common between the two runs." + only_note
-    noise_note = ""
-    if improved and beyond_noise is not None and beyond_noise < improved:
-        noise_note = (
-            " None of these gains is beyond noise (95%)."
-            if beyond_noise == 0
-            else f" {beyond_noise} of these gains are beyond noise (95%)."
-        )
-    if improved == comparable:
+
+    def share(count):
+        return f"all {comparable}" if count == comparable else f"{count}/{comparable}"
+
+    gains = _noise_note(improved, beyond_noise, "gains")
+    drops = _noise_note(regressed, drops_beyond_noise, "drops")
+    if improved and regressed:
         return (
-            f"Run B improves quality on all {comparable} shared combo(s)."
-            f"{noise_note}{only_note}"
+            f"Run B improves quality on {improved}/{comparable} shared combo(s)"
+            f" and regresses on {regressed}/{comparable}.{gains}{drops}{only_note}"
         )
-    if improved == 0:
-        return f"Run B improves quality on no shared combo(s).{only_note}"
+    if improved:
+        return (
+            f"Run B improves quality on {share(improved)} shared combo(s)."
+            f"{gains}{only_note}"
+        )
+    if regressed:
+        return (
+            f"Run B regresses quality on {share(regressed)} shared combo(s)."
+            f"{drops}{only_note}"
+        )
     return (
-        f"Run B improves quality on {improved}/{comparable} shared combo(s)."
-        f"{noise_note}{only_note}"
+        f"Run B leaves quality unchanged on all {comparable} shared combo(s)."
+        f"{only_note}"
     )
 
 

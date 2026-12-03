@@ -1552,3 +1552,179 @@ def test_tag_order_does_not_split_a_slice(fake_http, tmp_path):
         for p in (tmp_path / "results").glob("*.json")
     }
     assert len(filters) == 1
+
+
+# ── compare: runs of the benchmark with other filters fail closed ────────────
+
+
+def test_a_baseline_with_other_filters_fails_the_regression_check(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "kept").mkdir()
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 10, 0),  # the full run kept as the baseline
+        ("2026-01-02_000000_b", "B", 0, 0, {"tag": ["fact"], "limit": 5}),
+    )
+    baseline = tmp_path / "kept" / "baseline.json"
+    (tmp_path / "results" / "2026-01-01_000000_b.json").rename(baseline)
+    argv = ["compare", str(baseline), "--fail-on-regression", "2"]
+    assert _run_cli(argv) == 1  # the Action's `args: --tag …` + `baseline`
+    out = " ".join(capsys.readouterr().out.split())
+    assert out.startswith("FAIL: no regression check possible.")
+    assert (
+        "No other run of 'B' in results/ with the same filters as the baseline" in out
+    )
+    assert "(no filters)" in out and "used --tag fact --limit 5." in out
+    assert "2026-01-02_000000_b.json" in out
+    # Without --fail-on-regression it is an error too, with the same reason.
+    code = _run_cli(["compare", str(baseline)])
+    assert isinstance(code, str) and "with the same filters as the baseline" in code
+
+
+def test_the_latest_run_with_new_filters_fails_the_regression_check(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 10, 0, {"tag": ["fact"]}),
+        ("2026-01-02_000000_other", "Other", 1, 0),
+        ("2026-01-03_000000_b", "B", 0, 0),
+    )
+    assert _run_cli(["compare", "--fail-on-regression", "0"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "with the same filters as the latest run (no filters)" in out
+    assert "2026-01-01_000000_b.json, used --tag fact." in out
+    # Genuinely no other run of the benchmark: still a pass with a note.
+    (tmp_path / "results" / "2026-01-01_000000_b.json").unlink()
+    assert _run_cli(["compare", "--fail-on-regression", "0"]) == 0
+    assert "No other run of 'B' in results/ to compare with. Nothing to check." in (
+        capsys.readouterr().out
+    )
+
+
+# ── the gate's FAIL line blames only the gated combos' unscored cases ────────
+
+
+@pytest.fixture
+def per_model_http(monkeypatch, tmp_path):
+    """``install({model: [reply for c1, reply for c2]})``; ``None`` = an API error."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+
+    def install(replies):
+        def post(self, **kwargs):
+            body = kwargs["json"]
+            case = int(body["messages"][-1]["content"].rsplit(" ", 1)[-1])
+            reply = replies[body["model"]][case - 1]
+            if reply is None:
+                return httpx.Response(400, text="<html>bad</html>")
+            return _ok(reply)
+
+        monkeypatch.setattr(httpx.Client, "post", post)
+
+    return install
+
+
+@pytest.mark.parametrize(
+    "replies, threshold, gate, verdict",
+    [
+        # The best combo fails on its own scored cases; m/b's errors are not
+        # why (the reported run, and the one the defect report reproduced).
+        (
+            {"m/a": ["yes", "no"], "m/b": [None, None]},
+            70,
+            None,
+            "FAIL: best score is below quality_threshold (70).",
+        ),
+        # The gated combo has no error at all; the error is m/b's.
+        (
+            {"m/a": ["no", "no"], "m/b": [None, "yes"]},
+            50,
+            {"model": "m/a"},
+            "FAIL: m/a score is below quality_threshold (50).",
+        ),
+        # The gated combo has an error, but fails on its scored case anyway.
+        (
+            {"m/a": ["yes", "yes"], "m/b": [None, "no"]},
+            75,
+            {"model": "m/b"},
+            "FAIL: m/b score is below quality_threshold (75).",
+        ),
+        # Its scored case passes: the unscored one is what fails it.
+        (
+            {"m/a": ["no", "no"], "m/b": [None, "yes"]},
+            90,
+            {"model": "m/b"},
+            (
+                "FAIL: m/b score is below quality_threshold (90) once the 1 case(s)"
+                " that could not be scored count as failures."
+            ),
+        ),
+        # Several gated combos: name the one whose errors decided it.
+        (
+            {"m/a": ["no", "no"], "m/b": [None, "yes"]},
+            90,
+            None,
+            (
+                "FAIL: best score is below quality_threshold (90) once the 1 case(s)"
+                " of m/b / v1 that could not be scored count as failures."
+            ),
+        ),
+        # A gated combo with nothing scored: its errors are all there is.
+        (
+            {"m/a": ["yes", "yes"], "m/b": [None, None]},
+            50,
+            {"model": "m/b"},
+            (
+                "FAIL: m/b score is below quality_threshold (50) once the 2 case(s)"
+                " that could not be scored count as failures."
+            ),
+        ),
+    ],
+)
+def test_the_gate_blames_only_the_errors_that_failed_it(
+    per_model_http, tmp_path, capsys, replies, threshold, gate, verdict
+):
+    per_model_http(replies)
+    extra = {"gate": gate} if gate else {}
+    path = _write_cli_config(
+        tmp_path, models=["m/a", "m/b"], quality_threshold=threshold, **extra
+    )
+    assert _run_cli(["run", str(path), "--no-cache"]) == 1
+    out = capsys.readouterr().out
+    assert [x for x in out.splitlines() if x.startswith("FAIL")] == [verdict]
+
+
+def test_history_shows_a_dash_for_a_run_with_nothing_scored(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 0, 10),  # nothing scored
+        ("2026-01-02_000000_b", "B", 4, 2),  # 4/8 scored
+    )
+    path = tmp_path / "results" / "2026-01-01_000000_b.json"
+    record = json.loads(path.read_text())
+    unscored = {**record["results"][0], "score": None}
+    record["results"] = [unscored, {**unscored, "model": "c/d"}]
+    path.write_text(json.dumps(record))
+    # The second run: an unscored combo beside a scored one.
+    path = tmp_path / "results" / "2026-01-02_000000_b.json"
+    record = json.loads(path.read_text())
+    record["results"].append({**unscored, "model": "c/d"})
+    path.write_text(json.dumps(record))
+    monkeypatch.setenv("COLUMNS", "200")  # one table line per run
+    assert _run_cli(["history"]) == 0
+    rows = {
+        x.split("│")[1].strip(): [c.strip() for c in x.split("│")[4:7]]
+        for x in capsys.readouterr().out.splitlines()
+        if "_b " in x
+    }
+    assert rows == {
+        "2026-01-01_000000_b": ["—", "$0.000000", "20"],
+        "2026-01-02_000000_b": ["50.0%", "$0.000000", "12"],
+    }
