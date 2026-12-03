@@ -707,6 +707,18 @@ def test_verbose_shows_a_judge_error_as_not_scored(monkeypatch, capsys):
     assert not any("match result: False" in line.lower() for line in lines)
 
 
+def test_verbose_shows_a_scored_judge_with_its_score(monkeypatch, capsys):
+    case = {"id": "c1", "variables": {"q": "x"}, "evaluation": "llm_judge"}
+    monkeypatch.setattr(runner, "openrouter_request", lambda *a, **k: _resp("hi"))
+    verdict = '{"reasoning": "good", "score": 5}'
+    monkeypatch.setattr(evaluator, "openrouter_request", lambda *a, **k: _resp(verdict))
+    config = _config([{**case, "criteria": "c"}], evaluation={"judge_model": "j/m"})
+    runner.run(config, verbose=True)
+    lines = _verbose_block(capsys)
+    assert "Judge status: success raw: 5 score: 1.0 match result: True" in lines
+    assert lines[-1] == "Match result: True"
+
+
 def test_verbose_shows_a_python_case_scorer(monkeypatch, capsys):
     monkeypatch.setattr(runner, "openrouter_request", lambda *a, **k: _resp("hi"))
     monkeypatch.setattr(runner, "load_scorer", lambda spec, base: None)

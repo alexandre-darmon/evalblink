@@ -275,9 +275,9 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
         judge_cost = judge_result["judge_cost"]
         if judge_result.get("error"):
             error = judge_result["error"]
-        if status == "scored":
+        if status not in ERROR_LABELS:
             detail.append(
-                f"Judge status: scored raw: {judge_result['score_raw']} "
+                f"Judge status: {status} raw: {judge_result['score_raw']} "
                 f"score: {match_score} match result: {match_result}"
             )
         else:
