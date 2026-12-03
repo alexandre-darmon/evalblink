@@ -155,10 +155,26 @@ def _evaluate_case(
     The caller collects these and re-groups them after all futures complete.
     With ``verbose``, the case's detail is collected and printed as one block
     once the case is done (:func:`_print_block`), headed by its model / prompt /
-    case, so concurrent cases never mix their lines.
+    case, so concurrent cases never mix their lines. The block is printed even
+    when the case raises (it becomes an ``internal_error``), ending with the
+    exception: the case a user runs ``-v`` to debug.
     """
     case = analysis.case_label({"id": test_case["id"], "sample": sample})
     detail = [f"Test case: {model} / {prompt['id']} / {case}"]
+    try:
+        return _score_case(
+            client, model, prompt, config, test_case, use_cache, sample, detail
+        )
+    except Exception as exc:
+        detail.append(f"Error: {type(exc).__name__}: {exc}")
+        raise
+    finally:
+        if verbose:
+            _print_block(detail)
+
+
+def _score_case(client, model, prompt, config, test_case, use_cache, sample, detail):
+    """The body of :func:`_evaluate_case`; appends its verbose lines to ``detail``."""
     rendered, rendered_system = render_template(
         prompt, config.get("variables"), test_case
     )
@@ -267,17 +283,15 @@ def _evaluate_case(
     else:
         raise ValueError(f"Unknown evaluation type: {evaluation!r}")
 
-    if verbose:
-        if error is not None:
-            detail.append(f"Error: {error}")
-        detail.append(
-            f"Prompt tokens: {response['prompt_tokens']} "
-            f"Completion tokens: {response['completion_tokens']} "
-            f"Cost: ${response['cost']:.6f}"
-        )
-        detail.append(f"Expected: {test_case.get('expected_output')}")
-        detail.append(f"Match result: {match_result}")
-        _print_block(detail)
+    if error is not None:
+        detail.append(f"Error: {error}")
+    detail.append(
+        f"Prompt tokens: {response['prompt_tokens']} "
+        f"Completion tokens: {response['completion_tokens']} "
+        f"Cost: ${response['cost']:.6f}"
+    )
+    detail.append(f"Expected: {test_case.get('expected_output')}")
+    detail.append(f"Match result: {match_result}")
 
     cost = response["cost"]
     result = {

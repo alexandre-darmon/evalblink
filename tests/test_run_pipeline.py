@@ -628,3 +628,25 @@ def test_verbose_names_the_repeat_and_the_error(monkeypatch, capsys):
     assert "Test case: m/x / v1 / c0 #1\n" in out
     assert "Test case: m/x / v1 / c0 #2\n" in out
     assert out.count("Error: OpenRouter error 404: gone\n") == 2
+
+
+def test_verbose_still_prints_a_case_that_crashes(monkeypatch, capsys):
+    # A scorer step raising mid-case: the case becomes an internal_error, and
+    # -v still shows what was sent and received — the case worth debugging.
+    def boom(response, expected):
+        raise TypeError("cannot compare")
+
+    monkeypatch.setitem(runner.TEXT_CHECKS, "exact_match", boom)
+    monkeypatch.setattr(
+        runner, "openrouter_request", lambda *a, **k: _resp("raw reply")
+    )
+    case = {"id": "c0", "variables": {"q": "hello"}, "expected_output": "y"}
+    config = _config([{**case, "evaluation": "exact_match"}])
+    results, _ = runner.run(config, verbose=True)
+    [tc] = results[0]["test_cases"]
+    assert tc["status"] == "internal_error"
+    out = capsys.readouterr().out
+    assert "Test case: m/x / v1 / c0\n" in out
+    assert "Rendered prompt: hello\n" in out
+    assert "Raw response: raw reply\n" in out
+    assert "Error: TypeError: cannot compare\n" in out
