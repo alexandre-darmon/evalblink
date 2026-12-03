@@ -147,9 +147,9 @@ def error_text(exc: BaseException) -> str:
 def with_hint(text: str, hint: str) -> str:
     """``text`` followed by the sentence ``hint``, with a period between them
     unless ``text`` already ends a sentence; a trailing colon (a detail that
-    turned out empty) is dropped."""
+    turned out empty) is dropped. A hint the text already holds is not repeated."""
     text, hint = text.rstrip().removesuffix(":").rstrip(), hint.strip()
-    if not hint:
+    if not hint or hint in text:
         return text
     if text and not text.endswith((".", "!", "?")):
         text += "."
@@ -683,8 +683,14 @@ def openrouter_request(
                 else:
                     what = f"failed ({error_text(exc)}) {tries}"
                 hint = connect_hint(exc, endpoint) if endpoint.local else ""
-                hint = f" — {hint}" if hint else ""
-                raise RuntimeError(f"{label} request {what}{hint}") from exc
+                message = f"{label} request {what}" + (f" — {hint}" if hint else "")
+                # A timeout reads as a finished sentence (its hint, when there
+                # is one, ends without a period of its own).
+                if isinstance(exc, httpx.TimeoutException) and not message.endswith(
+                    (".", "!", "?")
+                ):
+                    message += "."
+                raise RuntimeError(message) from exc
             time.sleep(2**attempt)
             continue
 
@@ -713,7 +719,8 @@ def openrouter_request(
 
     # The free-model advice is OpenRouter's; a local server's 429 is its own.
     hint = RATE_LIMIT_HINT if rate_limited and not endpoint.local else ""
-    if endpoint.local and (status in (401, 403) or code in (401, 403)):
+    # Refused credentials: which key (OPENROUTER_API_KEY, or the provider's).
+    if status in (401, 403) or code in (401, 403):
         hint = auth_hint(endpoint)
     if error is not None:
         message = error.get("message") if isinstance(error, dict) else error
