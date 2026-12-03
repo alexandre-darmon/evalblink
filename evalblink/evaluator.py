@@ -58,6 +58,55 @@ _DECODER = json.JSONDecoder()
 _VERDICT_START = re.compile(r'\{\s*"')
 _VERDICT_SCAN = 32_768
 _VERDICT_MAX_TRIES = 1_000
+# A fence that opens right before an object (``` or ```json, then whitespace).
+_FENCE_BEFORE = re.compile(r"```[\w.+-]*\Z")
+
+
+def _last_object(raw):
+    """The last top-level JSON object in the end of ``raw``, and what follows.
+
+    Returns ``(value, problem, unclosed)``: ``value`` is ``None`` when no
+    object parses; ``problem`` says why the reply looks cut off *after* that
+    object (an object that starts after it and doesn't parse, or a markdown
+    fence opened after it and never closed), else ``None``; ``unclosed`` is
+    whether the object sits in a fence that is never closed. Only the text
+    after the object counts, so a ```` ``` ```` in the prose before it or in
+    one of its strings changes nothing.
+    """
+    text = raw[-_VERDICT_SCAN:]
+    starts = [m.start() for m in _VERDICT_START.finditer(text)]
+    # From the end: the first object that parses is the last one; an earlier
+    # start whose object ends at or after it contains it (the verdict around a
+    # nested object). Starts that don't parse are remembered: one after the
+    # verdict means the reply ends in an unfinished object.
+    value = begin = end = None
+    failed = []
+    for at in reversed(starts[-_VERDICT_MAX_TRIES:]):
+        try:
+            found, stop = _DECODER.raw_decode(text, at)
+        except (ValueError, RecursionError):
+            failed.append(at)
+            continue
+        if value is None or stop >= end:
+            value, begin, end = found, at, stop
+    if value is None:
+        return None, None, False
+    if any(at >= end for at in failed):
+        return value, "the reply looks cut off after its last object", False
+    after = text[end:]
+    # A fence that opens right before the object is its own, and the first
+    # fence after the object closes it. Any other fence after it opens a block.
+    unclosed = False
+    if _FENCE_BEFORE.search(text[max(0, begin - 64) : begin].rstrip()):
+        rest = after.lstrip()
+        if rest.startswith("```"):
+            after = rest[3:]
+        else:
+            unclosed = True
+    if after.count("```") % 2 == 1:
+        problem = "the reply looks cut off (an unclosed ``` after its last object)"
+        return value, problem, unclosed
+    return value, None, unclosed
 
 
 def _judge_verdict(raw):
@@ -72,9 +121,12 @@ def _judge_verdict(raw):
     and ``"score"`` (the schema the prompt asks for). An object quoted earlier
     (a draft verdict, the candidate's own ``{"score": 1, …}``) is never used
     in its place. Raises ``json.JSONDecodeError`` when the last object isn't a
-    verdict, or when the reply looks cut off: an unclosed ```` ``` ```` fence,
-    or an object that starts after the last complete one and doesn't parse
-    (the judge was still writing, perhaps a final verdict to replace a draft).
+    verdict, or when the reply looks cut off after it: an object that starts
+    after the last complete one and doesn't parse (the judge was still
+    writing, perhaps a final verdict to replace a draft), or a
+    ```` ``` ```` fence opened after it and never closed. A fence before the
+    verdict (prose that mentions ```` ``` ````, a reasoning string quoting
+    one) doesn't count.
 
     The candidate scorers (``json_match``, ``json_schema``, ``weighted_match``)
     keep the strict :func:`_extract_json`: they grade whether the model
@@ -84,30 +136,11 @@ def _judge_verdict(raw):
         return _extract_json(raw)
     except json.JSONDecodeError:
         pass
-    if raw.count("```") % 2 == 1:
-        raise json.JSONDecodeError("the reply looks cut off (an unclosed ```)", raw, 0)
-    text = raw[-_VERDICT_SCAN:]
-    starts = [m.start() for m in _VERDICT_START.finditer(text)]
-    # From the end: the first object that parses is the last one; an earlier
-    # start whose object ends at or after it contains it (the verdict around a
-    # nested object). Starts that don't parse are remembered: one after the
-    # verdict means the reply ends in an unfinished object.
-    verdict = end = None
-    failed = []
-    for at in reversed(starts[-_VERDICT_MAX_TRIES:]):
-        try:
-            value, stop = _DECODER.raw_decode(text, at)
-        except (ValueError, RecursionError):
-            failed.append(at)
-            continue
-        if verdict is None or stop >= end:
-            verdict, end = value, stop
+    verdict, problem, _ = _last_object(raw)
     if verdict is None:
         raise json.JSONDecodeError("no JSON verdict in the reply", raw, 0)
-    if any(at >= end for at in failed):
-        raise json.JSONDecodeError(
-            "the reply looks cut off after its last object", raw, 0
-        )
+    if problem:
+        raise json.JSONDecodeError(problem, raw, 0)
     if not (
         isinstance(verdict, dict) and "reasoning" in verdict and "score" in verdict
     ):
@@ -120,11 +153,17 @@ def _looks_cut_off(raw, completion_tokens, budget) -> bool:
 
     The reply's finish reason isn't kept, so this goes by what is visible: the
     reply used nearly all of ``budget`` (reasoning tokens count too), or it
-    ends inside a JSON object or a markdown fence.
+    ends inside a JSON object or a markdown fence. As in :func:`_judge_verdict`,
+    only the text after the last complete object counts, plus that object's
+    own fence if it is never closed; a reply with no complete object is cut
+    off when its braces or its fences don't balance.
     """
     if is_number(budget) and completion_tokens >= 0.9 * budget:
         return True
-    return raw.count("{") > raw.count("}") or raw.count("```") % 2 == 1
+    value, problem, unclosed = _last_object(raw)
+    if value is None:
+        return raw.count("{") > raw.count("}") or raw.count("```") % 2 == 1
+    return problem is not None or unclosed
 
 
 def _tail(text, limit=80):

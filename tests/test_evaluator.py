@@ -410,6 +410,27 @@ def test_judge_errors_name_the_judge_budget(disable_cache, client_factory):
         ('bad {"a" ' * 600 + '{"reasoning": "ok", "score": 4}', 4),
         # Prose after the verdict, with a stray quote.
         ('{"reasoning": "ok", "score": 4} That is 5" tall.', 4),
+        # Prose that mentions ``` once, then a fenced verdict: not cut off.
+        (
+            (
+                "The response returns the code without the required ``` fence.\n"
+                '```json\n{"reasoning": "no fence", "score": 2}\n```'
+            ),
+            2,
+        ),
+        # A ``` inside the verdict's reasoning, bare or fenced.
+        ('Thoughts.\n{"reasoning": "it lacks the ``` fence", "score": 2}', 2),
+        (
+            (
+                'Thoughts.\n```json\n{"reasoning": "it lacks the ``` fence",'
+                ' "score": 3}\n```\nThat is all.'
+            ),
+            3,
+        ),
+        # A fenced verdict whose closing fence never came: still complete.
+        ('Verdict:\n```json\n{"reasoning": "ok", "score": 4}', 4),
+        # A closed code block after the verdict is fine.
+        ('{"reasoning": "ok", "score": 5}\nFor example:\n```\nprint(1)\n```', 5),
     ],
 )
 def test_judge_finds_the_verdict_after_its_reasoning(
@@ -448,6 +469,14 @@ def test_judge_finds_the_verdict_after_its_reasoning(
         # A final object without the verdict's keys: never the draft's score.
         'Draft: {"reasoning": "first", "score": 2}\nFinal: {"score": 5}',
         'Draft: {"reasoning": "first", "score": 2}\nFinal: {"reasoning": "none"}',
+        # Prose mentioning ```, then a fenced verdict cut off mid-object.
+        'It lacks the ``` fence.\n```json\n{"reasoning": "the code is missing its',
+        # A complete verdict, then a new fence left open: still writing.
+        '{"reasoning": "first", "score": 2}\nOn reflection:\n```\nThe score',
+        (
+            '```json\n{"reasoning": "first", "score": 2}\n```\n'
+            "On reflection:\n```json\nThe score"
+        ),
     ],
 )
 def test_judge_reply_without_a_verdict_is_still_a_pipeline_error(
@@ -518,6 +547,40 @@ def test_judge_error_blames_the_budget_only_when_the_reply_was_cut_off(
     client = client_factory(completion('Verdict:\n```json\n{"reasoning": "a"}'))
     result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
     assert "evaluation.judge_max_tokens" in result["error"]
+
+    # Prose mentioning ```, then an opening fence and a truncated verdict.
+    reply = 'It lacks the ``` fence.\n```json\n{"reasoning": "the code is missing'
+    client = client_factory(completion(reply))
+    result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
+    assert result["status"] == "judge_error"
+    assert "it looks cut off, so raise evaluation.judge_max_tokens" in result["error"]
+
+    # A complete verdict, then a new fence left open: cut off.
+    reply = '{"reasoning": "first", "score": 2}\nOn reflection:\n```\nThe score'
+    client = client_factory(completion(reply))
+    result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
+    assert result["status"] == "judge_error"
+    assert "it looks cut off" in result["error"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        # A ``` in the prose or in a string doesn't make a complete reply cut
+        # off: only the text after the last object counts.
+        'It lacks the ``` fence. {"reasoning": "r", "score": "high"}',
+        '```json\n{"reasoning": "no ``` fence", "score": "high"}\n```',
+        'The ``` is missing. Done.\n```json\n{"verdict": "good"}\n```\nThat is all.',
+    ],
+)
+def test_judge_error_ignores_fences_before_the_last_object(
+    disable_cache, client_factory, completion, reply
+):
+    client = client_factory(completion(reply, completion_tokens=40))
+    result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
+    assert result["status"] == "judge_error"
+    assert "cut off" not in result["error"]
+    assert "judge_max_tokens" not in result["error"]
 
 
 # --- contains / not_contains / regex ---------------------------------------
