@@ -10,6 +10,7 @@ correct for that mode.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -266,13 +267,14 @@ def test_llm_judge_pipeline_failure_excluded_from_scoring(monkeypatch):
     assert tc["match_score"] is None
     assert combo["scored"] == 0
     assert combo["errors"] == 1
-    assert combo["score"] == 0.0  # no scored cases, not a 0% real failure
+    assert combo["score"] is None  # no scored cases: no score, not a 0% failure
 
     # The error must NOT trigger a tag warning or count in the tag denominator.
     summary = analysis.summarize([combo], None)
     assert summary["errors"] == 1
     assert summary["warnings"] == []
-    row = summary["tag_breakdown"][0]
+    assert summary["best_quality"] is None  # nothing scored: nothing to crown
+    [row] = analysis.tag_breakdown(combo)
     assert row["scored"] == 0 and row["errors"] == 1 and row["quality"] is None
 
 
@@ -578,3 +580,51 @@ def test_progress_shows_the_score_and_the_pipeline_error():
         )
         == "[ 3/12] m / p / c  ⚠ judge error: bad JSON"
     )
+
+
+def test_verbose_prints_each_case_as_one_block(monkeypatch, capsys):
+    # Both calls wait for each other, so both cases are mid-flight at once:
+    # line-by-line prints would mix the two cases' lines.
+    both_started = threading.Barrier(2, timeout=5)
+
+    def fake_candidate(client, prompt, model, *a, **k):
+        both_started.wait()
+        return {**_resp(f"reply-{prompt[-1]}"), "latency_s": 0.01}
+
+    monkeypatch.setattr(runner, "openrouter_request", fake_candidate)
+    cases = [
+        {
+            "id": f"c{i}",
+            "variables": {"q": f"q{i}"},
+            "expected_output": f"reply-{i}",
+            "evaluation": "exact_match",
+        }
+        for i in range(2)
+    ]
+    config = {**_config(cases), "concurrency": 2}
+    runner.run(config, verbose=True)
+    blocks = [b for b in capsys.readouterr().out.split("\n\n") if b.strip()]
+    assert len(blocks) == 2
+    for block in blocks:
+        lines = block.splitlines()
+        case = lines[0].removeprefix("Test case: m/x / v1 / c")
+        assert case in ("0", "1"), lines[0]
+        assert lines[1:3] == [
+            f"Rendered prompt: q{case}",
+            f"Raw response: reply-{case}",
+        ]
+        assert lines[-2:] == [f"Expected: reply-{case}", "Match result: True"]
+
+
+def test_verbose_names_the_repeat_and_the_error(monkeypatch, capsys):
+    def fake_candidate(*a, **k):
+        raise RuntimeError("OpenRouter error 404: gone")
+
+    monkeypatch.setattr(runner, "openrouter_request", fake_candidate)
+    case = {"id": "c0", "variables": {"q": "x"}, "expected_output": "y"}
+    config = {**_config([{**case, "evaluation": "exact_match"}]), "repeats": 2}
+    runner.run(config, verbose=True)
+    out = capsys.readouterr().out
+    assert "Test case: m/x / v1 / c0 #1\n" in out
+    assert "Test case: m/x / v1 / c0 #2\n" in out
+    assert out.count("Error: OpenRouter error 404: gone\n") == 2

@@ -11,7 +11,9 @@ Estimates are deliberately rough and honest:
   are usually shorter), capped at the model's own output limit from the catalog;
   a budget above that limit is reported in ``over_output_limit``,
 - every one of ``repeats`` runs of a case is a full call,
-- a local model (``ollama:llama3.2``) costs nothing and needs no catalog.
+- a local model (``ollama:llama3.2``) costs nothing and needs no catalog,
+- a model without a price (absent from the catalog, or priced ``None`` there)
+  has an unknown cost: ``None`` in its rows, left out of the totals.
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ def _est_tokens(text) -> int:
 
 
 def _price(models_meta, model, missing):
-    """Pricing for ``model``; records a miss (and returns zeros) when unknown —
+    """Pricing for ``model``; records a miss (and returns ``None``) when unknown —
     absent from the catalog, or priced ``None`` there (``openrouter`` maps a
     negative / non-numeric catalog price to ``None``)."""
     if providers.is_local(model):  # your own server or gateway: no price
@@ -41,7 +43,7 @@ def _price(models_meta, model, missing):
     if meta is None or meta.get("prompt") is None or meta.get("completion") is None:
         if model not in missing:
             missing.append(model)
-        return 0.0, 0.0
+        return None
     return meta["prompt"], meta["completion"]
 
 
@@ -60,7 +62,9 @@ def estimate(config, models_meta) -> dict:
     """Estimate the cost of running ``config`` against ``models_meta`` pricing.
 
     Returns a dict of per-(model, prompt_id) rows plus grand totals, the set of
-    models with no pricing, and the ``max_cost_usd`` budget verdict.
+    models with no pricing, and the ``max_cost_usd`` budget verdict. A row's
+    ``est_cost`` (``est_judge_cost``) is ``None`` when the candidate (judge) has
+    no price; the totals leave such costs out rather than count them as $0.
     """
     inference = config.get("inference") or {}
     max_tokens = inference.get("max_tokens", DEFAULT_MAX_TOKENS)
@@ -79,7 +83,7 @@ def estimate(config, models_meta) -> dict:
     total_judge_cost = 0.0
 
     for model in config["models"]:
-        cand_prompt_price, cand_completion_price = _price(models_meta, model, missing)
+        cand_price = _price(models_meta, model, missing)
         cand_tokens = _capped(
             models_meta, model, max_tokens, "inference.max_tokens", over
         )
@@ -88,6 +92,7 @@ def estimate(config, models_meta) -> dict:
             est_completion_tokens = 0
             est_cost = 0.0
             est_judge_cost = 0.0
+            judge_unpriced = False
             for test_case in config["test_cases"]:
                 rendered, rendered_system = render_template(
                     prompt, config.get("variables"), test_case
@@ -95,13 +100,12 @@ def estimate(config, models_meta) -> dict:
                 prompt_tok = _est_tokens((rendered_system or "") + rendered)
                 est_prompt_tokens += prompt_tok * repeats
                 est_completion_tokens += cand_tokens * repeats
-                est_cost += repeats * (
-                    prompt_tok * cand_prompt_price + cand_tokens * cand_completion_price
-                )
-                if test_case.get("evaluation") == "llm_judge":
-                    judge_prompt_price, judge_completion_price = _price(
-                        models_meta, judge_model, missing
+                if cand_price is not None:
+                    est_cost += repeats * (
+                        prompt_tok * cand_price[0] + cand_tokens * cand_price[1]
                     )
+                if test_case.get("evaluation") == "llm_judge":
+                    judge_price = _price(models_meta, judge_model, missing)
                     # The judge sees the rendered prompt, the criteria, and the
                     # candidate's response (unknown here — assume its full budget).
                     judge_prompt_tok = (
@@ -116,18 +120,22 @@ def estimate(config, models_meta) -> dict:
                         "evaluation.judge_max_tokens",
                         over,
                     )
-                    est_judge_cost += repeats * (
-                        judge_prompt_tok * judge_prompt_price
-                        + judge_tokens * judge_completion_price
-                    )
+                    if judge_price is None:
+                        judge_unpriced = True
+                    else:
+                        est_judge_cost += repeats * (
+                            judge_prompt_tok * judge_price[0]
+                            + judge_tokens * judge_price[1]
+                        )
             rows.append(
                 {
                     "model": model,
                     "prompt_id": prompt["id"],
                     "est_prompt_tokens": est_prompt_tokens,
                     "est_completion_tokens": est_completion_tokens,
-                    "est_cost": est_cost,
-                    "est_judge_cost": est_judge_cost,
+                    # None: no price, so no estimate (never a made-up $0).
+                    "est_cost": None if cand_price is None else est_cost,
+                    "est_judge_cost": None if judge_unpriced else est_judge_cost,
                 }
             )
             total_cost += est_cost + est_judge_cost

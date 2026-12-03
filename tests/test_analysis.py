@@ -8,6 +8,7 @@ from __future__ import annotations
 from evalblink.analysis import (
     best_quality,
     best_value,
+    combo_score,
     summarize,
     tag_breakdown,
 )
@@ -227,3 +228,63 @@ def test_a_gate_matching_no_combo_never_passes():
     }
     summary = summarize([combo], 50, {"model": "nope"})
     assert summary["gate_score"] == 0.0 and summary["passed"] is False
+
+
+# ── combos with nothing scored (every case a pipeline error) ─────────────────
+
+
+def _unscored(model, prompt_id, total_cost=0.0, score=None):
+    """A combo whose cases all hit a pipeline error: score ``None`` (or the
+    ``0.0`` records from before that rule stored)."""
+    combo = _combo(model, prompt_id, score, total_cost, [_error_case(["t"])] * 3)
+    return {**combo, "success": 0, "scored": 0, "errors": 3, "total": 3}
+
+
+def _scored(model, prompt_id, success, total_cost):
+    cases = [{**_case(["t"], i < success), "id": f"c{i}"} for i in range(3)]
+    combo = _combo(model, prompt_id, success / 3 * 100, total_cost, cases)
+    return {**combo, "success": success, "scored": 3, "errors": 0, "total": 3}
+
+
+def test_combo_score_is_none_with_nothing_scored_old_records_included():
+    assert combo_score(_unscored("m", "v1")) is None
+    assert combo_score(_unscored("m", "v1", score=0.0)) is None  # old record
+    # An old record without `scored`: total minus errors gives it away.
+    assert combo_score({"score": 0.0, "total": 2, "errors": 2}) is None
+    assert combo_score({"score": 0.0, "total": 2, "errors": 0}) == 0.0
+    assert combo_score(_scored("m", "v1", 0, 0.0)) == 0.0  # a real 0 %
+
+
+def test_an_unscored_combo_is_never_best_fastest_or_tied():
+    # The scored combo really is 0 % and costs more: before, the all-error
+    # combo tied it at 0.0 and won on cost.
+    for score in (None, 0.0):  # current records, and old ones
+        dead = {**_unscored("m/dead", "v1", score=score), "latency_p50_s": 0.1}
+        real = {**_scored("m/real", "v1", 0, 0.0001), "latency_p50_s": 2.0}
+        other = {**_scored("m/other", "v1", 1, 0.0002), "latency_p50_s": 3.0}
+        assert best_quality([dead, real])["model"] == "m/real"
+        assert best_value([dead, real])["model"] == "m/real"
+        summary = summarize([dead, real, other], None)
+        assert summary["best_quality"]["model"] == "m/other"
+        assert summary["fastest"]["model"] == "m/real"  # not the faster dead one
+        assert "m/dead" not in [c["model"] for c in summary["within_noise"]]
+
+
+def test_nothing_scored_names_no_best_combo():
+    results = [_unscored("m", "v1"), _unscored("m", "v2")]
+    assert best_quality(results) is None and best_value(results) is None
+    summary = summarize(results, None)
+    assert summary["best_quality"] is None and summary["best_value"] is None
+    assert summary["best_interval"] is None and summary["tag_breakdown"] == []
+    assert summary["fastest"] is None and summary["within_noise"] == []
+    assert summary["errors"] == 6 and summary["passed"] is False
+    # An old record of the same run (score 0.0) reads the same.
+    old = [_unscored("m", "v1", score=0.0), _unscored("m", "v2", score=0.0)]
+    assert summarize(old, None)["best_quality"] is None
+
+
+def test_a_gated_combo_with_no_score_fails_the_gate():
+    results = [_scored("a", "v1", 3, 0.0), _unscored("b", "v1")]
+    assert summarize(results, 0)["passed"] is True  # the best combo decides
+    gated = summarize(results, 0, {"model": "b"})
+    assert gated["passed"] is False and gated["gate_score"] == 0.0

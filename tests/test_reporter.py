@@ -199,6 +199,226 @@ def test_estimate_warns_about_a_budget_above_the_output_limit():
     assert "evaluation.judge_max_tokens (4096) is above j/x's output limit (2048" in out
 
 
+def _estimate_row(model, cost, judge_cost=0.0):
+    return {
+        "model": model,
+        "prompt_id": "v1",
+        "est_prompt_tokens": 13,
+        "est_completion_tokens": 100,
+        "est_cost": cost,
+        "est_judge_cost": judge_cost,
+    }
+
+
+def test_estimate_shows_an_unpriced_model_as_unknown_not_free():
+    est = {
+        "rows": [
+            _estimate_row("m/real", 0.000038),
+            _estimate_row("m/typo", None),
+            _estimate_row("m/router", None),
+        ],
+        "total_cost": 0.000038,
+        "judge_cost": 0.0,
+        "missing_pricing": ["m/router"],
+        "unknown_models": [{"model": "m/typo", "suggestion": "m/real"}],
+        "over_output_limit": [],
+        "max_cost_usd": 1.0,
+        "over_budget": False,
+    }
+    out = _rendered(reporter.render_estimate, est)
+    [typo] = [line for line in out.splitlines() if "m/typo" in line and "│" in line]
+    assert "unknown" in typo and "$" not in typo
+    assert "$0.000038" in out and "$0.000000" not in out
+    assert "The total leaves out m/typo, m/router: no price, cost unknown." in out
+    # No clean "✓ Within budget" when part of the run has no price.
+    assert "✓" not in out
+    assert "Within budget without the unpriced models" in out
+
+
+def test_estimate_shows_an_unpriced_judge_as_unknown():
+    est = {
+        "rows": [_estimate_row("m/real", 0.5, judge_cost=None)],
+        "total_cost": 0.5,
+        "judge_cost": 0.0,
+        "missing_pricing": ["j/none"],
+        "over_output_limit": [],
+        "max_cost_usd": 1.0,
+        "over_budget": False,
+    }
+    out = _rendered(reporter.render_estimate, est)
+    [row] = [line for line in out.splitlines() if "m/real" in line]
+    assert "unknown" in row and "$" not in row
+    assert "The total leaves out j/none" in out
+
+
+def test_estimate_of_priced_models_is_unchanged():
+    est = {
+        "rows": [_estimate_row("m/real", 0.25, judge_cost=0.25)],
+        "total_cost": 0.5,
+        "judge_cost": 0.25,
+        "missing_pricing": [],
+        "over_output_limit": [],
+        "max_cost_usd": 1.0,
+        "over_budget": False,
+    }
+    out = _rendered(reporter.render_estimate, est)
+    assert "$0.500000" in out and "leaves out" not in out
+    assert "✓ Within budget: estimate $0.500000 ≤ max_cost_usd $1.000000." in out
+
+
+# ── combos with nothing scored, and the results table's layout ──────────────
+
+
+def _all_errors(model="m/dead", prompt_id="v1", score=None):
+    """A combo whose every case hit a pipeline error (``score`` ``0.0``: an
+    old record from before such a combo got no score)."""
+    return {
+        "model": model,
+        "prompt_id": prompt_id,
+        "success": 0,
+        "scored": 0,
+        "errors": 2,
+        "total": 2,
+        "score": score,
+        "total_prompt_tokens": 0,
+        "total_completion_tokens": 0,
+        "total_cost": 0.0,
+        "test_cases": [
+            {
+                "id": f"c{i}",
+                "tags": ["easy"],
+                "evaluation": "exact_match",
+                "status": "api_error",
+                "match_result": False,
+                "match_score": None,
+                "total_cost": 0.0,
+            }
+            for i in range(2)
+        ],
+    }
+
+
+@pytest.mark.parametrize("score", [None, 0.0])  # 0.0: an old record
+def test_a_combo_with_nothing_scored_shows_no_score(tmp_path, monkeypatch, score):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    results = [*_results(), _all_errors(score=score)]
+    out = write({"name": "E"}, results, "ts")
+    md = Path(out["markdown"]).read_text()
+    assert "| m/dead | v1 | — | — | 0/0 | 2 |" in md
+    assert "| m/dead | v1 | 0.0% |" not in md
+    data = {"benchmark": "E", "run_id": "ts_e", "results": results}
+    table = _rendered(reporter._print_table, data)
+    [row] = [line for line in table.splitlines() if "m/dead" in line]
+    assert "│ — │" in " ".join(row.split()) and "0.0%" not in row
+    assert json.loads(Path(out["json"]).read_text())["results"][1]["score"] == score
+
+
+def test_nothing_scored_gives_no_recommendation(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    results = [_all_errors(prompt_id="v1"), _all_errors(prompt_id="v2")]
+    out = write({"name": "Dead"}, results, "ts")
+    printed = capsys.readouterr().out
+    md = Path(out["markdown"]).read_text()
+    for text in (printed, md):
+        assert "No recommendation: no case could be scored." in text
+        assert "Best quality" not in text and "Best value" not in text
+        assert "best combo" not in text.lower()
+        assert "4 pipeline error(s)" in text
+    assert out["passed"] is False
+
+
+def test_report_from_an_old_record_with_an_unscored_combo(tmp_path, monkeypatch):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    record = {
+        "run_id": "2026-01-01_000000_old",
+        "benchmark": "Old",
+        "timestamp": "2026-01-01_000000",
+        "results": [_all_errors(score=0.0)],
+    }
+    md = Path(reporter.write_from_record(record)).read_text()
+    assert "| m/dead | v1 | — |" in md
+    assert "No recommendation: no case could be scored." in md
+
+
+def _wide_results():
+    def combo(model, prompt_id, success, scored, tokens, cost):
+        return {
+            "model": model,
+            "prompt_id": prompt_id,
+            "success": success,
+            "scored": scored,
+            "errors": 1,
+            "total": scored + 1,
+            "score": success / scored * 100,
+            "total_prompt_tokens": tokens[0],
+            "total_completion_tokens": tokens[1],
+            "total_cost": cost,
+            "latency_p50_s": 12.345,
+            "test_cases": [
+                {
+                    "id": f"c{i}",
+                    "match_result": i < success,
+                    "match_score": float(i < success),
+                    "total_cost": 0.0,
+                }
+                for i in range(scored)
+            ],
+        }
+
+    return {
+        "benchmark": "Customer support classification",
+        "run_id": "2026-12-03_101010_customer-support-classification",
+        "results": [
+            combo(
+                "nvidia/nemotron-3-ultra-550b-a55b:free",
+                "v1",
+                5,
+                5,
+                (3540, 2148),
+                0.0,
+            ),
+            combo("mistralai/mistral-small-2603", "v2", 12, 18, (9354, 4214), 0.0123),
+        ],
+    }
+
+
+@pytest.mark.parametrize("width", [80, 100, 120, 200])
+def test_results_table_never_splits_a_number(width):
+    from rich.console import Console
+
+    console = Console(record=True, width=width, markup=False, emoji=False)
+    reporter._print_table(_wide_results(), console)
+    lines = console.export_text().splitlines()
+    text = "\n".join(lines)
+    assert all(len(line) <= width for line in lines)
+    for value in (
+        "3540/2148",
+        "9354/4214",
+        "$0.000000",
+        "$0.012300",
+        "100.0%",
+        "(57–100",
+        "66.7%",
+        "(44–84",
+        "12/18",
+        "12.35 s",
+    ):
+        assert value in text, (width, value)
+    # Model ids fold, never cut with "…".
+    assert "…" not in text
+    flat = "".join(
+        cell.strip() for line in lines for cell in line.split("│")[1:2] if cell
+    )
+    assert "nvidia/nemotron-3-ultra-550b-a55b:free" in flat
+
+
+def test_results_table_keeps_one_line_headers_when_they_fit():
+    out = _rendered(reporter._print_table, _wide_results())  # 200 columns
+    assert "Score (95% CI)" in out and "Pass/Scored" in out
+    assert "100.0% (57–100)" in out
+    assert "┃ Model " in out and "┃ Prompt " in out
+
+
 def test_comparison_notes_pipeline_error_counts():
     row = {
         "model": "m/x",
