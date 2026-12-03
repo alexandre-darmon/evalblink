@@ -137,6 +137,14 @@ def test_best_value_prefers_score_per_dollar():
     assert best_value([pricey, cheap]) is cheap
 
 
+def test_best_value_breaks_ties_under_the_cost_floor_by_lower_cost():
+    # Both cost under the floor: the same score per (floored) dollar.
+    pricier = _combo("openai/gpt-oss-20b", "p", 66.7, 0.000023, [])
+    cheaper = _combo("google/gemini-flash-lite", "p", 66.7, 0.000006, [])
+    assert best_value([pricier, cheaper]) is cheaper
+    assert best_value([cheaper, pricier]) is cheaper
+
+
 def test_best_value_falls_back_to_top_score_when_all_free():
     low = _combo("low", "p", 70.0, 0.0, [])
     high = _combo("high", "p", 95.0, 0.0, [])
@@ -316,8 +324,6 @@ def _mixed(model, success, errors, total=4):
         ([_mixed("a", 3, 1), _mixed("b", 1, 0)], 90, {"model": "b"}, []),
         # A combo with nothing scored, beside one with a score: not blamed.
         ([_mixed("a", 3, 1), _mixed("b", 0, 4)], 90, None, [("a", 1)]),
-        # No gated score at all: its unscored cases are the whole score.
-        ([_mixed("a", 4, 0), _mixed("b", 0, 4)], 50, {"model": "b"}, [("b", 4)]),
     ],
 )
 def test_the_gate_names_the_combos_whose_errors_failed_it(
@@ -326,5 +332,15 @@ def test_the_gate_names_the_combos_whose_errors_failed_it(
     summary = summarize(results, threshold, gate)
     assert [(c["model"], c["errors"]) for c in summary["gate_blamed"]] == blamed
     assert summary["gate_combos"] == (1 if gate else len(results))
-    assert summary["gate_scored"] is (blamed != [("b", 4)])
+    assert summary["gate_scored"] is True
     assert summarize(results, None, gate)["gate_blamed"] == []  # no gate set
+
+
+@pytest.mark.parametrize("threshold", [0, 50, 80, 100])
+def test_a_gate_with_no_score_fails_on_that_at_any_threshold(threshold):
+    # Its unscored cases are not "below the threshold once counted as
+    # failures": there is no score at all, whatever the bar.
+    results = [_mixed("a", 4, 0), _mixed("b", 0, 4)]
+    summary = summarize(results, threshold, {"model": "b"})
+    assert summary["passed"] is False and summary["gate_scored"] is False
+    assert summary["gate_blamed"] == []

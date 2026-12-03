@@ -236,13 +236,21 @@ def best_value(results) -> dict | None:
     """Combo with the best score-per-dollar (``None`` when none has a score).
 
     ``score / max(total_cost, _COST_FLOOR)`` — with free models (cost 0) the floor
-    makes this fall back to the highest-scoring combo. A documented heuristic; easy
-    to retune later.
+    makes this fall back to the highest-scoring combo; ties are broken by lower
+    actual cost. A documented heuristic; easy to retune later.
     """
     ranked = _ranked(results)
     if not ranked:
         return None
-    return max(ranked, key=lambda c: combo_score(c) / max(c["total_cost"], _COST_FLOOR))
+    # Ties (several combos under the cost floor) go to the cheaper one, as in
+    # best_quality: the floor must not make a pricier combo the "best value".
+    return max(
+        ranked,
+        key=lambda c: (
+            combo_score(c) / max(c["total_cost"], _COST_FLOOR),
+            -c["total_cost"],
+        ),
+    )
 
 
 def fail_safe_score(combo) -> float:
@@ -290,7 +298,9 @@ def summarize(results, quality_threshold, gate=None) -> dict | None:
     (``run`` exits 1 then too). For ``run``'s FAIL line: ``gate_combos`` counts
     the combos the gate looks at, ``gate_scored`` says whether any has a score,
     and ``gate_blamed`` (``{model, prompt_id, errors}``, empty unless the gate
-    failed) names those whose unscored cases decided the failure. Returns
+    failed) names those whose unscored cases decided the failure — only combos
+    with some scored case: when no gated combo has a score, the failure is
+    that (``gate_scored`` is ``False``), whatever the threshold. Returns
     ``None`` when ``results`` is empty.
     """
     if not results:
@@ -321,19 +331,16 @@ def summarize(results, quality_threshold, gate=None) -> dict | None:
         quality_threshold is None or (gate_scored and gate_score >= quality_threshold)
     )
     # Blame unscored cases only when they decided a failure: a gated combo's,
-    # when its scored cases alone meet the bar — or, with no gated score at
-    # all, when counting them as failures (0 %) is what falls below it.
+    # when its scored cases alone meet the bar. A combo with nothing scored is
+    # never blamed: with no gated score at all the gate fails on having none
+    # (`gate_scored`), at any threshold.
     blamed = []
     for c in gated:
         unscored = c.get("errors") or 0
         if passed or quality_threshold is None or not unscored:
             continue
         scored = (c.get("total") or 0) - unscored
-        if scored:
-            decided = c.get("success", 0) / scored * 100 >= quality_threshold
-        else:
-            decided = not gate_scored and quality_threshold > 0
-        if decided:
+        if scored and c.get("success", 0) / scored * 100 >= quality_threshold:
             blamed.append(
                 {"model": c["model"], "prompt_id": c["prompt_id"], "errors": unscored}
             )

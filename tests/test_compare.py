@@ -349,7 +349,29 @@ def test_the_verdict_says_when_a_drop_is_within_noise():
         _record("a", [_counted("m/x", 90, 100), _counted("m/y", 9)]),
         _record("b", [_counted("m/x", 20, 100), _counted("m/y", 8)]),
     )
-    assert big["verdict"].endswith("1 of these drops are beyond noise (95%).")
+    assert big["verdict"].endswith("1 of these drops is beyond noise (95%).")
+    three = compare.diff(
+        _record(
+            "a",
+            [_counted("m/x", 90, 100), _counted("m/y", 90, 100), _counted("m/z", 9)],
+        ),
+        _record(
+            "b",
+            [_counted("m/x", 20, 100), _counted("m/y", 20, 100), _counted("m/z", 8)],
+        ),
+    )
+    assert three["verdict"].endswith("2 of these drops are beyond noise (95%).")
+
+
+def test_unscored_shared_counts_combos_left_out_for_having_no_score():
+    unscored = {**_combo("m/x", "v1", None, 0.0), "total": 3, "errors": 3}
+    scored = _combo("m/y", "v1", 50.0, 0.0)
+    result = compare.diff(
+        _record("a", [unscored, scored]), _record("b", [unscored, scored])
+    )
+    assert compare.unscored_shared(result) == 1 and compare.compared(result) == 1
+    only = compare.diff(_record("a", [unscored]), _record("b", [unscored]))
+    assert compare.unscored_shared(only) == 1 and compare.compared(only) == 0
 
 
 # ── a combo with no scored case has score None ────────────────────────────────
