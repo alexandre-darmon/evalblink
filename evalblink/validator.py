@@ -237,15 +237,16 @@ def _check_inference(inference: dict, errors: list[str]) -> None:
                         " non-empty string"
                     )
                 schema = spec.get("schema")
+                # schema_problem's text starts with its own verb ("is not a
+                # valid JSON Schema: …"), as in the json_schema case message.
                 problem = (
                     schema_problem(schema)
                     if isinstance(schema, dict)
-                    else "it must be a mapping"
+                    else "must be a mapping (a JSON Schema object)"
                 )
                 if problem:
                     errors.append(
-                        "inference.response_format.json_schema.schema is not a"
-                        f" valid JSON Schema: {problem}"
+                        f"inference.response_format.json_schema.schema {problem}"
                     )
     elif fmt is not None:
         errors.append(
