@@ -240,6 +240,23 @@ def test_the_auth_hint_is_its_own_sentence(
     assert "401 (HTTP 401)" not in str(exc.value)
 
 
+@pytest.mark.parametrize(
+    "body", [{"error": {"message": ""}}, {"error": ""}, {"error": {"message": None}}]
+)
+def test_an_empty_server_message_leaves_no_colon(
+    client_factory, store, monkeypatch, body
+):
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
+    denied = httpx.Response(401, json=body)
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(
+            client_factory([denied]), "Hi", "custom:m", providers_config=GATEWAY
+        )
+    message = str(exc.value)
+    assert "error (HTTP 401). Check CUSTOM_API_KEY" in message
+    assert ":." not in message and "): " not in message
+
+
 def test_a_rejected_non_json_reply_gets_a_separate_hint(
     client_factory, store, monkeypatch
 ):
@@ -408,10 +425,21 @@ def test_connect_hints(monkeypatch):
     capped = httpx.Request(
         "GET",
         "https://custom.corp.example/v1/models",
-        extensions={"timeout": {"read": 30}},
+        extensions={"timeout": {"connect": 30, "read": 30}},
     )
     late = openrouter.connect_hint(httpx.ReadTimeout("x", request=capped), _endpoint())
-    assert late == "the server took longer than its timeout to answer"
+    assert late == (
+        "the server took longer to answer: the model-list check waits at most"
+        " 30 s, whatever providers.custom.timeout says"
+    )
+    slow = openrouter.connect_hint(
+        httpx.ConnectTimeout("x", request=capped), _endpoint()
+    )
+    assert "VPN" in slow and "raise providers.custom.timeout" not in slow
+    assert slow.endswith(
+        "(the model-list check waits at most 30 s, whatever"
+        " providers.custom.timeout says)"
+    )
     refused = httpx.ConnectError("[Errno 61] Connection refused")
     assert "nothing listens" in openrouter.connect_hint(refused, _endpoint())
     assert "Start it: ollama serve" in openrouter.connect_hint(
@@ -524,6 +552,31 @@ def test_preflight_timeout_names_the_setting(monkeypatch):
     assert not ran
     assert "(timed out after 0.001 s). No answer while connecting." in message
     assert "VPN" in message and "providers.custom.timeout" in message
+
+
+def test_preflight_timeout_names_its_30_s_cap(monkeypatch):
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
+    fetch = openrouter.fetch_local_models
+    seen = {}
+
+    class Slow:
+        """A server slower than the check: httpx's timeout, as it raises it."""
+
+        def get(self, url, headers, timeout):
+            seen["timeout"] = timeout
+            phases = dict.fromkeys(("connect", "read", "write", "pool"), timeout)
+            request = httpx.Request("GET", url, extensions={"timeout": phases})
+            raise httpx.ReadTimeout("timed out", request=request)
+
+    def fail(client, endpoint):
+        return fetch(Slow(), endpoint)
+
+    message, ran = _run(monkeypatch, _config(providers=_gateway(timeout=600)), fail)
+    assert not ran and seen["timeout"] == openrouter.MODELS_CHECK_TIMEOUT == 30
+    assert message.endswith(
+        "(timed out after 30 s). The server took longer to answer: the model-list"
+        " check waits at most 30 s, whatever providers.custom.timeout says."
+    )
 
 
 def test_preflight_stops_on_refused_credentials_unless_models_are_unchecked(

@@ -49,6 +49,9 @@ RATE_LIMIT_HINT = (
     "Rate-limited: free models allow few calls per minute. Retry later, lower"
     " `concurrency`, or add a paid model (e.g. openai/gpt-oss-20b)."
 )
+# The most `run`'s check of a local server's GET /models waits, whatever the
+# provider's own (completion) timeout.
+MODELS_CHECK_TIMEOUT = 30
 
 
 def _backoff(attempt: int, rate_limited: bool, retry_after=None) -> float:
@@ -143,8 +146,9 @@ def error_text(exc: BaseException) -> str:
 
 def with_hint(text: str, hint: str) -> str:
     """``text`` followed by the sentence ``hint``, with a period between them
-    unless ``text`` already ends a sentence."""
-    text, hint = text.rstrip(), hint.strip()
+    unless ``text`` already ends a sentence; a trailing colon (a detail that
+    turned out empty) is dropped."""
+    text, hint = text.rstrip().removesuffix(":").rstrip(), hint.strip()
     if not hint:
         return text
     if text and not text.endswith((".", "!", "?")):
@@ -428,16 +432,24 @@ def connect_hint(exc: BaseException, endpoint: Endpoint) -> str:
     ):
         return "the host name doesn't resolve. Check base_url, and the VPN if it is internal"
     if isinstance(exc, httpx.TimeoutException):
-        # The setting only matters when it set this timeout (`run`'s /models
-        # check waits at most 30 s whatever it says).
+        # The setting only matters when it set this timeout: `run`'s /models
+        # check waits at most MODELS_CHECK_TIMEOUT whatever it says.
         seconds = _timeout_seconds(exc)
         setting = seconds is None or seconds >= endpoint.timeout
+        # The cap, not the setting, set it: say so, or "600 s" and "30 s" clash.
+        capped = not setting and seconds == MODELS_CHECK_TIMEOUT
+        check = (
+            f"the model-list check waits at most {_seconds(seconds)} s,"
+            f" whatever {where}.timeout says"
+        )
         if isinstance(exc, httpx.ConnectTimeout):
             return "no answer while connecting. Check the VPN, a firewall or the" + (
                 f" proxy settings, or raise {where}.timeout if it is too low"
                 if setting
-                else " proxy settings"
+                else " proxy settings" + (f" ({check})" if capped else "")
             )
+        if capped:
+            return f"the server took longer to answer: {check}"
         return "the server took longer than its timeout to answer" + (
             f". Raise {where}.timeout if it is just slow" if setting else ""
         )
@@ -705,14 +717,13 @@ def openrouter_request(
         hint = auth_hint(endpoint)
     if error is not None:
         message = error.get("message") if isinstance(error, dict) else error
+        message = "" if message is None else clean_text(str(message)).strip()
         # The body's own code only when it says more than the status line
         # (local servers send `"code": null`).
         shown = f" {code}" if code is not None and str(code) != str(status) else ""
+        detail = f": {message}" if message else ""
         raise RuntimeError(
-            with_hint(
-                f"{label} error{shown} (HTTP {status}): {clean_text(str(message))}",
-                hint,
-            )
+            with_hint(f"{label} error{shown} (HTTP {status}){detail}", hint)
         )
     if full is None:
         raise RuntimeError(
@@ -904,7 +915,7 @@ def fetch_local_models(client: httpx.Client, endpoint: Endpoint) -> list[str] | 
     response = client_for(client, endpoint).get(
         url=_endpoint_url(endpoint, "models"),
         headers=_endpoint_headers(endpoint),
-        timeout=min(30, endpoint.timeout),
+        timeout=min(MODELS_CHECK_TIMEOUT, endpoint.timeout),
     )
     if response.status_code in (401, 403, 407):
         what = (
