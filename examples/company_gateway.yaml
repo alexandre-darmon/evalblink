@@ -32,7 +32,7 @@ providers:
     # ca_bundle: certs/company-ca.pem     # your company's CA (PEM), relative to this file; or `system`
     #                                     # for the OS certificates (pip install "evalblink[truststore]")
     # check_models: false                 # if the gateway's /models list is incomplete
-    timeout: 300                          # seconds per request (default 600)
+    timeout: 300                          # seconds per attempt (default 600)
     concurrency: 4                        # requests at a time to the gateway (default: the run's)
 
 models:                                   # names as the gateway knows them, `/` included if it uses one

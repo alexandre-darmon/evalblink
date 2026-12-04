@@ -28,7 +28,7 @@ models:                                   # provider:model, the model as the ser
 #     base_url: "https://vllm.lab.example/v1"
 #     api_key_env: LAB_API_KEY            # the variable holding its key, sent as "Authorization: Bearer"
 #     concurrency: 1                      # requests at a time (a built-in server: 1; a server you add: the run's)
-#     timeout: 900                        # seconds per request (default 600); a timeout is retried 3 times
+#     timeout: 900                        # seconds per attempt (default 600); a timeout is retried 3 times
 
 inference:
   temperature: 0

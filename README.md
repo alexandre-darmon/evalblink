@@ -25,6 +25,25 @@ Ready-made configs, one per setup, in [`examples/`](https://github.com/alexandre
 
 ---
 
+## Features at a glance
+
+| | evalblink |
+|---|---|
+| Install | `pip` / `pipx` / `uv tool`, Python 3.10+ |
+| Models | Every OpenRouter model with one key, local ones (Ollama, LM Studio, llama.cpp, vLLM) and any OpenAI-compatible server or company gateway, side by side in one table |
+| Scoring | `exact_match`, `contains` / `not_contains` / `regex`, `json_match`, `json_schema`, `weighted_match`, Python scorers and an LLM judge, mixed in one benchmark |
+| LLM judge | Reference-guided, bias guardrails, self-preference warning |
+| Statistics | A 95 % interval on every score, the combos within noise of the best, `repeats` with a flaky-case report |
+| Cost | Per call, judge calls included; a dry-run estimate and a budget |
+| Latency | p50 / p95 per combo, and its change in `compare` |
+| Per-category breakdown | Tags, with automatic warnings |
+| Run comparison | `compare`, per-case transitions with `--detailed`, a CI regression gate |
+| CI | Exit codes, a quality gate, a GitHub Action |
+| Reports | Terminal, JSON, Markdown |
+| Cache | Every reply cached locally: a rerun is reproducible and makes no new paid call |
+
+---
+
 ## What it does
 
 Define a benchmark in YAML. Run one command. Get a results matrix, a Markdown report, a JSON record, and a local cache so prompt iteration costs almost nothing.
@@ -107,7 +126,7 @@ export OPENROUTER_API_KEY=your_key_here    # or put it in a .env file
 ```yaml
 # my_benchmark.yaml
 name: "Customer Support Classification"
-quality_threshold: 85        # CI gate: exit 1 below an 85% pass rate (best or `gate` combo; errors count as failures)
+quality_threshold: 85        # CI gate: exit 1 below an 85% pass rate on the best combo (errors count as failures)
 max_cost_usd: 10.00          # --dry-run exits 1 if estimated cost exceeds this
 
 models:
@@ -272,7 +291,7 @@ providers:
       X-Team: "evals"
     # ca_bundle: certs/company-ca.pem  # your company's CA (PEM), relative to this file; or `system`
     # check_models: false              # if the gateway's /models list is incomplete
-    timeout: 300                       # seconds per request (default 600)
+    timeout: 300                       # seconds per attempt (default 600)
     concurrency: 4                     # requests at a time to this gateway (default: the run's)
 
 models:                                # names as the gateway knows them
@@ -286,7 +305,7 @@ inference:
 evaluation:
   judge_model: "custom:gpt-4.1"        # the judge runs on the gateway too; pick one you don't benchmark
 
-quality_threshold: 80                  # `run` exits 1 if the best combo scores below 80 %
+quality_threshold: 80                  # `run` exits 1 below an 80 % pass rate (cases that hit an error count as failures)
 
 prompts:
   - id: "v1"
@@ -480,34 +499,9 @@ evalblink cache clear --yes                              # without --yes it only
 
 ---
 
-## Features at a glance
-
-| | evalblink |
-|---|---|
-| Install | `pip` / `pipx` / `uv tool`, Python 3.10+ |
-| Models | Every OpenRouter model with one key, local ones (Ollama, LM Studio, llama.cpp, vLLM) and any OpenAI-compatible server or company gateway, side by side in one table |
-| Scoring | `exact_match`, `contains` / `not_contains` / `regex`, `json_match`, `json_schema`, `weighted_match`, Python scorers and an LLM judge, mixed in one benchmark |
-| LLM judge | Reference-guided, bias guardrails, self-preference warning |
-| Statistics | A 95 % interval on every score, the combos within noise of the best, `repeats` with a flaky-case report |
-| Cost | Per call, judge calls included; a dry-run estimate and a budget |
-| Latency | p50 / p95 per combo, and its change in `compare` |
-| Per-category breakdown | Tags, with automatic warnings |
-| Run comparison | `compare`, per-case transitions with `--detailed`, a CI regression gate |
-| CI | Exit codes, a quality gate, a GitHub Action |
-| Reports | Terminal, JSON, Markdown |
-| Cache | Every reply cached locally: a rerun is reproducible and costs nothing |
-
----
-
 ## Roadmap
 
-**V1 — CLI (current)**
-- Exact match, contains / not contains / regex, JSON match, JSON Schema, Python scorers, LLM-as-judge and weighted match
-- Cost, latency and 95 % intervals per model × prompt; within-noise detection; repeats and flaky cases
-- Per-tag breakdown with warnings; judge bias guardrails; reference-guided grading
-- Concurrency, retries, local cache, dry-run cost estimate and budget
-- Local and self-hosted models (Ollama, LM Studio, llama.cpp, vLLM, any OpenAI-compatible server) next to OpenRouter ones
-- `validate`, `init`, `models`, `compare` (`--detailed`), CI gate, regression check and GitHub Action
+**V1 — CLI (current):** everything in [Features at a glance](https://github.com/alexandre-darmon/evalblink#features-at-a-glance).
 
 **V1.1**
 - **Evaluate your own application** — an HTTP endpoint or a command as the "model", to test a RAG pipeline or an agent end to end, not just a prompt
