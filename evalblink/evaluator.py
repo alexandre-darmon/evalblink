@@ -87,6 +87,13 @@ _BRACES = {"{": 1, "}": -1}
 # What comes right before an object that is a value inside a structure: a
 # key's colon ('"criteria": [' too) or the comma after an object in a list.
 _VALUE_BEFORE = re.compile(r"(?:[\"']\s*:\s*\[?|\}\s*,)\s*\Z")
+# An object that starts like a verdict but isn't JSON: a single-quoted or
+# bare key, a comment, or an invisible character before the key ("{'score':
+# 4}", "{score: 4}", "{ // final", "{<U+200B>"score""). After the last object
+# that parses, it is a final verdict that replaces it.
+_LOOSE_START = re.compile(
+    r"\{\s*(?:'[^'\n]*'\s*:|[A-Za-z_]\w*\s*:|//|/\*|[\u200b-\u200d\u2060\ufeff])"
+)
 
 
 def _closes(line, fence):
@@ -209,6 +216,8 @@ def _last_object(raw):
         text[end:].rstrip()[-80:]
     ):  # An unfinished object, or a label ("Final verdict:") with nothing after.
         return value, "the reply looks cut off after its last object", True, False
+    if _LOOSE_START.search(text, end):  # a final verdict that isn't JSON
+        return value, "the reply ends in an object that isn't valid JSON", False, False
     held = _held(text, failed, begin)
     if held is None and _VALUE_BEFORE.search(text[max(0, begin - 256) : begin]):
         held = False  # a value in a structure that doesn't parse

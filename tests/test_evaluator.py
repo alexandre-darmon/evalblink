@@ -970,6 +970,42 @@ def test_judge_never_scores_an_object_inside_a_verdict_that_doesnt_parse(
 
 
 @pytest.mark.parametrize(
+    "final",
+    [
+        "{'reasoning': 'ok', 'score': 4}",  # single quotes
+        '{reasoning: "ok", score: 4}',  # bare keys
+        '```json\n{ // final\n  "reasoning": "ok", "score": 4 }\n```',
+        '{ /* final */ "reasoning": "ok", "score": 4 }',
+        '{\u200b"reasoning": "ok", "score": 4}',  # an invisible character
+    ],
+)
+def test_judge_never_scores_a_draft_before_a_final_verdict_that_isnt_json(
+    disable_cache, client_factory, completion, final
+):
+    reply = f'Let me check.\nDraft: {{"reasoning": "first take", "score": 2}}\nFinal:\n{final}'
+    with pytest.raises(json.JSONDecodeError, match="isn't valid JSON"):
+        evaluator._judge_verdict(reply)
+    assert evaluator._looks_cut_off(reply, 200, 4096) is False
+    client = client_factory(completion(reply, completion_tokens=200))
+    result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
+    assert result["status"] == "judge_error" and result["score_raw"] is None
+    assert "judge_max_tokens" not in result["error"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        'The prompt fills {name} and {topic}.\n{"reasoning": "ok", "score": 4}',
+        '{"reasoning": "ok", "score": 4}\nNote: {name} was filled in.',
+        'The candidate wrote {\'label\': \'x\'}.\n{"reasoning": "ok", "score": 4}',
+        '{"reasoning": "it wrote {label: x} as asked", "score": 4}',
+    ],
+)
+def test_judge_reads_a_verdict_near_braces_that_are_no_verdict(reply):
+    assert evaluator._judge_verdict(reply)["score"] == 4
+
+
+@pytest.mark.parametrize(
     "reply, score",
     [
         # Nothing but whitespace, or its own block's closing fence, after it.
