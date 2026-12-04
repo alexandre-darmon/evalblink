@@ -423,17 +423,69 @@ providers:
     timeout: 900                 # seconds per request (default 600); a timed-out call names it
 ```
 
+**`base_url` is the API root, version path included**: `/v1` for Ollama, LM Studio, llama.cpp and vLLM. evalblink adds `/models` and `/chat/completions` to it. Without the `/v1`, `validate` passes and `run` carries on after the model check gets a 404 (`·  ollama at http://gpu-box.local:11434 answers (doesn't list its models): model names not checked`), then every case is an API error: `ollama (http://gpu-box.local:11434) returned a non-JSON response (HTTP 404): …`.
+
+Every setting of a provider:
+
+| Key | Type | Default | What it does |
+|---|---|---|---|
+| `base_url` | URL | Built-in: the table above. **Required** for a provider you add | The API root, `/v1` included; `${VAR}` allowed |
+| `api_key_env` | Variable name | None: no key is sent | The environment variable (or `.env` entry) that holds the key |
+| `api_key_header` | Header name | `Authorization` | The header that carries the key |
+| `api_key_prefix` | Text | `Bearer` in `Authorization`, none in another header | Written before the key; `""` sends the bare key |
+| `headers` | Mapping of header name → text | None | Sent with every request; `${VAR}` allowed |
+| `ca_bundle` | Path to a PEM file, or `system` | The usual public CAs (or `SSL_CERT_FILE`) | The CA to trust for this server: see [Company LLM gateways](#company-llm-gateways) |
+| `check_models` | `true` / `false` | `true` | `false` skips the model-name check before the run, and makes refused credentials at `/models` a warning |
+| `concurrency` | Whole number, 1–100 | Built-in: `1`. A provider you add: none (the run's `concurrency`) | Requests at a time to this server |
+| `timeout` | Seconds, above 0 | `600` | How long one attempt waits for the server (see [Concurrency and retries](#concurrency-and-retries)) |
+
+An entry under a built-in name (`ollama`, `lmstudio`, `llamacpp`, `vllm`) changes only the keys it sets: the rest keep their built-in values, the hints included (`Start it: ollama serve`, `Get it: ollama pull llama3.2`). An entry under a new name starts from the defaults of a provider you add.
+
+**Common setups:**
+
+```yaml
+# LM Studio on another port
+providers:
+  lmstudio:
+    base_url: "http://localhost:1235/v1"
+models: ["lmstudio:qwen/qwen3-8b"]
+```
+
+```yaml
+# llama.cpp, started with: llama-server -m qwen2.5-7b-instruct-q4_k_m.gguf
+models: ["llamacpp:qwen2.5-7b-instruct-q4_k_m"]   # the name is yours: name it after the file
+```
+
+```yaml
+# Ollama on another machine, as the built-in `ollama`: 1 request at a time, its hints kept
+providers:
+  ollama:
+    base_url: "http://gpu-box.local:11434/v1"
+models: ["ollama:llama3.2"]
+```
+
+```yaml
+# Ollama on another machine under a new name, next to the local one
+providers:
+  gpu:
+    base_url: "http://gpu-box.local:11434/v1"
+    concurrency: 1     # a provider you add has no cap of its own; no start/pull hints either
+models: ["ollama:llama3.2", "gpu:llama3.2"]
+```
+
+Ollama listens on `127.0.0.1` only by default: on the other machine, start it with `OLLAMA_HOST=0.0.0.0 ollama serve` (or set `OLLAMA_HOST` for its service) so it answers on the network. It has no key, so anyone who can reach that port can use it.
+
 An OpenRouter ID always has a `vendor/` before any colon (`meta-llama/llama-3.3-70b-instruct:free`), so it is never read as a provider. The judge (`evaluation.judge_model`) can be local too.
 
-**Before the first call**, `run` asks each local server for its models (`GET {base_url}/models`). A server that doesn't answer stops the run with the cause and how to start it (`Can't reach ollama at http://localhost:11434/v1 ([Errno 61] Connection refused). Is it running? Start it: ollama serve.`); a model it doesn't list stops it with how to get it and what it has (`… has no model 'llama3.2'. Get it: ollama pull llama3.2. Available: qwen2.5:7b`). Ollama's `llama3.2` matches its `llama3.2:latest`. llama.cpp is not checked (it serves the model it loaded, whatever the name), nor is a server that doesn't list models (`run` says so: `model names not checked`). An environment variable a provider reads that is unset (`api_key_env`, or a `${VAR}`) stops the run too, as does a server that refuses the credentials. When every model and the judge are local, `OPENROUTER_API_KEY` is not needed.
+**Before the first call**, `run` asks each local server for its models (`GET {base_url}/models`). A server that doesn't answer stops the run with the cause and how to start it (`Can't reach ollama at http://localhost:11434/v1 ([Errno 61] Connection refused). Is it running? Start it: ollama serve.`); a model it doesn't list stops it with how to get it and what it has (`… has no model 'llama3.2'. Get it: ollama pull llama3.2. Available: qwen2.5:7b`). Ollama's `llama3.2` matches its `llama3.2:latest`. llama.cpp is still asked, so a server that is down stops the run, but its model name is not checked: it serves the model it loaded, whatever the name (`·  llamacpp at http://localhost:8080/v1 answers (serves the model it loaded): model names not checked`). Nor are the names on a server that doesn't list models (`run` says so: `model names not checked`). An environment variable a provider reads that is unset or empty (`api_key_env`, or a `${VAR}`) stops the run too, as does a server that refuses the credentials. When every model and the judge are local, `OPENROUTER_API_KEY` is not needed.
 
 **Cost** reads $0 (unless the server reports a cost in `usage`): it runs on your hardware. `--dry-run` prices local models at $0, says so, and makes no network call at all when every model is local. Tokens come from the server's `usage`; a server that leaves it out counts 0.
 
-**Thinking models** (qwen3, gemma4, deepseek-r1…), common locally, reason before they answer and spend `max_tokens` on it: give them headroom (`benchmarks/local_models.yaml` uses 2048), or every reply comes back empty (`… returned empty/non-text ('') content. Increase max_tokens. (finish_reason: length)`).
+**Thinking models** (qwen3, gemma4, deepseek-r1…) spend `max_tokens` on reasoning before they answer: give them headroom (`benchmarks/local_models.yaml` uses 2048), or replies come back empty (`… returned empty/non-text ('') content. Increase max_tokens. (finish_reason: length)`). Hosted reasoning models do the same: see **Reasoning models** in [Configuration reference](#configuration-reference).
 
 **Latency** is the server's: load time on a cold model included, so the first case can be slow. Each built-in server gets one request at a time by default (`concurrency` per provider), so a local server's queue never counts as latency (a provider you add shares the run's `concurrency` unless it sets its own). The run's own `concurrency` caps every server, a provider's can only lower it (`validate` warns when it is higher), and the progress header names each lower cap (`5 at a time (ollama: 1 at a time)`). Raise a provider's `concurrency` only if the server really serves requests in parallel (vLLM, or Ollama with `OLLAMA_NUM_PARALLEL`).
 
-**Cache and errors** work as with OpenRouter: the cache key uses the full ID (`ollama:qwen2.5`) and the server's address, so two servers with a model of the same name — or one provider name pointed at a test and a production server — never share replies; transient failures are retried; a failed call is an `api_error` named after the server (`ollama (http://localhost:11434/v1) error …`). Example: `benchmarks/local_models.yaml`.
+**Cache and errors** work as with OpenRouter: the cache key uses the full ID (`ollama:qwen2.5`) and the server's address, so two servers with a model of the same name — or one provider name pointed at a test and a production server — never share replies; transient failures are retried; a failed call is an `api_error` named after the server (`ollama (http://localhost:11434/v1) error …`). The key holds the name, not the model the server runs: the name after `llamacpp:` is yours, so name it after the GGUF file you loaded and change it when you load another one (or run with `--no-cache`), or the new model gets the old one's cached replies. The same goes for an Ollama tag you pull again (`ollama pull llama3.2` after an update). Example: `benchmarks/local_models.yaml`.
 
 ### Company LLM gateways
 
@@ -449,6 +501,8 @@ providers:
     headers:                           # sent with every request
       X-App-Id: "${CUSTOM_APP_ID}"
     ca_bundle: certs/company-ca.pem    # your company's CA (PEM), relative to this file; or `system`
+    timeout: 300                       # seconds per attempt (default 600)
+    # check_models: false              # if the gateway's /models list is incomplete
 concurrency: 8                         # requests at a time, the gateway included
 models: ["custom:mistral-large", "custom:llama-3.3-70b"]
 evaluation:
@@ -458,14 +512,15 @@ inference:
   response_format: json_object         # if the gateway supports it
 ```
 
-- **`${VAR}`** in `base_url`, `headers` and `ca_bundle` reads that environment variable (or `.env`) when the request is built, so the YAML holds no secret and one file serves a test and a production gateway. `$VAR` without braces is sent as is (`validate` warns). An unset variable stops `run` before any call, naming each one and the setting that reads it.
-- **The key** goes in `Authorization: Bearer <key>` unless `api_key_header` / `api_key_prefix` say otherwise (`api_key_prefix: ""` sends the bare key). Surrounding blanks are stripped (a YAML `|` block's final newline too); a key or header value with a line break or another control character inside it stops the call with the setting's name, never its value. `api_key_env` is the variable's name (`CUSTOM_API_KEY`, not `${CUSTOM_API_KEY}`): `validate` says so, and never repeats a value that looks like a pasted key. When `/models` refuses the credentials (HTTP 401 / 403), `run` stops before any call; with `check_models: false` it warns and carries on.
+- **`${VAR}`** in `base_url`, `headers` and `ca_bundle` reads that environment variable (or `.env`) when the request is built, so the YAML holds no secret and one file serves a test and a production gateway. `$VAR` without braces is sent as is (`validate` warns). An unset or empty variable stops `run` before any call, naming each one and the setting that reads it (`✗  CUSTOM_API_KEY is not set (providers.custom.api_key_env reads it). Export it, or add it to a .env file.`). `validate` can't check a `base_url` or a `ca_bundle` file whose variable is unset when it runs: it reports the config valid, and `run` checks them.
+- **The key** goes in `Authorization: Bearer <key>` unless `api_key_header` / `api_key_prefix` say otherwise (`api_key_prefix: ""` sends the bare key). Surrounding blanks are stripped (a YAML `|` block's final newline too); a key or header value with a line break or another control character inside it stops the call with the setting's name, never its value. `api_key_env` is the variable's name (`CUSTOM_API_KEY`, not `${CUSTOM_API_KEY}`): `validate` says so, and never repeats a value that looks like a pasted key. When `/models` refuses the credentials (HTTP 401 / 403), `run` stops before any call; with `check_models: false` it warns and carries on. A gateway whose `/models` answers without a key (as OpenRouter's does) can't tell `run` the key is wrong: every case is then an API error, `custom (https://…/v1) error (HTTP 401): … Check CUSTOM_API_KEY and how it is sent: …`. Try a new gateway with `run --limit 1` (one test case per model and prompt) first.
 - **TLS.** A gateway signed by your company's CA fails with `CERTIFICATE_VERIFY_FAILED` until evalblink trusts that CA: `ca_bundle: <file.pem>` (relative to the YAML, `~` and `${VAR}` allowed) for this provider, `ca_bundle: system` for the operating system's certificates (macOS keychain, Windows store; needs `pip install "evalblink[truststore]"`), or `SSL_CERT_FILE=<file.pem>` for every request. evalblink's HTTP client (httpx) doesn't read `REQUESTS_CA_BUNDLE`; the error says so when that variable is set. Other certificate failures get their own hint: a certificate for another host name (use a name it lists in `base_url`), an expired one (check the clock), one the `ca_bundle` you set doesn't sign (ask for the full CA chain).
 - **Proxy.** `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` apply, with httpx's rules; with none of them set, the operating system's proxy settings do (macOS, Windows). An internal gateway usually belongs in `NO_PROXY`: its host name (`custom.example.com`), or host and port for a non-default port (`custom.example.com:8443` — an entry with `:443` or `:80` never matches). A proxy that refuses the connection, or can't be reached, is named in the error (`http://proxy.example.com:3128`, never its user:password); a proxy URL httpx can't parse stops the command with a message that doesn't quote it (percent-encode a `/`, `?` or `#` in its password).
 - **What `run` checks first:** the variables of every provider (all the unset ones in one message), then `GET {base_url}/models`. A failure gives the cause and a fix: an untrusted certificate, a certificate for another host name, a host name that doesn't resolve (VPN?), a proxy that refuses or can't be reached, a refused connection, refused credentials. A gateway that doesn't list models runs anyway; one whose list is incomplete needs `check_models: false`, which skips the name check and says so. A model name the list lacks stops the run with the names it has: a quick way to see what the gateway serves.
 - **`base_url` is the API root**, the part before `/chat/completions`: `validate` rejects a URL that ends in `/chat/completions`, `/completions` or `/models` and gives the root, and one that isn't usable (a bad port or host, a `#fragment`) — once its `${VAR}` are expanded too. A query stays at the end of each request URL (`https://…/v1?api-version=2024-10` → `…/v1/chat/completions?api-version=2024-10`). A user:password in the URL works (as Basic auth; percent-encode a `/`, `?` or `#` in it — `validate` says so without quoting it), and `validate` refuses it next to a key sent in `Authorization`, which it would replace. Messages and records show the URL as `scheme://host:port/path`: a user:password as `***@`, a query as `?…`, and a `${VAR}` that holds part of the URL (a token in the path) as written, since any of them may hold a secret. A plain `http://` URL to another machine that sends credentials (a key, headers or a user:password) gets a warning.
 - **Request parameters** for candidate calls: `inference.response_format` (`json_object`, or a `json_schema`), `top_p`, `seed`, and any other body field in `inference.extra_body`, which must be plain JSON (quote a date). They are part of the cache key. The judge keeps its own request.
-- **Cost** reads $0 unless the gateway reports a numeric `usage.cost` in its replies, used as is; `--dry-run` counts gateway models at $0. **Retries** are the usual ones (408, 429, 502, 503, 504, timeouts and connection failures); a 500 is not retried. A setting left empty (`base_url:` with no value) counts as absent and keeps the built-in default.
+- **Model names** are the gateway's, `/` included: `custom:openai/gpt-4o` sends `openai/gpt-4o` to the `custom` provider. The provider is the part before the first colon when no `/` comes before it; an ID with a `/` before its first colon is OpenRouter's.
+- **Cost** reads $0 unless the gateway reports a numeric `usage.cost` in its replies, used as is. `--dry-run` and `max_cost_usd` count gateway models at $0 even when the gateway bills you (`Local and self-hosted models count $0 here (no OpenRouter price): …`): budget a paid gateway another way, for example with a `--dry-run` of a copy of the config whose models are the matching OpenRouter IDs. **Retries** are the usual ones (408, 429, 502, 503, 504, timeouts and connection failures); a 500 is not retried. A setting left empty (`base_url:` with no value) counts as absent and keeps the built-in default.
 
 Example: [`benchmarks/custom_labeling.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/custom_labeling.yaml) labels support conversations on a gateway, two prompts × two models, test cases from a CSV.
 
@@ -551,7 +606,11 @@ concurrency: 5    # max parallel requests (default: 5)
 | Sequential | ~8–12 minutes |
 | Concurrent (default: 5) | ~45–90 seconds |
 
+**Model order.** Cases are queued model by model, in the order of `models` (then prompt, then test case), and the run's workers take them in that order. A case waiting for a local server's slot holds a worker: with `ollama:llama3.2` first, `concurrency: 5` and Ollama's 1 at a time, four workers wait while one case is served, and a hosted model listed after it starts only once every local case has a worker. List hosted models first to see their results first. List the local model first when it is the slow part: the hosted cases then run alongside its last ones, and the run ends sooner.
+
 Transient API failures — HTTP 408 / 429 / 502 / 503 / 504, whether on the status line or in the JSON error body, plus local timeouts and connection errors — are retried with exponential backoff (1 s, 2 s, 4 s), up to 4 attempts. A rate limit (429) waits longer — 5 s, 10 s, 20 s plus up to 1 s of random jitter, so parallel workers don't retry in lockstep — or the server's `Retry-After` seconds when it sends them (capped at 60 s); when the retries run out, the error says it was rate-limited and suggests retrying later, lowering `concurrency` or adding a paid model. Other client-side errors (an undecodable body, a redirect loop) fail the call at once, without a retry. Any other failure of a call surfaces as a clear error (with the HTTP status when known): an error status, a non-JSON body such as an HTML 502 page, a reply with no usable `choices` / `message`, null or empty content, or missing usage data. An empty reply suggests raising `max_tokens` only when it ran out of tokens (`finish_reason: length`, or no reason given); one that stopped on its own (`finish_reason: stop`, which free judges sometimes do) suggests retrying or another model, since a bigger budget would not help.
+
+**Timeouts.** An attempt on OpenRouter times out after 120 s. That is fixed: `openrouter` is a reserved provider name, so it takes no `providers:` entry. An attempt on a local server or gateway times out after its provider's `timeout` (default 600 s); the wait for a free slot under the provider's `concurrency` comes before that clock starts. A call makes up to 4 attempts, so one that times out every time takes 4 × the timeout plus 1 + 2 + 4 s of backoff before it becomes an API error (`… request timed out after 4 attempt(s) (600 s each, providers.ollama.timeout) — …`): about 8 minutes on OpenRouter, 40 on a provider left at the default. The model-list check `run` makes before the first call waits at most 30 s per server (less if the provider's `timeout` is lower).
 
 **A failed call never aborts the run.** A candidate call that still fails after its retries — or hits a non-transient error such as an unknown model or a bad key — is recorded with `status: "api_error"`, `match_score: null`, `match_result: false`, an empty `response`, the message in `error`, and zero tokens/cost; its progress line shows `⚠ API error:` and the reason, and evalblink carries on. A failed judge call is recorded the same way as a judge error (see [LLM-as-judge](#llm-as-judge)). Either kind counts in the **Errors** column and is excluded from the score; the JSON and Markdown results are still written, and the end of the run prints a prominent warning with the number of pipeline errors excluded from scores and their kinds (`⚠  3 of 300 case(s) hit a pipeline error (API error) and are excluded from scores.`; `API error, judge error` when both occurred). If *nothing* could be scored, the run exits 1 (see [CI/CD integration](#cicd-integration)). A combo where every case is a pipeline error has no score: `—` in the tables, `score: null` in the JSON, and it is never named best, fastest or best value; when nothing at all was scored, the output gives no recommendation.
 
@@ -562,6 +621,8 @@ No single test case can crash a run: anything unexpected while rendering or scor
 ## Caching
 
 Every successful API response (candidate and judge) is cached under `.evalblink_cache/` by the SHA256 of the request payload: model (the full ID, `ollama:` prefix included, and a local server's address), rendered system prompt, rendered prompt, temperature, max_tokens, and any `inference` request parameter (`top_p`, `seed`, `response_format`, `extra_body`). When you iterate on prompt v2, all v1 responses are served from cache at zero cost. Failed calls are never cached. A judge reply that arrives but can't be parsed (`judge_error`) *is* cached: `--no-cache` retries it for that run only (it neither reads nor writes the cache), so run `evalblink cache clear --yes` to drop the bad entry for good. `--no-cache` bypasses the cache for every call of the run, candidate and judge. A cache entry that can't be read or doesn't have the expected shape counts as a miss: the call is made again and the entry is overwritten. If the cache can't be written (for example the cache directory is read-only), evalblink prints `Could not write the response cache (…); continuing.` once and the run goes on uncached; a model catalog that can't be cached also gives a warning and the command goes on.
+
+A reply served from the cache keeps the cost and latency recorded when it was fetched. A rerun from the cache therefore shows the same **Cost** in the table, the record and `history`'s **Total Cost**, though it spent nothing. For what a run really costs, run it with `--no-cache`, or check your OpenRouter dashboard.
 
 ```bash
 evalblink cache stats            # cached responses, their size, and whether the model catalog is cached
