@@ -33,6 +33,7 @@ from .evaluator import (
     weighted_match,
 )
 from .openrouter import CANCELLED, close_clients, make_client, openrouter_request
+from .reporter import fmt_usd
 from .schemas import DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE, ERROR_LABELS
 
 # Templates come from user-supplied YAML: parse (validator) and render them in a
@@ -184,7 +185,7 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
     rendered, rendered_system = render_template(
         prompt, config.get("variables"), test_case
     )
-    detail.append(f"Rendered prompt: {rendered}")
+    detail.append(f"Rendered prompt: {_shown(rendered)}")
     inference = config.get("inference") or {}
     eval_config = config.get("evaluation") or {}
     error = None
@@ -296,7 +297,7 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
     detail.append(
         f"Prompt tokens: {response['prompt_tokens']} "
         f"Completion tokens: {response['completion_tokens']} "
-        f"Cost: ${response['cost']:.6f}"
+        f"Cost: {fmt_usd(response['cost'])}"
     )
     # What the reply was checked against: a judge's criteria, a Python scorer,
     # else the expected output (those two modes have none).

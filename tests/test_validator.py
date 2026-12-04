@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from evalblink.evaluator import regex
 from evalblink.validator import validate
 
 INF = float("inf")
@@ -806,6 +807,39 @@ def test_text_checks_accept_their_expected_output(evaluation, expected):
 def test_text_checks_reject_a_bad_expected_output(evaluation, expected, message):
     errors, _ = validate(_text_check_config(evaluation, expected))
     assert any(message in e for e in errors), errors
+
+
+@pytest.mark.parametrize("pattern", ["bill\n", "^bill$\n", "bill \t", "\\bbill\n\n"])
+def test_a_regex_ending_in_whitespace_is_warned_about(pattern):
+    # A YAML `|` / `>` block keeps its final newline: the pattern, used as
+    # written, then needs it in the reply, whose own end is stripped.
+    errors, warnings = validate(_text_check_config("regex", pattern))
+    assert errors == []
+    [warning] = warnings
+    assert "regex expected_output ends with whitespace" in warning
+    assert "whitespace must be in the reply" in warning
+    assert "write |- or >-, or quote the pattern" in warning
+
+
+@pytest.mark.parametrize(
+    "pattern, reply",
+    [
+        ("(?x)\nbill  # x\n", "the bill"),
+        (
+            "(?x)\n^\\(?\\d{3}\\)?   # area code\n[-.\\s]?\\d{3}[-.\\s]?\\d{4}$\n",
+            "(555) 123-4567",
+        ),
+        ("(?x) ^ \\d{3} - \\d{4} $\n", "123-4567"),  # a `>` block
+        ("(?ix)BILL\n", "the bill"),
+    ],
+)
+def test_a_verbose_regex_ending_in_whitespace_is_not_warned_about(pattern, reply):
+    # (?x) ignores whitespace in the pattern, so a `|` block's final newline
+    # is harmless: the natural way to write a commented multi-line regex.
+    errors, warnings = validate(_text_check_config("regex", pattern))
+    assert errors == []
+    assert warnings == []
+    assert regex(reply, pattern)
 
 
 @pytest.mark.parametrize(

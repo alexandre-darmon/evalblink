@@ -275,6 +275,34 @@ def test_history_shows_runs(monkeypatch, tmp_path, capsys):
     assert "Test Bench" in out and "90.0%" in out and "$0.010000" in out
 
 
+def test_history_shows_a_tiny_cost_as_paid(monkeypatch, tmp_path, capsys):
+    combo = {
+        "model": "m",
+        "prompt_id": "p",
+        "score": 90.0,
+        "success": 9,
+        "total": 10,
+        "total_prompt_tokens": 1,
+        "total_completion_tokens": 1,
+        "total_cost": 2e-7,
+        "test_cases": [],
+    }
+    record = {
+        "run_id": "2026-01-01_test",
+        "benchmark": "Test Bench",
+        "timestamp": "2026-01-01_120000",
+        "results": [combo],
+    }
+    (tmp_path / "run.json").write_text(json.dumps(record))
+    monkeypatch.setattr(main, "RESULTS_DIR", str(tmp_path))
+    monkeypatch.setattr(main.sys, "argv", ["evalblink", "history"])
+    with pytest.raises(SystemExit) as exc:
+        main.main()
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "<$0.000001" in out and "$0.000000" not in out
+
+
 def test_history_skips_invalid_json(monkeypatch, tmp_path):
     (tmp_path / "bad.json").write_text("not valid json {{")
     monkeypatch.setattr(main, "RESULTS_DIR", str(tmp_path))
@@ -1350,6 +1378,32 @@ def test_compare_without_paths_diffs_the_two_latest_runs_of_a_benchmark(
     assert "No regression beyond 10 point(s)." in capsys.readouterr().out
 
 
+def test_compare_without_paths_skips_a_copy_of_the_latest_run(
+    monkeypatch, tmp_path, capsys
+):
+    # A copy of the latest run (the same run_id) is not an earlier run: it
+    # would hide the drop from the run before.
+    monkeypatch.chdir(tmp_path)
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 10, 0),
+        ("2026-01-02_000000_b", "B", 5, 0),
+    )
+    latest = tmp_path / "results" / "2026-01-02_000000_b.json"
+    copy = tmp_path / "results" / "baseline.json"
+    copy.write_text(latest.read_text())
+    os.utime(copy, (2_000_000, 2_000_000))  # written last
+    assert _run_cli(["compare", "--fail-on-regression", "1"]) == 1
+    captured = capsys.readouterr()
+    assert "2026-01-01_000000_b.json → results/" in captured.err
+    assert "REGRESSION: a/b / v1 pass rate -50.0 points" in captured.out
+    latest.unlink()  # only the copy is left: no earlier run but 01-01
+    assert _run_cli(["compare"]) == 0
+    assert "2026-01-01_000000_b.json → results/baseline.json" in (
+        capsys.readouterr().err
+    )
+
+
 def test_one_run_is_the_baseline_for_the_latest_run(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "kept").mkdir()
@@ -2072,11 +2126,21 @@ def test_a_rename_after_a_baseline_from_results_fails_the_regression_check(
     baseline = tmp_path / "benchmarks" / "baseline.json"
     baseline.write_text((tmp_path / "results" / "2026-01-02_000000_a.json").read_text())
     assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 1
+    # Not "no run of 'A' in results/": two are there, both made before it.
     assert " ".join(capsys.readouterr().out.split()) == (
-        "FAIL: no regression check possible. No run of 'A' in results/: the latest"
-        " runs are of other benchmarks ('A2'). Renamed the benchmark? Refresh the"
-        " baseline."
+        "FAIL: no regression check possible. No run of 'A' in results/ made after"
+        " the baseline: the runs since are of other benchmarks ('A2'). Renamed the"
+        " benchmark? Refresh the baseline."
     )
+    message = "No run of 'A' in results/ newer than the baseline to compare with."
+    assert _run_cli(["compare", str(baseline)]) == message
+    # The same for the results file itself named as the baseline.
+    own = tmp_path / "results" / "2026-01-02_000000_a.json"
+    assert _run_cli(["compare", str(own), "--fail-on-regression", "2"]) == 1
+    assert "in results/ made after the baseline: the runs since are" in (
+        capsys.readouterr().out
+    )
+    assert _run_cli(["compare", str(own)]) == message
 
 
 def test_only_older_runs_of_other_benchmarks_leave_nothing_to_check(

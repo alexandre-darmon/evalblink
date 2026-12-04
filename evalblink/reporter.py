@@ -74,10 +74,25 @@ def _latency(combo, key) -> float | None:
 
 def _fmt_dollars(value, sign: str = "") -> str:
     """A dollar amount to 4 decimals, or 6 when 4 would read as zero."""
+    value += 0.0  # -0.0 → 0.0: no "-0.0000"
     text = f"{value:{sign}.4f}"
     if value and float(text) == 0:
         text = f"{value:{sign}.6f}"
     return text
+
+
+def _fmt_cost(value) -> str:
+    """A combo's cost: ``$0.0012``, ``$0.000034``, or ``<$0.000001`` for a paid
+    run that even 6 decimals would show as free."""
+    text = _fmt_dollars(value)
+    return "<$0.000001" if value and float(text) == 0 else f"${text}"
+
+
+def fmt_usd(value) -> str:
+    """A cost to 6 decimals (results table, Markdown, ``-v``, ``history``), or
+    ``<$0.000001`` for a paid amount that 6 decimals would show as free."""
+    text = f"${value + 0.0:.6f}"
+    return "<$0.000001" if value and text == "$0.000000" else text
 
 
 def _fmt_number(value) -> str:
@@ -224,7 +239,7 @@ def _write_markdown(data) -> str:
             f"| {run['model']} | {run['prompt_id']} | {_fmt_score(run)} | "
             f"{_fmt_ci(run)} | {run['success']}/{scored} | {errors} | "
             f"{run['total_prompt_tokens']} | {run['total_completion_tokens']} | "
-            f"${run['total_cost']:.6f} | "
+            f"{fmt_usd(run['total_cost'])} | "
             f"{_fmt_seconds(_latency(run, 'latency_p50_s'))} | "
             f"{_fmt_seconds(_latency(run, 'latency_p95_s'))} |"
         )
@@ -246,7 +261,7 @@ def _write_markdown(data) -> str:
             lines.append(
                 f"| {analysis.case_label(tc)} | {_text(tc.get('evaluation'))} |"
                 f" {_text(tc.get('match_result'))} | {score} |"
-                f" ${tc['total_cost']:.6f} |"
+                f" {fmt_usd(tc['total_cost'])} |"
                 f" {_fmt_seconds(latency if isinstance(latency, (int, float)) else None)} |"
             )
 
@@ -288,7 +303,7 @@ def _write_markdown(data) -> str:
             lines.append(f"- **Within noise:** {_noise_text(summary)}")
         lines.append(
             f"- **Best value:** {_combo_label(value)} "
-            f"({_fmt_score(value)} · ${_fmt_dollars(value['total_cost'])})"
+            f"({_fmt_score(value)} · {_fmt_cost(value['total_cost'])})"
         )
         if summary.get("fastest"):
             lines.append(f"- **Fastest:** {_fastest_text(summary['fastest'])}")
@@ -365,7 +380,7 @@ def _results_table(data, width: int) -> Table:
                 f"{run['success']}/{scored}",
                 str(run.get("errors", 0)),
                 f"{run['total_prompt_tokens']}/{run['total_completion_tokens']}",
-                f"${run['total_cost']:.6f}",
+                fmt_usd(run["total_cost"]),
                 _fmt_seconds(_latency(run, "latency_p50_s")),
             ]
         )
@@ -447,7 +462,7 @@ def _print_insights(summary, console: Console) -> None:
         console.print(f"Within noise : {_noise_text(summary)}", style="yellow")
     console.print(
         f"Best value   : {_combo_label(value)} "
-        f"({_fmt_score(value)} · ${_fmt_dollars(value['total_cost'])}/run)"
+        f"({_fmt_score(value)} · {_fmt_cost(value['total_cost'])}/run)"
     )
     if summary.get("fastest"):
         console.print(f"Fastest      : {_fastest_text(summary['fastest'])}")
