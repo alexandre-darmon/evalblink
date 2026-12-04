@@ -393,12 +393,22 @@ def connect_hint(exc: BaseException, endpoint: Endpoint) -> str:
                 " (or the server doesn't send its intermediate certificates). Ask"
                 " for the CA chain that signs this gateway"
             )
+        # httpx trusts only SSL_CERT_FILE (else SSL_CERT_DIR) when it is set,
+        # instead of the usual public CAs. Its name only: never the value.
+        env = next((v for v in ("SSL_CERT_FILE", "SSL_CERT_DIR") if os.getenv(v)), None)
+        if env:
+            return (
+                f"the server's TLS certificate isn't signed by a CA in {env}, which"
+                f" replaces the usual public CAs. Check that {env} holds the"
+                f" gateway's CA, or unset it, or set {where}.ca_bundle (a PEM file,"
+                " or `ca_bundle: system`), which this server then uses instead"
+            )
         hint = (
             "the server's TLS certificate is not trusted. Set"
             f" {where}.ca_bundle to your company's CA bundle (a PEM file), or"
             " `ca_bundle: system` to use the operating system's certificates"
         )
-        if os.getenv("REQUESTS_CA_BUNDLE") and not os.getenv("SSL_CERT_FILE"):
+        if os.getenv("REQUESTS_CA_BUNDLE"):
             hint += (
                 " (REQUESTS_CA_BUNDLE is set, but evalblink's HTTP client"
                 " doesn't read it: point ca_bundle, or SSL_CERT_FILE, at that file)"

@@ -174,7 +174,7 @@ def _provider_problem(model: str, config: dict) -> str | None:
     if name is None or name in names:
         return None
     close = difflib.get_close_matches(name, names, n=1)
-    hint = f" — did you mean '{close[0]}:'?" if close else ""
+    hint = f" — did you mean '{close[0]}:'?" if close else "."
     return (
         f"'{model}' names an unknown provider '{name}'{hint} Built in:"
         f" {', '.join(sorted(providers.BUILTIN))}; add others under `providers:`"

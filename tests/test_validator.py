@@ -806,3 +806,19 @@ def test_text_checks_accept_their_expected_output(evaluation, expected):
 def test_text_checks_reject_a_bad_expected_output(evaluation, expected, message):
     errors, _ = validate(_text_check_config(evaluation, expected))
     assert any(message in e for e in errors), errors
+
+
+@pytest.mark.parametrize(
+    "model, message",
+    [
+        # No close match: a full stop ends the sentence before "Built in:".
+        ("opanai:gpt-oss-20b", "unknown provider 'opanai'. Built in: llamacpp,"),
+        (
+            "olama:llama3",
+            "unknown provider 'olama' — did you mean 'ollama:'? Built in:",
+        ),
+    ],
+)
+def test_unknown_provider_message_is_punctuated(model, message):
+    errors, _ = validate(_exact_match_config(models=[model]))
+    assert any(message in e for e in errors), errors

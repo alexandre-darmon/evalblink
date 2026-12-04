@@ -442,8 +442,13 @@ def _tls_failure():
     return exc
 
 
+def _no_ca_env(monkeypatch):
+    for name in ("REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def test_connect_hints(monkeypatch):
-    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+    _no_ca_env(monkeypatch)
     hint = openrouter.connect_hint(_tls_failure(), _endpoint())
     assert "TLS certificate is not trusted" in hint
     assert "providers.custom.ca_bundle" in hint and "REQUESTS_CA_BUNDLE" not in hint
@@ -483,6 +488,28 @@ def test_connect_hints(monkeypatch):
     assert "Start it: ollama serve" in openrouter.connect_hint(
         refused, providers.resolve("ollama:m")
     )
+
+
+@pytest.mark.parametrize("env", ["SSL_CERT_FILE", "SSL_CERT_DIR"])
+def test_the_tls_hint_names_the_ca_variable_that_replaces_the_public_cas(
+    monkeypatch, env
+):
+    # httpx trusts only SSL_CERT_FILE (or SSL_CERT_DIR) when it is set: a public
+    # gateway then fails, and a ca_bundle is not the first thing to check.
+    _no_ca_env(monkeypatch)
+    monkeypatch.setenv(env, "/secret/corp-ca.pem")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", "/etc/other.pem")
+    hint = openrouter.connect_hint(_tls_failure(), _endpoint())
+    assert hint == (
+        f"the server's TLS certificate isn't signed by a CA in {env}, which"
+        f" replaces the usual public CAs. Check that {env} holds the gateway's"
+        " CA, or unset it, or set providers.custom.ca_bundle (a PEM file, or"
+        " `ca_bundle: system`), which this server then uses instead"
+    )
+    assert "/secret" not in hint  # the variable's name, never its value
+    # A ca_bundle of its own replaces the variable: that hint is unchanged.
+    with_ca = providers.resolve("custom:m", _gateway(ca_bundle="ca.pem"))
+    assert env not in openrouter.connect_hint(_tls_failure(), with_ca)
 
 
 def test_a_tls_failure_in_a_call_names_the_fix(client_factory, store, monkeypatch):
@@ -1077,7 +1104,8 @@ def _cert_error(code, text):
     return exc
 
 
-def test_each_certificate_failure_gets_its_own_hint():
+def test_each_certificate_failure_gets_its_own_hint(monkeypatch):
+    _no_ca_env(monkeypatch)
     plain, with_ca = (
         _endpoint(),
         providers.resolve("custom:m", _gateway(ca_bundle="ca.pem")),
