@@ -145,11 +145,17 @@ def test_any_name_writes_results(tmp_path, monkeypatch):
 def test_markdown_shows_pipeline_error_status(tmp_path, monkeypatch, status, label):
     monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
     results = _results()
-    results[0]["test_cases"][1].update(status=status, match_score=None)
-    out = write({"name": "E"}, results, "ts")
-    assert (
-        f"| c2 | exact_match | False | {label} |" in Path(out["markdown"]).read_text()
+    results[0]["test_cases"][1].update(
+        status=status, match_score=None, match_result=False
     )
+    out = write({"name": "E"}, results, "ts")
+    md = Path(out["markdown"]).read_text()
+    # Unscored, not a fail: Match is blank, the Score column says why.
+    assert f"| c2 | exact_match | — | {label} |" in md
+    assert "| c2 | exact_match | False |" not in md
+    # The JSON keeps the documented match_result false.
+    data = json.loads(Path(out["json"]).read_text())
+    assert data["results"][0]["test_cases"][1]["match_result"] is False
 
 
 def test_yaml_dates_in_results_are_json_serialized(tmp_path, monkeypatch):
@@ -296,6 +302,131 @@ def test_estimate_of_priced_models_is_unchanged():
     out = _rendered(reporter.render_estimate, est)
     assert "$0.500000" in out and "leaves out" not in out
     assert "✓ Within budget: estimate $0.500000 ≤ max_cost_usd $1.000000." in out
+
+
+def _tiny_estimate(total, budget):
+    return {
+        "rows": [_estimate_row("m/tiny", total)],
+        "total_cost": total,
+        "judge_cost": 0.0,
+        "missing_pricing": [],
+        "over_output_limit": [],
+        "max_cost_usd": budget,
+        "over_budget": total > budget,
+    }
+
+
+@pytest.mark.parametrize(
+    "total, budget, row, line",
+    [
+        # A paid estimate too small for 6 decimals is not shown as free, and
+        # the budget reads as written, not rounded to $0.000000; the budget
+        # line shows the estimate to as many decimals as the budget.
+        (
+            1e-7,
+            4e-7,
+            "<$0.000001",
+            "✓ Within budget: estimate $0.0000001 ≤ max_cost_usd $0.0000004.",
+        ),
+        (
+            1e-6,
+            0,
+            "$0.000001",
+            "✗ Over budget: estimate $0.000001 exceeds max_cost_usd $0.000000.",
+        ),
+        (
+            3e-10,
+            0,
+            "<$0.000001",
+            "✗ Over budget: estimate <$0.000001 exceeds max_cost_usd $0.000000.",
+        ),
+        (
+            5e-7,
+            1e-7,
+            "<$0.000001",
+            "✗ Over budget: estimate $0.0000005 exceeds max_cost_usd $0.0000001.",
+        ),
+        (
+            0.0,
+            0.123456789,
+            "$0.000000",
+            "✓ Within budget: estimate $0.000000 ≤ max_cost_usd $0.123456789.",
+        ),
+        # 6 decimals would read the other way from the verdict.
+        (
+            1.37e-6,
+            0.0000012,
+            "$0.000001",
+            "✗ Over budget: estimate $0.0000014 exceeds max_cost_usd $0.0000012.",
+        ),
+        (
+            1.7e-6,
+            0.0000018,
+            "$0.000002",
+            "✓ Within budget: estimate $0.0000017 ≤ max_cost_usd $0.0000018.",
+        ),
+        # Even the budget's decimals would show the same figure: exact.
+        (
+            1.0000001,
+            1,
+            "$1.000000",
+            "✗ Over budget: estimate $1.0000001 exceeds max_cost_usd $1.000000.",
+        ),
+        (
+            0.30000000000000004,
+            0.3,
+            "$0.300000",
+            (
+                "✗ Over budget: estimate $0.30000000000000004 exceeds max_cost_usd"
+                " $0.300000."
+            ),
+        ),
+        # No trailing zeros past 6 decimals, and an integer budget exactly.
+        (
+            0.5,
+            0.1234567,
+            "$0.500000",
+            "✗ Over budget: estimate $0.500000 exceeds max_cost_usd $0.1234567.",
+        ),
+        (
+            0.5,
+            2**53 + 1,
+            "$0.500000",
+            (
+                "✓ Within budget: estimate $0.500000 ≤ max_cost_usd"
+                " $9007199254740993.000000."
+            ),
+        ),
+    ],
+)
+def test_estimate_never_rounds_a_tiny_cost_or_budget_to_zero(total, budget, row, line):
+    out = _rendered(reporter.render_estimate, _tiny_estimate(total, budget))
+    [table_row] = [x for x in out.splitlines() if "m/tiny" in x]
+    assert row in table_row
+    assert f"Estimated total cost: {row}" in out
+    assert line in out
+
+
+def test_estimate_rows_and_judge_cost_never_round_a_paid_amount_to_zero():
+    est = {
+        "rows": [
+            _estimate_row("m/a", 1e-7, judge_cost=None),
+            _estimate_row("m/b", None, judge_cost=1e-7),
+            _estimate_row("m/c", 1e-7, judge_cost=1e-7),
+        ],
+        "total_cost": 4e-7,
+        "judge_cost": 2e-7,
+        "missing_pricing": [],
+        "over_output_limit": [],
+        "max_cost_usd": None,
+        "over_budget": False,
+    }
+    out = _rendered(reporter.render_estimate, est)
+    assert "$0.000000" not in out
+    assert "<$0.000001 + judge ?" in out and "? + judge <$0.000001" in out
+    est["rows"] = est["rows"][2:]  # every judge priced: the judge line shows
+    out = _rendered(reporter.render_estimate, est)
+    assert "Judge cost (llm_judge cases): <$0.000001" in out
 
 
 # ── combos with nothing scored, and the results table's layout ──────────────

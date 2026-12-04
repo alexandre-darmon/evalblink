@@ -809,16 +809,61 @@ def test_text_checks_reject_a_bad_expected_output(evaluation, expected, message)
     assert any(message in e for e in errors), errors
 
 
-@pytest.mark.parametrize("pattern", ["bill\n", "^bill$\n", "bill \t", "\\bbill\n\n"])
-def test_a_regex_ending_in_whitespace_is_warned_about(pattern):
+@pytest.mark.parametrize(
+    "pattern", ["bill\n", "^bill$\n", "bill \t\n", "\\bbill\n\n", "bill\r\n"]
+)
+def test_a_regex_ending_in_a_newline_is_warned_about(pattern):
     # A YAML `|` / `>` block keeps its final newline: the pattern, used as
     # written, then needs it in the reply, whose own end is stripped.
     errors, warnings = validate(_text_check_config("regex", pattern))
     assert errors == []
     [warning] = warnings
-    assert "regex expected_output ends with whitespace" in warning
-    assert "whitespace must be in the reply" in warning
-    assert "write |- or >-, or quote the pattern" in warning
+    assert "regex expected_output ends with a newline" in warning
+    assert "the reply must hold that newline" in warning
+    assert "remove the final newline (in YAML, write |- or >-" in warning
+    assert "quote" not in warning
+
+
+@pytest.mark.parametrize(
+    "pattern, reply",
+    [("Total: ", "Total: 42"), ("Total:\\ ", "Total: 42"), ("bill\t", "bill\tx")],
+)
+def test_a_regex_ending_in_a_space_is_not_warned_about(pattern, reply):
+    # A trailing space or tab is usually meant ("Total: "): it can match.
+    errors, warnings = validate(_text_check_config("regex", pattern))
+    assert errors == []
+    assert warnings == []
+    assert regex(reply, pattern)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["^bill$  ", "bill$\t", "bill\\Z ", "(?m)^bill$ ", "bill\\\\$ "],
+)
+def test_a_regex_with_whitespace_after_its_end_anchor_is_warned_about(pattern):
+    # `^bill$  ` from a `|-` block line or a CSV cell an editor left spaces
+    # in: nothing can follow the end of the stripped reply, so it never matches.
+    errors, warnings = validate(_text_check_config("regex", pattern))
+    assert errors == []
+    [warning] = warnings
+    assert "whitespace after its end anchor" in warning
+    assert "can never match" in warning
+    assert not regex("bill", pattern) and not regex("bill  ", pattern)
+    assert not regex("bill\\", pattern)
+
+
+@pytest.mark.parametrize(
+    "pattern, reply",
+    [("Total: \\$ ", "Total: $ 5"), ("(?x)^bill$  ", "bill"), ("^\\\\\\$ ", "\\$ x")],
+)
+def test_a_regex_with_an_escaped_dollar_or_x_before_a_space_is_not_warned(
+    pattern, reply
+):
+    # An escaped `\$` is a literal dollar, and (?x) ignores the space.
+    errors, warnings = validate(_text_check_config("regex", pattern))
+    assert errors == []
+    assert warnings == []
+    assert regex(reply, pattern)
 
 
 @pytest.mark.parametrize(

@@ -599,7 +599,7 @@ def test_run_where_nothing_could_be_scored_exits_1(
     assert "no case could be scored" in out
     # The run still completed and wrote its records.
     [md] = (tmp_path / "results").glob("*.md")
-    assert "| c1 | exact_match | False | API error |" in md.read_text()
+    assert "| c1 | exact_match | — | API error |" in md.read_text()
 
 
 def test_run_with_some_pipeline_errors_warns_and_uses_the_gate(
