@@ -4,6 +4,9 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+- `examples/`: one ready-to-run config per setup, all on the same ticket-labeling task: OpenRouter (`openrouter.yaml`: two prompts, a judge, repeats, a gate on one model, a cost budget), local models (`local.yaml`: Ollama, with LM Studio, llama.cpp, vLLM and a server elsewhere in comments), a company gateway (`company_gateway.yaml`: every provider setting) and local next to hosted models in one table (`mixed.yaml`), indexed by `examples/README.md`. The README gains a "Company LLM gateways" section with a complete example, and `.env.example` the gateway's variables.
+
 ### Changed
 - The company-gateway example is now `benchmarks/custom_labeling.yaml`, with a provider named `custom` (`custom:<model>`) and the variables `CUSTOM_URL` / `CUSTOM_API_KEY` (was `llmaas_labeling.yaml`, `llmaas`, `LLMAAS_*`). Rename those variables in your `.env` if you ran the old example.
 

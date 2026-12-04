@@ -75,7 +75,7 @@ A run flows through one linear pipeline; module boundaries are deliberate, not i
 
 ## Benchmark config schema (as actually consumed)
 
-Configs live in `benchmarks/*.yaml`. The structure the code reads:
+Configs live in `benchmarks/*.yaml` (one per evaluation mode) and `examples/*.yaml` (one per setup: OpenRouter, local, company gateway, mixed; indexed by `examples/README.md`); both are validated by `tests/test_docs_drift.py`, their OpenRouter ids checked by the weekly live models test, and CI validates them from the installed wheel. The structure the code reads:
 
 - **Templates use Jinja2** — `{{ variable }}`, NOT `{variable}`. Single braces render literally and silently produce wrong prompts (a real bug class). `evalblink validate` warns on this pattern. Variables come from the global `variables:` block merged with each `test_case.variables`.
 - **`inference:`** `temperature`, `max_tokens` (a positive int; `100.0` is an error); optional `top_p` (0–1), `seed` (int), `response_format` (`json_object` / `text` / `{type: json_schema, json_schema: {name, schema}}`), `extra_body` (mapping; reserved keys rejected) — candidate calls only, in the cache key. Reasoning models (e.g. `nvidia/nemotron-3.5-lightning`) consume the budget on reasoning tokens and return null content if `max_tokens` is too low — give headroom.

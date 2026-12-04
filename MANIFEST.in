@@ -2,4 +2,5 @@
 include tests/conftest.py
 include PRD.md CLAUDE.md CHANGELOG.md CONTRIBUTING.md
 recursive-include benchmarks *.yaml *.csv *.tsv *.jsonl *.py
+recursive-include examples *.yaml *.md
 include docs/*.md

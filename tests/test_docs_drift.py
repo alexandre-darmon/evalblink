@@ -21,7 +21,8 @@ from evalblink.validator import validate
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ["README.md", "PRD.md", "docs/reference.md"]
-BENCHMARKS = sorted((ROOT / "benchmarks").glob("*.yaml"))
+# The shipped configs: one per evaluation mode, one per setup.
+BENCHMARKS = sorted([*ROOT.glob("benchmarks/*.yaml"), *ROOT.glob("examples/*.yaml")])
 
 
 def _yaml_blocks(doc):

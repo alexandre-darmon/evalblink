@@ -74,7 +74,7 @@ jobs:
           cd "$RUNNER_TEMP"
           want=$(cd "$GITHUB_WORKSPACE" && python -c 'import evalblink; print(evalblink.__version__)')
           test "$(/tmp/venv/bin/evalblink --version)" = "$want"
-          for f in "${{ github.workspace }}"/benchmarks/*.yaml; do /tmp/venv/bin/evalblink validate "$f"; done
+          for f in "${{ github.workspace }}"/benchmarks/*.yaml "${{ github.workspace }}"/examples/*.yaml; do /tmp/venv/bin/evalblink validate "$f"; done
           /tmp/venv/bin/evalblink --help > /dev/null
           /tmp/venv/bin/python -m evalblink --version
           /tmp/venv/bin/evalblink init --yes starter.yaml

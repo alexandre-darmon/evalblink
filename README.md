@@ -10,6 +10,8 @@ evalblink run benchmarks/my-benchmark.yaml
 
 Rather keep your test cases in a spreadsheet? `evalblink init --csv` writes them as `benchmarks/my-benchmark.csv`, next to the YAML.
 
+Ready-made configs, one per setup, in [`examples/`](https://github.com/alexandre-darmon/evalblink/tree/main/examples): [OpenRouter](https://github.com/alexandre-darmon/evalblink/blob/main/examples/openrouter.yaml), [local models](https://github.com/alexandre-darmon/evalblink/blob/main/examples/local.yaml), a [company gateway](https://github.com/alexandre-darmon/evalblink/blob/main/examples/company_gateway.yaml), and [local and hosted in one table](https://github.com/alexandre-darmon/evalblink/blob/main/examples/mixed.yaml).
+
 ---
 
 ## Why evalblink
@@ -238,7 +240,96 @@ ollama pull llama3.2
 evalblink run benchmarks/local_models.yaml
 ```
 
-Details: [Local and self-hosted models](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#local-and-self-hosted-models); a company gateway: [Company LLM gateways](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#company-llm-gateways) and `benchmarks/custom_labeling.yaml`.
+Details: [Local and self-hosted models](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#local-and-self-hosted-models). A company gateway: see the next section.
+
+---
+
+## Company LLM gateways
+
+A company gateway that speaks the OpenAI chat completions API (an internal "LLM as a service", LiteLLM, a proxy in front of Azure OpenAI or vLLM) is a provider you declare under `providers:`. When every model and the judge use its prefix, nothing goes to openrouter.ai and no OpenRouter key is needed.
+
+**1. Put the address and the key in the environment.** The YAML holds no secret, so one file serves a test and a production gateway:
+
+```bash
+# .env in the current folder or a parent (or export them)
+CUSTOM_URL=https://llm-gateway.example.com/v1   # the API root, before /chat/completions
+CUSTOM_API_KEY=your_gateway_key
+```
+
+**2. Declare the gateway and use its models:**
+
+```yaml
+# gateway_benchmark.yaml
+name: "Ticket triage on the company gateway"
+
+providers:
+  custom:                              # any name; models below are "custom:<name on the gateway>"
+    base_url: "${CUSTOM_URL}"          # ${VAR} reads the environment (also in headers and ca_bundle)
+    api_key_env: CUSTOM_API_KEY        # the variable's NAME, never the key itself
+    # api_key_header: X-API-Key        # if the key doesn't go in "Authorization: Bearer <key>"
+    # api_key_prefix: ""               # "" sends the bare key (the default outside Authorization)
+    headers:                           # sent with every request
+      X-Team: "evals"
+    # ca_bundle: certs/company-ca.pem  # your company's CA (PEM), relative to this file; or `system`
+    # check_models: false              # if the gateway's /models list is incomplete
+    timeout: 300                       # seconds per request (default 600)
+    concurrency: 4                     # requests at a time to this gateway (default: the run's)
+
+models:                                # names as the gateway knows them
+  - "custom:mistral-large"
+  - "custom:llama-3.3-70b"
+
+inference:
+  temperature: 0
+  max_tokens: 1024                     # headroom for reasoning models
+
+evaluation:
+  judge_model: "custom:gpt-4.1"        # the judge runs on the gateway too; pick one you don't benchmark
+
+quality_threshold: 80                  # `run` exits 1 if the best combo scores below 80 %
+
+prompts:
+  - id: "v1"
+    template: |
+      Label this support ticket: billing, bug, account or other. Answer with the label only.
+
+      Ticket: {{ ticket }}
+
+test_cases:
+  - id: "double_charge"
+    variables: {ticket: "I was charged twice this month."}
+    evaluation: exact_match
+    expected_output: "billing"
+  - id: "export_crash"
+    variables: {ticket: "The export button crashes the app."}
+    evaluation: exact_match
+    expected_output: "bug"
+  - id: "freeze_and_silence"
+    variables: {ticket: "The app freezes on export and nobody answered my last two emails."}
+    evaluation: llm_judge
+    criteria: "The reply is the label bug: the freeze is what needs fixing, not the slow support. Any other label, or more than the label, fails."
+```
+
+**3. Check, then run:**
+
+```bash
+evalblink validate gateway_benchmark.yaml   # offline: settings, base_url shape, templates
+evalblink run gateway_benchmark.yaml
+```
+
+Before the first call, `run` checks that every variable is set and asks the gateway for its models (`GET {base_url}/models`). When something is wrong, it stops with the cause and the fix:
+
+- **An untrusted certificate** (`CERTIFICATE_VERIFY_FAILED`): set `ca_bundle` to your company's CA, or `system` for the operating system's certificates (`pip install "evalblink[truststore]"`).
+- **A host name that doesn't resolve:** you may need the VPN.
+- **A proxy in the way:** add the gateway's host to `NO_PROXY`.
+- **Refused credentials (401 / 403):** check the key's variable, `api_key_header` and `api_key_prefix`.
+- **A model name the gateway doesn't serve:** the message lists the names it has.
+
+With `check_models: false`, refused credentials are only a warning and model names aren't checked.
+
+Calls through the gateway are retried, cached and timed like OpenRouter ones. They cost $0 unless the gateway reports `usage.cost` in its replies, and `--dry-run` counts them at $0. Gateway models and OpenRouter or local ones can share one table. Request parameters (`response_format`, `seed`, `top_p`, `extra_body`) go under `inference:`.
+
+Details: [Company LLM gateways](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#company-llm-gateways) (proxies, TLS, `${VAR}` rules, URL masking). The same with every setting commented: [`examples/company_gateway.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/company_gateway.yaml). Another example: [`benchmarks/custom_labeling.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/custom_labeling.yaml), with test cases from a CSV.
 
 ---
 
