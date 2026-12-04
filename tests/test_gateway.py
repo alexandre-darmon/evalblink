@@ -1191,6 +1191,28 @@ def test_an_unparsable_proxy_stops_without_quoting_it(monkeypatch, capsys):
     assert "percent-encode" in str(stop.value.code) and "PX" not in str(stop.value.code)
 
 
+@pytest.mark.parametrize("pem", [None, "not a certificate\n"])
+def test_an_unusable_ssl_cert_file_stops_without_quoting_it(monkeypatch, tmp_path, pem):
+    path = tmp_path / "CERTSEKRET.pem"
+    if pem is not None:
+        path.write_text(pem)
+    _no_ca_env(monkeypatch)
+    monkeypatch.setenv("SSL_CERT_FILE", str(path))
+    with pytest.raises(openrouter.ClientSetupError) as exc:
+        openrouter.make_client()
+    assert str(exc.value) == (
+        "SSL_CERT_FILE doesn't name a readable PEM CA file: fix it or unset it"
+    )
+    assert exc.value.__cause__ is None
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
+    monkeypatch.setattr(main, "load_config", lambda p: _config())
+    monkeypatch.setattr(main.sys, "argv", ["evalblink", "run", "bench.yaml"])
+    with pytest.raises(SystemExit) as stop:
+        main.main()
+    assert "SSL_CERT_FILE doesn't name" in str(stop.value.code)
+    assert "CERTSEKRET" not in str(stop.value.code)
+
+
 def test_a_token_in_the_path_shows_as_its_variable(monkeypatch):
     monkeypatch.setenv("TOK", "PATHSEKRET")
     endpoint = providers.resolve(

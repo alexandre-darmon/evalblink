@@ -666,6 +666,7 @@ def test_regex_sees_the_reply_as_written():
 
 F = "`" * 3
 V = '{"reasoning": "fine", "score": 4}'
+D = '{"reasoning": "draft", "score": 2}'
 
 
 @pytest.mark.parametrize(
@@ -682,11 +683,20 @@ V = '{"reasoning": "fine", "score": 4}'
         f'Analysis.\n{F}json\n{{\n  "reasoning": "fine",\n  "score": 4\n}}\n{F}',
         f"Analysis.\n{F}json\n\n\n{V}\n{F}",
         f"Analysis.\n{F}json\n" + V.replace("fine", "x" * 100) + f"\n{F}",
-        # A closed draft block, then a bare verdict.
+        # A closed draft block, then a bare verdict (its closing fence line is
+        # right before the verdict, and blocks follow it).
         f'{F}json\n{{"reasoning": "draft", "score": 2}}\n{F}\nFinal:\n{V}',
+        f"Draft:\n{F}json\n{D}\n{F}\n{V}",
+        f"Draft:\n{F}json\n{D}\n{F}\n{V}\nExample:\n{F}\nx\n{F}",
+        # A ````-fenced block around a ```json one is closed by its own ````.
+        f"Example:\n{F}`\n{F}json\n{V}\n{F}\n{F}`",
+        # A block opened earlier (a quoted reply cut off mid-block): a fence
+        # line with a language tag inside a block is content, not its end.
+        f"Reply:\n{F}python\nprint(1)\n\nVerdict:\n{V}\n\nFix:\n{F}python\nx\n{F}",
         # A fence line indented by a tab is indented code, not a fence (CommonMark).
         f"Thinking.\n{V}\n\t{F}\nx",
         f"Thinking.\n{V}\n\t\t\t{F}\nx",
+        f"Thinking.\n\t{F}json\n{V}\nx",
         # The block opened before the last 32,768 characters scanned: fence
         # lines are counted over the whole reply.
         f"Notes.\n{F}\n" + "x " * 20_000 + f"\n{V}\n{F}",
@@ -711,6 +721,10 @@ def test_judge_reads_a_verdict_in_a_block_opened_before_it(
         f"Analysis.\n{F}\nVerdict:\n{V}\n{F}\nOn reflection:\n{F}\nThe score",
         # Three spaces of indent still make a fence line.
         f"Thinking.\n{V}\n   {F}\nx",
+        # An earlier block left open (a quoted reply cut off mid-block) holds
+        # the verdict, so the bare fence after it closes that block and the
+        # next one is never closed: read as above, by design.
+        f"Reply:\n{F}\nprint(1)\n\nVerdict:\n{V}\n\nFix:\n{F}\nx\n{F}",
     ],
 )
 def test_judge_still_rejects_a_reply_cut_off_after_its_verdict(
@@ -723,10 +737,17 @@ def test_judge_still_rejects_a_reply_cut_off_after_its_verdict(
     assert "it looks cut off, so raise evaluation.judge_max_tokens" in result["error"]
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        f'Analysis done.\n{F}\nFinal verdict:\n{{"verdict": "good"}}\n{F}',
+        f'Draft:\n{F}json\n{D}\n{F}\n{{"verdict": 4}}',
+    ],
+)
 def test_a_balanced_reply_without_a_verdict_is_not_called_cut_off(
-    disable_cache, client_factory, completion
+    disable_cache, client_factory, completion, reply
 ):
-    reply = f'Analysis done.\n{F}\nFinal verdict:\n{{"verdict": "good"}}\n{F}'
+    assert not evaluator._looks_cut_off(reply, 40, 4096)
     client = client_factory(completion(reply, completion_tokens=40))
     result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
     assert result["status"] == "judge_error"
@@ -739,7 +760,19 @@ def test_a_balanced_reply_without_a_verdict_is_not_called_cut_off(
 
 @pytest.mark.parametrize(
     "score, raw",
-    [(4, 4), (4.0, 4), ("4", 4), (" 4 ", 4), (8, 5), (100, 5), (0, 1), (-3, 1)],
+    [
+        (4, 4),
+        (4.0, 4),
+        ("4", 4),
+        (" 4 ", 4),
+        ("4.0", 4),
+        ("+4", 4),
+        (8, 5),
+        (100, 5),
+        ("10", 5),
+        (0, 1),
+        (-3, 1),
+    ],
 )
 def test_judge_whole_scores_are_read_and_clamped(
     disable_cache, client_factory, completion, score, raw
@@ -756,6 +789,10 @@ def test_judge_whole_scores_are_read_and_clamped(
         (False, "false"),
         ("4.5", '"4.5"'),
         ("high", '"high"'),
+        ("1_0", '"1_0"'),  # int() would read 10
+        ("\u0664", '"\u0664"'),  # an Arabic-Indic 4
+        ("4.", '"4."'),
+        ("9" * 5000, "…" + "9" * 39 + '"'),  # more digits than int() reads
         (None, "null"),
         ([4], "[4]"),
     ],

@@ -283,15 +283,22 @@ def _ssl_context(ca: str) -> ssl.SSLContext:
 
 
 class ClientSetupError(RuntimeError):
-    """The environment's proxy settings can't make an HTTP client."""
+    """The environment's proxy or CA settings can't make an HTTP client."""
 
 
 def make_client(**kwargs) -> httpx.Client:
     """``httpx.Client(**kwargs)``; a proxy URL from the environment that httpx
-    can't parse is a :class:`ClientSetupError` whose message never quotes it
-    (httpx's would show the start of a password with a ``/`` in it)."""
+    can't parse, or an ``SSL_CERT_FILE`` it can't load, is a
+    :class:`ClientSetupError` whose message never quotes it (httpx's would
+    show the start of a password with a ``/`` in it)."""
     try:
         return httpx.Client(**kwargs)
+    except OSError:  # ssl.SSLError too: httpx loads SSL_CERT_FILE here
+        if not os.environ.get("SSL_CERT_FILE"):
+            raise
+        raise ClientSetupError(
+            "SSL_CERT_FILE doesn't name a readable PEM CA file: fix it or unset it"
+        ) from None
     except (httpx.InvalidURL, ValueError):
         raise ClientSetupError(
             "a proxy setting (HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, or the"

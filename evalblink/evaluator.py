@@ -59,12 +59,34 @@ _VERDICT_START = re.compile(r'\{\s*"')
 _VERDICT_SCAN = 32_768
 _VERDICT_MAX_TRIES = 1_000
 # A markdown fence line: ``` at the start of a line (up to 3 spaces of indent,
-# as in CommonMark, where a tab is 4 columns). A ``` inside a sentence ("omits
-# the ``` fence") is prose.
-_FENCE_LINE = re.compile(r"(?m)^ {0,3}```")
-# A fence that opens right before an object, on the same line as text before
-# it ("Score: 5/5```json"); a fence line there is counted by _FENCE_LINE.
+# as in CommonMark, where a tab is 4 columns), its run of backticks and the
+# rest of the line. A ``` inside a sentence ("omits the ``` fence") is prose.
+_FENCE_LINE = re.compile(r"(?m)^ {0,3}(`{3,})(.*)")
+# A fence that opens right before an object, at the end of a line of text
+# ("Score: 5/5```json"). A line that starts with ``` is no line of text: a
+# fence line there (a block's closing ``` too) is followed by _open_fence, and
+# a tab-indented one is indented code.
 _FENCE_BEFORE = re.compile(r"```[\w.+-]*\Z")
+
+
+def _open_fence(text, fence=None, stop=None):
+    """The fence still open after the fence lines of ``text[:stop]``,
+    given ``fence`` (a run of backticks) open before them, and where the block
+    open at the start was closed (the end of its closing line, else ``None``).
+
+    As in CommonMark, a fence line opens a block, and only a fence line of at
+    least as many backticks and nothing else closes it: inside a block, a
+    ```` ```python ```` line is content.
+    """
+    closed = None
+    stop = len(text) if stop is None else stop
+    for line in _FENCE_LINE.finditer(text, 0, stop):
+        if fence is None:
+            fence = line[1]
+        elif len(line[1]) >= len(fence) and not line[2].strip():
+            fence = None
+            closed = line.end() if closed is None else closed
+    return fence, closed
 
 
 def _last_object(raw):
@@ -75,12 +97,12 @@ def _last_object(raw):
     object (an object that starts after it and doesn't parse, or a markdown
     fence opened after it and never closed), else ``None``; ``unclosed`` is
     whether the object sits in a fence that is never closed. The object sits
-    in a fence when an odd number of fence lines come before it in the whole
-    reply (not only the scanned end, so a long reply is read the same way), or
-    when a ```` ``` ```` ends the text right before it; the first fence line
-    after it then closes that fence. Only fence lines count, so a
-    ```` ``` ```` in a sentence or in one of the object's strings changes
-    nothing.
+    in a fence when a fenced block is open before it, following the fence
+    lines of the whole reply (not only the scanned end, so a long reply is
+    read the same way; see :func:`_open_fence`), or when a ```` ``` ```` ends
+    the line of text right before it; that block's closing fence line after
+    it then closes it. Only fence lines count, so a ```` ``` ```` in a
+    sentence or in one of the object's strings changes nothing.
     """
     text = raw[-_VERDICT_SCAN:]
     starts = [m.start() for m in _VERDICT_START.finditer(text)]
@@ -103,26 +125,28 @@ def _last_object(raw):
     if any(at >= end for at in failed):
         return value, "the reply looks cut off after its last object", False
     after = text[end:]
-    # An object inside an open fence (an odd number of fence lines before it,
-    # or a ``` right before it on a line of text) is closed by the first fence
-    # line after it. Any other fence line after it opens a block; a ``` inside
-    # a sentence ("omits the ``` fence") is prose.
-    unclosed = False
+    # The object sits in a block when one is open before it (fence lines are
+    # followed over the whole reply) or a ``` ends the line of text right
+    # before it ("Score: 5/5```json"). A ``` right after the object, or the
+    # block's closing fence line, closes that block; any block opened after
+    # it must be closed too.
     offset = len(raw) - len(text)
-    inside = len(_FENCE_LINE.findall(raw, 0, offset + begin)) % 2 == 1
-    if inside or _FENCE_BEFORE.search(text[max(0, begin - 64) : begin].rstrip()):
-        rest = after.lstrip()
-        fence = _FENCE_LINE.search(after)
-        if rest.startswith("```"):
-            after = rest[3:]
-        elif fence:
-            after = after[fence.end() :]
-        else:
-            unclosed = True
-    if len(_FENCE_LINE.findall(after)) % 2 == 1:
-        problem = "the reply looks cut off (an unclosed ``` after its last object)"
-        return value, problem, unclosed
-    return value, None, unclosed
+    fence, _ = _open_fence(raw, stop=offset + begin)
+    before = text[:begin].rstrip()
+    line = before[before.rfind("\n") + 1 :]
+    inline = not line.lstrip().startswith("```") and _FENCE_BEFORE.search(line[-64:])
+    if fence is None and inline:
+        fence = "```"
+    own = fence is not None
+    if own and after.lstrip(" \t").startswith("```"):
+        own, fence, after = False, None, after.lstrip(" \t")[3:]
+    fence, closed = _open_fence(after, fence)
+    if fence is None:
+        return value, None, False
+    if own and closed is None:  # its own block, never closed: still complete
+        return value, None, True
+    problem = "the reply looks cut off (an unclosed ``` after its last object)"
+    return value, problem, False
 
 
 def _judge_verdict(raw):
@@ -140,9 +164,9 @@ def _judge_verdict(raw):
     verdict, or when the reply looks cut off after it: an object that starts
     after the last complete one and doesn't parse (the judge was still
     writing, perhaps a final verdict to replace a draft), or a
-    ```` ``` ```` fence line opened after it and never closed (the first fence
-    line after a verdict inside a fenced block closes that block). A
-    ```` ``` ```` in prose or in a reasoning string doesn't count.
+    ```` ``` ```` fence line opened after it and never closed (the fence line
+    that closes a verdict's own fenced block opens nothing). A ```` ``` ````
+    in prose or in a reasoning string doesn't count.
 
     The candidate scorers (``json_match``, ``json_schema``, ``weighted_match``)
     keep the strict :func:`_extract_json`: they grade whether the model
@@ -178,9 +202,13 @@ def _looks_cut_off(raw, completion_tokens, budget) -> bool:
         return True
     value, problem, unclosed = _last_object(raw)
     if value is None:
-        fences = len(_FENCE_LINE.findall(raw))
-        return raw.count("{") > raw.count("}") or fences % 2 == 1
+        return raw.count("{") > raw.count("}") or _open_fence(raw)[0] is not None
     return problem is not None or unclosed
+
+
+# A whole number written as text: ASCII digits, an optional sign, and an
+# optional ".0" ("4", "+4", "4.0"; not "1_0", "٤" or "4.5").
+_WHOLE = re.compile(r"\s*([+-]?\d+)(?:\.0+)?\s*", re.ASCII)
 
 
 class _ScoreError(ValueError):
@@ -193,10 +221,11 @@ def _judge_score(value):
     else raises :class:`_ScoreError`; the caller clamps a whole number to 1–5.
     """
     number = value
-    if isinstance(value, str):
+    digits = isinstance(value, str) and _WHOLE.fullmatch(value)
+    if digits:
         try:
-            number = int(value)
-        except ValueError:
+            number = int(digits[1])
+        except ValueError:  # more digits than int() reads
             pass
     if isinstance(number, int) and not isinstance(number, bool):
         return number
