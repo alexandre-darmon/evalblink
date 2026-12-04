@@ -691,6 +691,38 @@ def test_verbose_shows_a_judge_case_criteria_not_expected(monkeypatch, capsys):
     assert not any(line.startswith("Expected:") for line in lines)
 
 
+def test_verbose_keeps_a_yaml_block_value_in_the_case_block(monkeypatch, capsys):
+    # YAML `>` / `|` blocks end with "\n": no blank line may split the block.
+    case = {
+        "id": "c1",
+        "variables": {"q": "x"},
+        "evaluation": "llm_judge",
+        "criteria": "be polite\nand short\n",
+        "reference": "Thanks!\n",
+    }
+    monkeypatch.setattr(runner, "openrouter_request", lambda *a, **k: _resp("hi"))
+    verdict = _resp(json.dumps({"reasoning": "fine", "score": 5}))
+    monkeypatch.setattr(evaluator, "openrouter_request", lambda *a, **k: verdict)
+    runner.run(_config([case], evaluation={"judge_model": "j/m"}), verbose=True)
+    lines = _verbose_block(capsys)
+    assert lines[-4:] == [
+        "Criteria: be polite",
+        "and short",
+        "Reference: Thanks!",
+        "Match result: True",
+    ]
+
+
+def test_verbose_keeps_a_yaml_block_expected_output_in_the_case_block(
+    monkeypatch, capsys
+):
+    monkeypatch.setattr(runner, "openrouter_request", lambda *a, **k: _resp("x"))
+    case = {"id": "c0", "variables": {"q": "x"}, "expected_output": "billing\n"}
+    runner.run(_config([{**case, "evaluation": "contains"}]), verbose=True)
+    lines = _verbose_block(capsys)
+    assert lines[-2:] == ["Expected: billing", "Match result: False"]
+
+
 def test_verbose_shows_a_judge_error_as_not_scored(monkeypatch, capsys):
     case = {"id": "c1", "variables": {"q": "x"}, "evaluation": "llm_judge"}
     monkeypatch.setattr(runner, "openrouter_request", lambda *a, **k: _resp("hi"))

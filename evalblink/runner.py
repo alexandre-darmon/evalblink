@@ -97,6 +97,12 @@ def _print_block(lines):
         print("\n".join(lines) + "\n", flush=True)
 
 
+def _shown(value):
+    """A config text for a detail line, without the trailing newline a YAML
+    block (``>`` / ``|``) ends with: a blank line would split the case's block."""
+    return value.rstrip() if isinstance(value, str) else value
+
+
 def _run_case(client, model, prompt, config, test_case, verbose, use_cache, sample):
     """``_evaluate_case``, but no single case can crash the run.
 
@@ -295,13 +301,13 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
     # What the reply was checked against: a judge's criteria, a Python scorer,
     # else the expected output (those two modes have none).
     if evaluation == "llm_judge":
-        detail.append(f"Criteria: {test_case.get('criteria')}")
+        detail.append(f"Criteria: {_shown(test_case.get('criteria'))}")
         if test_case.get("reference") is not None:
-            detail.append(f"Reference: {test_case['reference']}")
+            detail.append(f"Reference: {_shown(test_case['reference'])}")
     elif evaluation == "python":
         detail.append(f"Scorer: {test_case.get('scorer')}")
     else:
-        detail.append(f"Expected: {test_case.get('expected_output')}")
+        detail.append(f"Expected: {_shown(test_case.get('expected_output'))}")
     # A pipeline error is not a fail: the case has no score at all.
     if status in ERROR_LABELS:
         detail.append(f"Match result: not scored ({ERROR_LABELS[status]})")
