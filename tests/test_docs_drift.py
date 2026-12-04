@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from evalblink import main
+from evalblink import main, validator
 from evalblink.validator import validate
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -131,3 +131,48 @@ def test_readme_visuals_exist_and_are_self_contained():
         assert not re.search(
             r"<script|<text|<image|<style|https?://(?!www\.w3\.org)", svg
         )
+
+
+# ── Every config key and CLI option is documented ────────────────────────────
+
+REFERENCE = (ROOT / "docs" / "reference.md").read_text(encoding="utf-8")
+# Sections whose keys the reference names in full (`inference.seed`).
+_QUALIFIED = {"": "{}", "inference": "inference.{}", "evaluation": "evaluation.{}"}
+_QUALIFIED |= {"prompts[]": "prompts[].{}", "test_cases[]": "test_cases[].{}"}
+
+
+def _config_keys():
+    for section, keys in validator.KNOWN_KEYS.items():
+        for key in sorted(keys):
+            yield pytest.param(section, key, id=f"{section or 'top'}:{key}")
+
+
+@pytest.mark.parametrize("section, key", list(_config_keys()))
+def test_every_config_key_is_in_the_reference(section, key):
+    if section in _QUALIFIED:
+        assert f"`{_QUALIFIED[section].format(key)}`" in REFERENCE
+        return
+    # gate / evaluation.variables[] / providers.*: the key's row names it.
+    row = {
+        "gate": "| `gate` |",
+        "evaluation.variables[]": "| `evaluation.variables` |",
+        "providers.*": "| `providers` |",
+    }[section]
+    line = next(line for line in REFERENCE.splitlines() if line.startswith(row))
+    assert re.search(rf"\b{re.escape(key)}\b", line), f"{key} missing from {row}"
+
+
+def _options():
+    for name, parser in [("", main.build_parser()), *sorted(SUBCOMMANDS.items())]:
+        for action in parser._actions:
+            for option in action.option_strings:
+                if option.startswith("--") and option != "--help":
+                    yield pytest.param(
+                        name, option, id=f"{name or 'evalblink'} {option}"
+                    )
+
+
+@pytest.mark.parametrize("name, option", list(_options()))
+def test_every_cli_option_is_documented(name, option):
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert option in REFERENCE or option in readme, f"evalblink {name} {option}"

@@ -9,6 +9,7 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ### Changed
 - The README's comparison with promptfoo is replaced by a table of evalblink's own features.
+- The reference fills the gaps a docs audit found when new users set evalblink up from the docs alone: what the LLM judge sees (never the `system` prompt) and how `judge_threshold` maps its 1–5 score, what `quality_threshold` is compared with, reasoning models and `max_tokens`, choosing models and a judge, a provider settings table and common local setups, timeouts and retries, the cost a cached rerun shows, run filters, choosing `--fail-on-regression` points, a budget step for CI, and the limitations. A test now fails when a config key or CLI option is undocumented.
 - The company-gateway example is now `benchmarks/custom_labeling.yaml`, with a provider named `custom` (`custom:<model>`) and the variables `CUSTOM_URL` / `CUSTOM_API_KEY` (was `llmaas_labeling.yaml`, `llmaas`, `LLMAAS_*`). Rename those variables in your `.env` if you ran the old example.
 
 ### Fixed
