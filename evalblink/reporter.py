@@ -639,7 +639,7 @@ def render_estimate(est, console: Console | None = None) -> None:
 
     budget = est["max_cost_usd"]
     if budget is not None:
-        total, budget = fmt_usd(est["total_cost"]), _fmt_budget(budget)
+        total, budget = _budget_figures(est["total_cost"], budget, est["over_budget"])
         if est["over_budget"]:
             console.print(
                 f"✗ Over budget: estimate {total} exceeds max_cost_usd {budget}.",
@@ -674,13 +674,33 @@ def _fmt_est_cost(row) -> str:
     return fmt_usd(cost + judge_cost)
 
 
-def _fmt_budget(value) -> str:
-    """``max_cost_usd`` as written: ``$10.000000``, but ``$0.0000004`` rather
-    than a rounded ``$0.000000``."""
-    text = f"{value:.6f}"
-    if float(text) != value:
-        text = format(Decimal(repr(float(value))), "f")
-    return f"${text}"
+def _fmt_exact_usd(value) -> str:
+    """A dollar amount as written, to at least 6 decimals: ``$10.000000``,
+    ``$0.0000004`` (never a rounded ``$0.000000``), ``$1000000000000000001.000000``."""
+    exact = Decimal(value) if isinstance(value, int) else Decimal(repr(float(value)))
+    whole, _, digits = format(exact, "f").partition(".")
+    return f"${whole}.{digits.ljust(6, '0')}"
+
+
+def _budget_figures(total, budget, over) -> tuple:
+    """The estimate and ``max_cost_usd`` of the budget line, which never read
+    the other way from its verdict.
+
+    The budget is shown as written; the estimate to as many decimals as the
+    budget shows (6 at least, never trailing zeros past them), ``<$0.000001``
+    for a paid amount too small for them, and exactly when even that would
+    contradict the verdict (``$1.0000001 exceeds max_cost_usd $1.000000``).
+    """
+    shown = _fmt_exact_usd(budget)
+    places = len(shown.partition(".")[2])
+    text = f"{total + 0.0:.{places}f}"
+    if total and not float(text):
+        return f"<${Decimal(1).scaleb(-places):f}", shown
+    whole, _, digits = text.partition(".")
+    estimate = f"${whole}.{digits[:6]}{digits[6:].rstrip('0')}"
+    if (Decimal(estimate[1:]) > Decimal(shown[1:])) != over:
+        estimate = _fmt_exact_usd(total)
+    return estimate, shown
 
 
 def _unpriced(est) -> list:

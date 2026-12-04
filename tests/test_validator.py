@@ -820,7 +820,7 @@ def test_a_regex_ending_in_a_newline_is_warned_about(pattern):
     [warning] = warnings
     assert "regex expected_output ends with a newline" in warning
     assert "the reply must hold that newline" in warning
-    assert "write |- or >- to drop it" in warning
+    assert "remove the final newline (in YAML, write |- or >-" in warning
     assert "quote" not in warning
 
 
@@ -829,7 +829,37 @@ def test_a_regex_ending_in_a_newline_is_warned_about(pattern):
     [("Total: ", "Total: 42"), ("Total:\\ ", "Total: 42"), ("bill\t", "bill\tx")],
 )
 def test_a_regex_ending_in_a_space_is_not_warned_about(pattern, reply):
-    # Only quoting gives a pattern a trailing space or tab: it is meant.
+    # A trailing space or tab is usually meant ("Total: "): it can match.
+    errors, warnings = validate(_text_check_config("regex", pattern))
+    assert errors == []
+    assert warnings == []
+    assert regex(reply, pattern)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["^bill$  ", "bill$\t", "bill\\Z ", "(?m)^bill$ ", "bill\\\\$ "],
+)
+def test_a_regex_with_whitespace_after_its_end_anchor_is_warned_about(pattern):
+    # `^bill$  ` from a `|-` block line or a CSV cell an editor left spaces
+    # in: nothing can follow the end of the stripped reply, so it never matches.
+    errors, warnings = validate(_text_check_config("regex", pattern))
+    assert errors == []
+    [warning] = warnings
+    assert "whitespace after its end anchor" in warning
+    assert "can never match" in warning
+    assert not regex("bill", pattern) and not regex("bill  ", pattern)
+    assert not regex("bill\\", pattern)
+
+
+@pytest.mark.parametrize(
+    "pattern, reply",
+    [("Total: \\$ ", "Total: $ 5"), ("(?x)^bill$  ", "bill"), ("^\\\\\\$ ", "\\$ x")],
+)
+def test_a_regex_with_an_escaped_dollar_or_x_before_a_space_is_not_warned(
+    pattern, reply
+):
+    # An escaped `\$` is a literal dollar, and (?x) ignores the space.
     errors, warnings = validate(_text_check_config("regex", pattern))
     assert errors == []
     assert warnings == []

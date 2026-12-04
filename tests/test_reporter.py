@@ -320,12 +320,13 @@ def _tiny_estimate(total, budget):
     "total, budget, row, line",
     [
         # A paid estimate too small for 6 decimals is not shown as free, and
-        # the budget reads as written, not rounded to $0.000000.
+        # the budget reads as written, not rounded to $0.000000; the budget
+        # line shows the estimate to as many decimals as the budget.
         (
             1e-7,
             4e-7,
             "<$0.000001",
-            "✓ Within budget: estimate <$0.000001 ≤ max_cost_usd $0.0000004.",
+            "✓ Within budget: estimate $0.0000001 ≤ max_cost_usd $0.0000004.",
         ),
         (
             1e-6,
@@ -334,16 +335,67 @@ def _tiny_estimate(total, budget):
             "✗ Over budget: estimate $0.000001 exceeds max_cost_usd $0.000000.",
         ),
         (
+            3e-10,
+            0,
+            "<$0.000001",
+            "✗ Over budget: estimate <$0.000001 exceeds max_cost_usd $0.000000.",
+        ),
+        (
             5e-7,
             1e-7,
             "<$0.000001",
-            "✗ Over budget: estimate <$0.000001 exceeds max_cost_usd $0.0000001.",
+            "✗ Over budget: estimate $0.0000005 exceeds max_cost_usd $0.0000001.",
         ),
         (
             0.0,
             0.123456789,
             "$0.000000",
             "✓ Within budget: estimate $0.000000 ≤ max_cost_usd $0.123456789.",
+        ),
+        # 6 decimals would read the other way from the verdict.
+        (
+            1.37e-6,
+            0.0000012,
+            "$0.000001",
+            "✗ Over budget: estimate $0.0000014 exceeds max_cost_usd $0.0000012.",
+        ),
+        (
+            1.7e-6,
+            0.0000018,
+            "$0.000002",
+            "✓ Within budget: estimate $0.0000017 ≤ max_cost_usd $0.0000018.",
+        ),
+        # Even the budget's decimals would show the same figure: exact.
+        (
+            1.0000001,
+            1,
+            "$1.000000",
+            "✗ Over budget: estimate $1.0000001 exceeds max_cost_usd $1.000000.",
+        ),
+        (
+            0.30000000000000004,
+            0.3,
+            "$0.300000",
+            (
+                "✗ Over budget: estimate $0.30000000000000004 exceeds max_cost_usd"
+                " $0.300000."
+            ),
+        ),
+        # No trailing zeros past 6 decimals, and an integer budget exactly.
+        (
+            0.5,
+            0.1234567,
+            "$0.500000",
+            "✗ Over budget: estimate $0.500000 exceeds max_cost_usd $0.1234567.",
+        ),
+        (
+            0.5,
+            2**53 + 1,
+            "$0.500000",
+            (
+                "✓ Within budget: estimate $0.500000 ≤ max_cost_usd"
+                " $9007199254740993.000000."
+            ),
         ),
     ],
 )
