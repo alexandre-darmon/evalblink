@@ -357,6 +357,34 @@ def test_a_missing_model_stops_the_run_with_the_pull_command(monkeypatch):
     assert "Available: qwen2.5:7b" in message
 
 
+@pytest.mark.parametrize("model", ["Llama3.2", "LLAMA3.2:Latest", "llama3.2:LATEST"])
+def test_ollama_model_names_match_in_any_case(monkeypatch, capsys, model):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    config = _config(models=[f"ollama:{model}"])
+    code, _, ran = _run(monkeypatch, config, listed=["llama3.2:latest"])
+    assert (code, ran) == (0, True)  # Ollama resolves names whatever their case
+    assert f"{model} ready" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "model, listed, server",
+    [
+        ("vllm:Qwen/qwen3-8b", ["Qwen/Qwen3-8B"], "vllm at http://localhost:8000/v1"),
+        ("lmstudio:Qwen3-8b", ["qwen3-8b"], "lmstudio at http://localhost:1234/v1"),
+    ],
+)
+def test_another_server_names_the_model_in_its_own_case(
+    monkeypatch, model, listed, server
+):
+    message, _, ran = _run(monkeypatch, _config(models=[model]), listed=listed)
+    assert not ran
+    name = model.split(":", 1)[1]
+    assert message == (
+        f"✗  {server} has no model '{name}'. Did you mean '{listed[0]}'?"
+        f" Available: {listed[0]}"
+    )  # not `lms get`: the model is there
+
+
 def test_llamacpp_serves_whatever_it_loaded(monkeypatch):
     code, _, ran = _run(
         monkeypatch, _config(models=["llamacpp:any"]), listed=["/m.gguf"]

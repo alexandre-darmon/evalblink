@@ -35,10 +35,11 @@ DEFAULT_CONFIG = "benchmarks/exact_match_classification.yaml"
 RESULTS_DIR = "results"
 
 
-def load_config(filepath):
+def load_config(filepath, command="run"):
     """Load a benchmark YAML — with ``test_cases: {file: …}`` expanded from its
-    CSV/TSV/JSONL file — exiting with a clear message on failure."""
-    config = _read_yaml(filepath)
+    CSV/TSV/JSONL file — exiting with a clear message on failure. ``command``
+    is the one the not-found hint suggests."""
+    config = _read_yaml(filepath, command)
     try:
         config, warnings = dataset.expand(config, os.path.dirname(filepath))
     except dataset.DatasetError as exc:
@@ -56,7 +57,7 @@ def load_config(filepath):
     return config
 
 
-def _read_yaml(filepath):
+def _read_yaml(filepath, command="run"):
     try:
         # Binary: YAML detects UTF-8/16 itself and reports bad bytes as a YAMLError.
         with open(filepath, "rb") as stream:
@@ -64,7 +65,8 @@ def _read_yaml(filepath):
     except FileNotFoundError:
         sys.exit(
             f"Config not found: {filepath}\n"
-            "Create one with `evalblink init` or pass a path: evalblink run <config.yaml>"
+            "Create one with `evalblink init` or pass another path:"
+            f" evalblink {command} <config.yaml>"
         )
     except (yaml.YAMLError, ValueError) as exc:  # ValueError: a 5000-digit int
         sys.exit(f"Invalid YAML in {filepath}: {exc}")
@@ -74,7 +76,7 @@ def _read_yaml(filepath):
         sys.exit(f"Cannot read config {filepath}: {exc.strerror or exc}")
 
 
-def _default_config():
+def _default_config(command):
     """The config ``run``/``validate`` use without a path: the only YAML in
     ``benchmarks/`` (what ``init`` writes), else the repo's example config."""
     try:
@@ -87,21 +89,27 @@ def _default_config():
         )
     except OSError:
         found = []
+    if not found:  # DEFAULT_CONFIG, a YAML in benchmarks/, is missing too
+        sys.exit(
+            "No benchmark config in benchmarks/.\n"
+            "Create one with `evalblink init` or pass a path:"
+            f" evalblink {command} <config.yaml>"
+        )
     if len(found) == 1:
         return os.path.join("benchmarks", found[0])
-    if found and not os.path.exists(DEFAULT_CONFIG):
+    if not os.path.exists(DEFAULT_CONFIG):
         sys.exit(
             "Several configs in benchmarks/ — pass the one to use:\n"
             + "\n".join(f"  benchmarks/{f}" for f in found)
         )
-    return DEFAULT_CONFIG  # if missing, load_config suggests `evalblink init`
+    return DEFAULT_CONFIG
 
 
-def _config_path(path):
+def _config_path(path, command):
     """``path``, or the default config announced on stderr."""
     if path:
         return path
-    path = _default_config()
+    path = _default_config(command)
     print(f"Using {path}", file=sys.stderr)
     return path
 
@@ -193,7 +201,8 @@ def _check_local_servers(config, called, console):
 
     Each server is asked once for its model list (``GET /models``); a server
     that doesn't list models is trusted. Ollama's ``llama3.2`` matches its
-    listed ``llama3.2:latest``.
+    listed ``llama3.2:latest``, in any case (Ollama resolves names that way);
+    another server's name listed only in another case gets "Did you mean".
     """
     servers: dict = {}
     for model in called:
@@ -246,16 +255,24 @@ def _check_local_servers(config, called, console):
                 )
                 continue
             for endpoint in endpoints:
-                if endpoint.model in listed or f"{endpoint.model}:latest" in listed:
+                wanted = {endpoint.model, f"{endpoint.model}:latest"}
+                if wanted & set(listed):
                     continue
-                pull = (
-                    f" Get it: {endpoint.pull.format(model=endpoint.model)}."
-                    if endpoint.pull
-                    else ""
-                )
+                # Same name, other case: Ollama (the server with its pull hint)
+                # serves it, the others refuse it.
+                folded = {m.casefold() for m in wanted}
+                other_case = [m for m in listed if m.casefold() in folded]
+                if other_case and endpoint.pull == providers.BUILTIN["ollama"]["pull"]:
+                    continue
+                if other_case:
+                    hint = f" Did you mean '{other_case[0]}'?"
+                elif endpoint.pull:
+                    hint = f" Get it: {endpoint.pull.format(model=endpoint.model)}."
+                else:
+                    hint = ""
                 sys.exit(
                     f"✗  {name} at {base_url} has no model '{endpoint.model}'."
-                    f"{pull} Available: {', '.join(listed) or 'none'}"
+                    f"{hint} Available: {', '.join(listed) or 'none'}"
                 )
             console.print(
                 f"✓  {name} at {base_url}:"
@@ -266,7 +283,7 @@ def _check_local_servers(config, called, console):
 
 def cmd_run(args):
     """Run a benchmark, write the report, and exit on the CI quality gate."""
-    config = load_config(_config_path(args.config))
+    config = load_config(_config_path(args.config, "run"))
 
     # The whole config first, so a filter never hides one of its mistakes.
     errors, warnings = _validate_config(config)
@@ -469,19 +486,36 @@ def cmd_compare(args):
     else:
         # One run: it is the baseline for the latest run of its benchmark,
         # whatever that run's `run` filters — an older run that matches the
-        # baseline must not stand in for it (a stale check passes). None: the
-        # latest run against the latest earlier run with the same filters.
+        # baseline must not stand in for it (a stale check passes) — when that
+        # run is newer than the baseline. None: the latest run against the
+        # latest earlier run with the same filters.
         runs = _run_records()
         if args.file_a is not None:
             path_a = _record_path(args.file_a)
             record_a = _load(path_a)
             # Not the baseline itself, even when it is a copy of a results file.
-            pool = [
-                pr
-                for pr in runs
-                if os.path.abspath(pr[0]) != os.path.abspath(path_a)
-                and pr[1].get("run_id") != record_a.get("run_id")
+            run_id = record_a.get("run_id")
+            own = [
+                os.path.abspath(path) == os.path.abspath(path_a)
+                or (run_id is not None and record.get("run_id") == run_id)
+                for path, record in runs
             ]
+            # Nor a run older than it: when its run is in results/, only the
+            # runs listed before it (newest first) were made after it. Not by
+            # timestamp alone: it is local time, so a CI run can read earlier
+            # than a baseline made on a laptop east of UTC.
+            pool = runs[: own.index(True) if any(own) else None]
+            if not pool and len(runs) > sum(own):
+                # Runs there are, none made after the baseline: never compare
+                # back (nor call a run of another benchmark a rename).
+                message = (
+                    f"No run of {record_a.get('benchmark')!r} in {RESULTS_DIR}/"
+                    " newer than the baseline to compare with."
+                )
+                if args.fail_on_regression is not None:
+                    print(f"{message} Nothing to check.")
+                    sys.exit(0)
+                sys.exit(message)
         else:
             if not runs:
                 sys.exit(f"No run records in {RESULTS_DIR}/ — run a benchmark first.")
@@ -615,7 +649,8 @@ def cmd_history(args):
         try:
             data = compare.load_record(os.path.join(RESULTS_DIR, fname))
         except compare.RecordError as exc:
-            print(f"⚠  Skipping {exc}")
+            # The reason names the file: "<path> is not … Skipped."
+            print(f"⚠  {str(exc).rstrip('.')}. Skipped.")
             continue
         # Recomputed from results, so every record reads the same way: best
         # combo score, and the run-total pipeline error count.
@@ -1009,7 +1044,7 @@ def _print_findings(console, errors, warnings) -> None:
 
 def cmd_validate(args):
     """Lint a benchmark YAML — errors and warnings, no API calls."""
-    config = load_config(_config_path(args.benchmark))
+    config = load_config(_config_path(args.benchmark, "validate"), "validate")
     errors, warnings = _validate_config(config)
     console = reporter.make_console()
     _print_findings(console, errors, warnings)
