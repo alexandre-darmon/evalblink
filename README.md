@@ -107,7 +107,7 @@ export OPENROUTER_API_KEY=your_key_here    # or put it in a .env file
 ```yaml
 # my_benchmark.yaml
 name: "Customer Support Classification"
-quality_threshold: 85        # CI/CD gate: exits 1 if best combo score < 85%
+quality_threshold: 85        # CI gate: exit 1 below an 85% pass rate (best or `gate` combo; errors count as failures)
 max_cost_usd: 10.00          # --dry-run exits 1 if estimated cost exceeds this
 
 models:
@@ -117,7 +117,7 @@ models:
 
 inference:
   temperature: 0
-  max_tokens: 200
+  max_tokens: 200            # enough for a label; give reasoning models more (1024+)
 
 evaluation:
   judge_model: "google/gemini-2.5-flash-lite"  # vendor shared by no candidate (avoids self-preference)
@@ -411,12 +411,18 @@ Use the GitHub Action: it runs the benchmark, puts the report in the job summary
 
 ```yaml
 # .github/workflows/llm-eval.yml
-- uses: alexandre-darmon/evalblink@v0.2.0
-  with:
-    config: benchmarks/my-benchmark.yaml
-    openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
-    baseline: benchmarks/baseline.json   # optional: a run record kept from a good run
-    max-drop: 2                          # pass-rate points the baseline tolerates
+on: [pull_request]
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: alexandre-darmon/evalblink@v0.2.0
+        with:
+          config: benchmarks/my-benchmark.yaml
+          openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
+          baseline: benchmarks/baseline.json   # optional: a run record kept from a good run
+          max-drop: 2                          # pass-rate points the baseline tolerates
 ```
 
 Or call the CLI in any CI: `evalblink run` exits 1 on the gate, and `evalblink compare <baseline> --fail-on-regression 2` on a regression. Inputs, outputs and exit codes: [CI/CD integration](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#cicd-integration).
@@ -433,6 +439,7 @@ evalblink run benchmarks/classification.yaml --no-cache  # bypass the response c
 evalblink run benchmarks/classification.yaml --dry-run   # estimate cost, no completion calls, no API key needed
 evalblink run my_benchmark.yaml -m openai/gpt-4o-mini -p v2   # one model, one prompt (repeatable)
 evalblink run my_benchmark.yaml --tag edge_case --limit 5     # a slice of the test cases
+evalblink run my_benchmark.yaml -t edge_case -t billing -n 5  # short flags; cases with any of the tags, then the first 5
 python -m evalblink run …                                 # same CLI when `evalblink` isn't on PATH
 
 # Validate a config file (errors and warnings, no API calls)
@@ -469,7 +476,7 @@ evalblink cache stats
 evalblink cache clear --yes                              # without --yes it only prints the entry count
 ```
 
-Every option, every validation rule and every output file is in the [reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md).
+`evalblink --version` prints the installed version, and `evalblink <command> -h` lists a command's options. Every option, every validation rule and every output file is in the [reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md).
 
 ---
 
