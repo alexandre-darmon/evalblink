@@ -504,7 +504,8 @@ def cmd_compare(args):
             # runs listed before it (newest first) were made after it. Not by
             # timestamp alone: it is local time, so a CI run can read earlier
             # than a baseline made on a laptop east of UTC.
-            pool = runs[: own.index(True) if any(own) else None]
+            since = any(own)  # its run is there: the pool is the runs since
+            pool = runs[: own.index(True) if since else None]
             if not pool and len(runs) > sum(own):
                 # Runs there are, none made after the baseline: never compare
                 # back (nor call a run of another benchmark a rename).
@@ -519,24 +520,41 @@ def cmd_compare(args):
         else:
             if not runs:
                 sys.exit(f"No run records in {RESULTS_DIR}/ — run a benchmark first.")
-            path_a, record_a = None, None
+            path_a, record_a, since = None, None, False
             pool = runs
         key = record_a or pool[0][1]
         what = repr(key.get("benchmark"))
         others = [pr for pr in pool if pr[1]["benchmark"] == key.get("benchmark")]
         if record_a is None:
-            others = others[1:]  # the first one is the latest run itself
+            # Not the latest run itself, nor a copy of it (the same run_id).
+            run_id = key.get("run_id")
+            others = [
+                pr
+                for pr in others[1:]
+                if run_id is None or pr[1].get("run_id") != run_id
+            ]
             same = [pr for pr in others if pr[1].get("filters") == key.get("filters")]
             others = same or others
         if not others:
-            message = f"No other run of {what} in {RESULTS_DIR}/ to compare with."
+            if since and pool:
+                message = (
+                    f"No run of {what} in {RESULTS_DIR}/ newer than the baseline"
+                    " to compare with."
+                )
+            else:
+                message = f"No other run of {what} in {RESULTS_DIR}/ to compare with."
             if args.fail_on_regression is not None:
                 if record_a is not None and pool:
                     # Runs there are, none of the baseline's benchmark: a
                     # renamed config would otherwise pass every check unseen.
+                    where = (
+                        " made after the baseline: the runs since are"
+                        if since
+                        else ": the latest runs are"
+                    )
                     print(
                         f"FAIL: no regression check possible. No run of {what} in"
-                        f" {RESULTS_DIR}/: the latest runs are of other benchmarks"
+                        f" {RESULTS_DIR}/{where} of other benchmarks"
                         f" ({_benchmark_names(pool)}). Renamed the benchmark?"
                         " Refresh the baseline."
                     )

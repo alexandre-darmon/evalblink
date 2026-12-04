@@ -787,6 +787,18 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
                         f"test_cases[{label}]: regex expected_output is not a"
                         f" valid regular expression: {exc}"
                     )
+                else:
+                    if expected != expected.rstrip():
+                        # Used as written: a YAML `|` / `>` block's final newline
+                        # must be in the reply, whose own end is stripped.
+                        warnings.append(
+                            f"test_cases[{label}]: regex expected_output ends with"
+                            " whitespace, such as the final newline a YAML | or >"
+                            " block keeps: the pattern is used as written, and the"
+                            " reply's own trailing whitespace is ignored, so it"
+                            " never matches at the reply's end — write |- or >-,"
+                            " or quote the pattern"
+                        )
             elif eval_type == "exact_match" and len(expected) > max_tokens * 4:
                 warnings.append(
                     f"test_cases[{label}]: expected_output is long"

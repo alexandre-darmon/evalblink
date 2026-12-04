@@ -808,6 +808,17 @@ def test_text_checks_reject_a_bad_expected_output(evaluation, expected, message)
     assert any(message in e for e in errors), errors
 
 
+@pytest.mark.parametrize("pattern", ["bill\n", "^bill$\n", "bill \t", "\\bbill\n\n"])
+def test_a_regex_ending_in_whitespace_is_warned_about(pattern):
+    # A YAML `|` / `>` block keeps its final newline: the pattern, used as
+    # written, then needs it in the reply, whose own end is stripped.
+    errors, warnings = validate(_text_check_config("regex", pattern))
+    assert errors == []
+    [warning] = warnings
+    assert "regex expected_output ends with whitespace" in warning
+    assert "write |- or >-, or quote the pattern" in warning
+
+
 @pytest.mark.parametrize(
     "model, message",
     [

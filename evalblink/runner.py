@@ -184,7 +184,7 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
     rendered, rendered_system = render_template(
         prompt, config.get("variables"), test_case
     )
-    detail.append(f"Rendered prompt: {rendered}")
+    detail.append(f"Rendered prompt: {_shown(rendered)}")
     inference = config.get("inference") or {}
     eval_config = config.get("evaluation") or {}
     error = None
