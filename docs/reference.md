@@ -650,7 +650,7 @@ results/
 
 A second run of the same benchmark within the same second gets a `-2` (`-3`, …) suffix instead of overwriting the first.
 
-Filenames are `YYYY-MM-DD_HHMMSS_<slug>`, where the slug is the benchmark `name` lowercased with each run of non-alphanumeric characters turned into `-`, capped at 60 characters, and `benchmark` when nothing is left (e.g. a name with no ASCII letters or digits) — so any valid name gives a writable path. In the Markdown report's per-case tables, a pipeline-error case shows its status in the Score column (`API error`, `judge API error`, `judge error`, `scorer error` or `internal error`) instead of a number. Lone UTF-16 surrogates (for example a `"\ud800"` escape in the YAML or in model output) are replaced with `?` in requests, terminal output and the Markdown report. The JSON includes schema versioning so `evalblink compare` handles old files gracefully — it never hard-blocks on a version mismatch. Version 2 adds, per case, `latency_s` (and `sample` with `repeats`) and, per combo, `score_ci`, `latency_p50_s` / `latency_p95_s` / `latency_mean_s`, `repeats` and `flaky`; a version 1 record reads with no latency, and its intervals are recomputed from its cases. Regenerate the Markdown report at any time:
+Filenames are `YYYY-MM-DD_HHMMSS_<slug>`, where the slug is the benchmark `name` lowercased with each run of non-alphanumeric characters turned into `-`, capped at 60 characters, and `benchmark` when nothing is left (e.g. a name with no ASCII letters or digits) — so any valid name gives a writable path. The Markdown report's header lists only the settings that applied to the run: the judge model and **Judge threshold** when a case was judged (`evaluation.judge_threshold`, else the default 0.7), the `weighted_match` **Per-case threshold** when such a case ran, and the **CI gate** (`quality_threshold`, with the `gate` it is restricted to) or `CI gate: none`. Its **Quality by tag** table appears only when some case has tags. In the Markdown report's per-case tables, a pipeline-error case shows its status in the Score column (`API error`, `judge API error`, `judge error`, `scorer error` or `internal error`) instead of a number. Lone UTF-16 surrogates (for example a `"\ud800"` escape in the YAML or in model output) are replaced with `?` in requests, terminal output and the Markdown report. The JSON includes schema versioning so `evalblink compare` handles old files gracefully — it never hard-blocks on a version mismatch. Version 2 adds, per case, `latency_s` (and `sample` with `repeats`) and, per combo, `score_ci`, `latency_p50_s` / `latency_p95_s` / `latency_mean_s`, `repeats` and `flaky`; a version 1 record reads with no latency, and its intervals are recomputed from its cases. The record also carries `judge_threshold`, the judge pass mark in force (`null` when no case was judged), and the CI gate under `insights` (`quality_threshold` and `gate`). Regenerate the Markdown report at any time (it is the one the run wrote, CI gate included):
 
 ```bash
 evalblink report results/2026-06-10_143205_customer-support-classification.json
@@ -662,11 +662,15 @@ evalblink compare results/2026-06-08_101500_customer-support-classification.json
 ```
 
 ```
- DELTA: 2026-06-08_101500_customer-support-classification → 2026-06-10_143205_customer-support-classification
- Model                          Prompt  Quality Δ    Cost Δ       p50 latency Δ   Notes
- anthropic/claude-sonnet-4.6    v1      +4.0% ↑      +0.0002 ↑    -0.08 s ↓       within noise
- openai/gpt-4o-mini             v1      +6.0% ↑      stable       stable          within noise
- anthropic/claude-sonnet-4.6    v2      stable       stable       -0.12 s ↓
+                  DELTA: 2026-06-08_101500_customer-support-classification →
+                       2026-06-10_143205_customer-support-classification
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┓
+┃ Model                       ┃ Prompt ┃ Quality Δ ┃    Cost Δ ┃ p50 latency Δ ┃ Notes        ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━┩
+│ anthropic/claude-sonnet-4.6 │ v1     │   +4.0% ↑ │ +0.0002 ↑ │     -0.08 s ↓ │ within noise │
+│ openai/gpt-4o-mini          │ v1     │   +6.0% ↑ │    stable │        stable │ within noise │
+│ anthropic/claude-sonnet-4.6 │ v2     │    stable │    stable │     -0.12 s ↓ │              │
+└─────────────────────────────┴────────┴───────────┴───────────┴───────────────┴──────────────┘
 
 Verdict: Run B improves quality on 2/3 shared combo(s). None of these gains is beyond noise (95%).
 ```

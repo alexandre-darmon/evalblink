@@ -62,5 +62,7 @@ test_cases:
       The reply is the label "bug": the freeze is what needs fixing, the slow
       support is a side issue. Any other label, or more than the label, fails.
 
-# The table shows each model's score with its 95 % interval, cost (local: $0)
-# and p50 latency; "Within noise" says when the gap is too small to trust.
+# The table shows each model's score with its 95 % interval, cost and p50
+# latency; "Within noise" says when the gap is too small to trust. The local
+# model's own calls cost $0, but its row still includes the hosted judge's cost
+# for the llm_judge case.

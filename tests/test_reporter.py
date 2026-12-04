@@ -97,8 +97,11 @@ def test_write_embeds_insights_in_json_and_markdown(tmp_path, monkeypatch):
 
     md = Path(out["markdown"]).read_text()
     assert "Quality by tag" in md
-    assert "- **CI gate (quality_threshold):** 80" in md
-    assert "- **Per-case threshold:** None" in md
+    assert "- **CI gate (quality_threshold):** 80\n" in md
+    # exact_match only: no judge, no per-case threshold.
+    assert "None" not in md
+    assert "threshold:**" not in md.replace("CI gate (quality_threshold):**", "")
+    assert "Judge model" not in md
     assert "Recommendation" in md
     assert "edge_case" in md
 
@@ -499,3 +502,208 @@ def test_the_tag_table_only_shows_with_tags(tmp_path, monkeypatch, capsys):
         del case["tags"]
     write(config, untagged, "b")
     assert "QUALITY BY TAG" not in capsys.readouterr().out
+    md = (tmp_path / "b_tags.md").read_text()
+    assert "Quality by tag" not in md
+    assert "## Recommendation" in md
+    assert "Quality by tag" in (tmp_path / "a_tags.md").read_text()
+
+
+def _judged_results():
+    results = _results()
+    results[0]["test_cases"][1]["evaluation"] = "llm_judge"
+    return results
+
+
+def _header(md: str) -> str:
+    return md.split("## Summary")[0]
+
+
+@pytest.mark.parametrize(
+    "evaluation, expected",
+    [
+        # The default pass mark applies: shown, never None.
+        (
+            {"judge_model": "j/model"},
+            ["- **Judge model:** j/model", "- **Judge threshold:** 0.7"],
+        ),
+        (
+            {"judge_model": "j/model", "judge_threshold": 0.85},
+            ["- **Judge model:** j/model", "- **Judge threshold:** 0.85"],
+        ),
+    ],
+)
+def test_the_markdown_header_shows_the_judge_settings_in_force(
+    tmp_path, monkeypatch, evaluation, expected
+):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    config = {"name": "J", "evaluation": evaluation}
+    out = write(config, _judged_results(), "ts")
+    header = _header(Path(out["markdown"]).read_text())
+    for line in expected:
+        assert line + "\n" in header
+    assert "None" not in header
+    assert "- **CI gate:** none\n" in header
+    assert "weighted_match" not in header
+    data = json.loads(Path(out["json"]).read_text())
+    assert data["judge_threshold"] == evaluation.get("judge_threshold", 0.7)
+
+
+def test_the_markdown_header_omits_the_judge_when_no_case_is_judged(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    # A judge configured, but this run (e.g. `run --tag`) judged no case.
+    config = {"name": "J", "evaluation": {"judge_model": "j/model"}}
+    out = write(config, _results(), "ts")
+    header = _header(Path(out["markdown"]).read_text())
+    assert "Judge" not in header and "None" not in header
+    assert json.loads(Path(out["json"]).read_text())["judge_threshold"] is None
+
+
+def test_the_markdown_header_names_the_weighted_match_threshold(tmp_path, monkeypatch):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    results = _judged_results()
+    results[0]["test_cases"][0]["evaluation"] = "weighted_match"
+    config = {
+        "name": "W",
+        "evaluation": {
+            "judge_model": "j/model",
+            "judge_threshold": 0.6,
+            "quality_threshold": 0.8,
+        },
+        "quality_threshold": 75,
+    }
+    out = write(config, results, "ts")
+    header = _header(Path(out["markdown"]).read_text())
+    assert "- **Judge threshold:** 0.6\n" in header
+    assert "- **Per-case threshold (weighted_match):** 0.8\n" in header
+    assert "- **CI gate (quality_threshold):** 75\n" in header
+
+
+@pytest.mark.parametrize(
+    "gate, shown", [(99.99995, "99.99995"), (80, "80"), (80.0, "80"), (0.825, "0.825")]
+)
+def test_the_markdown_header_shows_the_gate_as_written(
+    tmp_path, monkeypatch, gate, shown
+):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    out = write({"name": "G", "quality_threshold": gate}, _results(), "ts")
+    header = _header(Path(out["markdown"]).read_text())
+    assert f"- **CI gate (quality_threshold):** {shown}\n" in header
+
+
+@pytest.mark.parametrize(
+    "record_threshold, modes, expected",
+    [
+        # Neither threshold was set: the judge's default applied.
+        (None, ("exact_match", "llm_judge"), "- **Judge threshold:** 0.7\n"),
+        # Either of the two: an older record doesn't say which.
+        (0.8, ("exact_match", "llm_judge"), "- **Per-case threshold:** 0.8\n"),
+        (0.8, ("weighted_match", "exact_match"), "(weighted_match):** 0.8\n"),
+        # Neither a judged nor a weighted_match case: no threshold applied.
+        (0.8, ("exact_match", "contains"), "- **Max tokens:** 100\n"),
+    ],
+)
+def test_the_header_of_a_record_without_judge_threshold(
+    tmp_path, monkeypatch, record_threshold, modes, expected
+):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    results = _results()
+    for case, mode in zip(results[0]["test_cases"], modes):
+        case["evaluation"] = mode
+    record = {
+        "run_id": "2025-01-01_000000_old",
+        "benchmark": "Old",
+        "timestamp": "2025-01-01_000000",
+        "judge_model": "j/model",
+        "temperature": 0,
+        "max_tokens": 100,
+        "quality_threshold": record_threshold,
+        "results": results,
+    }
+    header = _header(Path(reporter.write_from_record(record)).read_text())
+    assert expected in header
+    assert "None" not in header
+    assert "- **CI gate:** none\n" in header
+    if "llm_judge" not in modes and "weighted_match" not in modes:
+        assert "threshold" not in header.lower()
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_report_regenerates_the_markdown_of_the_run(tmp_path, monkeypatch, old):
+    from evalblink.compare import load_record
+
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    results = _judged_results()
+    results.append({**_judged_results()[0], "model": "m/other"})
+    config = {
+        "name": "Gated",
+        "inference": {"temperature": 0, "max_tokens": 50},
+        "evaluation": {"judge_model": "j/model"},
+        "quality_threshold": 40,
+        "gate": {"model": "m/other", "prompt": "v1"},
+    }
+    out = write(config, results, "2026-01-01_000000")
+    md = Path(out["markdown"])
+    original = md.read_text()
+    assert (
+        "- **CI gate (quality_threshold):** 40 (gate: model m/other, prompt v1)\n"
+        in original
+    )
+    record = load_record(out["json"])
+    if old:  # a record from before `judge_threshold` was saved
+        del record["judge_threshold"]
+    md.unlink()
+    assert reporter.write_from_record(record) == str(md)
+    assert md.read_text() == original
+
+
+def test_report_of_a_record_from_before_gates_has_no_gate(tmp_path, monkeypatch):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    record = {
+        "run_id": "2025-01-01_000000_old",
+        "benchmark": "Old",
+        "timestamp": "2025-01-01_000000",
+        "results": _results(),
+        "insights": {"best_quality": None},  # no quality_threshold, no gate
+    }
+    md = Path(reporter.write_from_record(record)).read_text()
+    assert "- **CI gate:** none\n" in md
+    assert "None" not in md
+
+
+@pytest.mark.parametrize(
+    "delta, text",
+    [
+        (0.0, "stable"),
+        (9.9e-7, "stable"),
+        (-9.9e-7, "stable"),
+        (1e-6, "+0.000001 ↑"),
+        (4.3e-5, "+0.000043 ↑"),
+        (-4.1e-5, "-0.000041 ↓"),
+        (4.9e-5, "+0.000049 ↑"),
+        (5e-5, "+0.0001 ↑"),  # reads as 0.0001 at 4 decimals: kept
+        (1e-4, "+0.0001 ↑"),
+        (-1e-4, "-0.0001 ↓"),
+        (0.0002, "+0.0002 ↑"),
+        (0.12345, "+0.1235 ↑"),
+        (None, "—"),
+    ],
+)
+def test_cost_delta_never_reads_zero_with_an_arrow(delta, text):
+    assert reporter._fmt_cost_delta(delta) == text
+
+
+@pytest.mark.parametrize(
+    "cost, text", [(0.0, "0.0000"), (3.4e-5, "0.000034"), (0.0008, "0.0008")]
+)
+def test_best_value_cost_never_reads_zero_for_a_paid_run(cost, text):
+    assert reporter._fmt_dollars(cost) == text
+
+
+def test_comparison_title_without_run_ids():
+    out = _rendered(
+        reporter.render_comparison,
+        {"run_a": None, "run_b": None, "rows": [], "verdict": "v"},
+    )
+    assert "None" not in out and "DELTA: run A → run B" in out

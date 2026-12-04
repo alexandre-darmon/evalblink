@@ -182,6 +182,9 @@ class RunRecord(TypedDict, total=False):
     temperature: float
     max_tokens: int
     quality_threshold: float | None
+    # The llm_judge pass mark in force (the configured one, else 0.70); None
+    # when no case was judged. Absent from records written before 0.2.1.
+    judge_threshold: float | None
     timestamp: str
     results: list[RunResult]
     insights: dict[str, Any] | None

@@ -16,6 +16,7 @@ from rich.table import Table
 
 from . import analysis
 from .compare import CHANGED_TRANSITIONS
+from .openrouter import is_number
 from .schemas import (
     DEFAULT_MAX_TOKENS,
     DEFAULT_TEMPERATURE,
@@ -24,6 +25,10 @@ from .schemas import (
 )
 
 RESULTS_DIR = "results"
+
+# The llm_judge pass mark when `evaluation.judge_threshold` is unset
+# (evaluator.evaluate_llm_judge's default).
+DEFAULT_JUDGE_THRESHOLD = 0.70
 
 
 def make_console(stderr: bool = False) -> Console:
@@ -67,6 +72,82 @@ def _latency(combo, key) -> float | None:
     return value
 
 
+def _fmt_dollars(value, sign: str = "") -> str:
+    """A dollar amount to 4 decimals, or 6 when 4 would read as zero."""
+    text = f"{value:{sign}.4f}"
+    if value and float(text) == 0:
+        text = f"{value:{sign}.6f}"
+    return text
+
+
+def _fmt_number(value) -> str:
+    """A threshold as written: ``0.7``, ``80``, ``0.825``, ``99.99995``."""
+    return f"{value:.15g}"
+
+
+def _text(value) -> str:
+    """A record field for display: ``—`` when it is missing."""
+    return "—" if value is None else str(value)
+
+
+def _modes(results) -> set:
+    """The evaluation modes the run's cases used."""
+    return {
+        tc.get("evaluation")
+        for combo in results
+        for tc in combo.get("test_cases") or []
+        if isinstance(tc, dict)
+    }
+
+
+def _stored_gate(gate) -> dict | None:
+    """A record's ``insights.gate`` (the config's ``gate``), or ``None``."""
+    if not isinstance(gate, dict):
+        return None
+    kept = {k: gate[k] for k in ("model", "prompt") if isinstance(gate.get(k), str)}
+    return kept or None
+
+
+def _settings_lines(data) -> list:
+    """The Markdown header's run settings: only those that applied to the run."""
+    modes = _modes(data["results"])
+    judged = "llm_judge" in modes
+    lines = []
+    if judged and isinstance(data.get("judge_model"), str):
+        lines.append(f"- **Judge model:** {data['judge_model']}")
+    for label, key in (("Temperature", "temperature"), ("Max tokens", "max_tokens")):
+        if data.get(key) is not None:
+            lines.append(f"- **{label}:** {data[key]}")
+    # `quality_threshold` is evaluation.quality_threshold, else judge_threshold.
+    threshold = data.get("quality_threshold")
+    recorded = "judge_threshold" in data  # in records since 0.2.1
+    judge = data.get("judge_threshold")
+    if not recorded and threshold is None:  # an older record: neither was set
+        judge = DEFAULT_JUDGE_THRESHOLD
+    if judged and is_number(judge):
+        lines.append(f"- **Judge threshold:** {_fmt_number(judge)}")
+    if "weighted_match" in modes and is_number(threshold):
+        lines.append(
+            f"- **Per-case threshold (weighted_match):** {_fmt_number(threshold)}"
+        )
+    elif not recorded and judged and is_number(threshold):
+        # An older record doesn't say which of the two thresholds this is
+        # (without a judged or weighted_match case, neither applied).
+        lines.append(f"- **Per-case threshold:** {_fmt_number(threshold)}")
+    insights = data.get("insights") or {}
+    gate = insights.get("quality_threshold")
+    if is_number(gate):
+        scope = _stored_gate(insights.get("gate"))
+        named = ", ".join(f"{k} {v}" for k, v in (scope or {}).items())
+        lines.append(
+            f"- **CI gate (quality_threshold):** {_fmt_number(gate)}"
+            + (f" (gate: {named})" if named else "")
+        )
+    else:
+        lines.append("- **CI gate:** none")
+    return lines
+
+
 def _slugify(name: str) -> str:
     """Filename-safe slug: lowercase, non-alphanumeric runs → single hyphen.
 
@@ -84,6 +165,9 @@ def _build_data(config, results, timestamp) -> dict:
     inference = config.get("inference") or {}
     evaluation = config.get("evaluation") or {}
     run_id = f"{timestamp}_{_slugify(benchmark_name)}"
+    judge_threshold = evaluation.get("judge_threshold")
+    if judge_threshold is None:
+        judge_threshold = DEFAULT_JUDGE_THRESHOLD
     return {
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
@@ -94,6 +178,8 @@ def _build_data(config, results, timestamp) -> dict:
         "quality_threshold": evaluation.get(
             "quality_threshold", evaluation.get("judge_threshold")
         ),
+        # The llm_judge pass mark in force; None when no case was judged.
+        "judge_threshold": judge_threshold if "llm_judge" in _modes(results) else None,
         "timestamp": timestamp,
         # `run --model/--prompt/--tag/--limit`, so `compare` pairs like with like.
         "filters": config.get("_filters"),
@@ -116,19 +202,12 @@ def _write_json(data) -> str:
 def _write_markdown(data) -> str:
     os.makedirs(RESULTS_DIR, exist_ok=True)
     file_path = f"{RESULTS_DIR}/{data['run_id']}.md"
-    gate = (data.get("insights") or {}).get("quality_threshold")
     lines = [
         f"# {data['benchmark']}",
         "",
         f"- **Run ID:** {data['run_id']}",
         f"- **Timestamp:** {data['timestamp']}",
-        f"- **Judge model:** {data.get('judge_model')}",
-        f"- **Temperature:** {data.get('temperature')}",
-        f"- **Max tokens:** {data.get('max_tokens')}",
-        # quality_threshold here is the per-case scorer threshold (0-1); the
-        # top-level CI gate (0-100) is in insights.
-        f"- **Per-case threshold:** {data.get('quality_threshold')}",
-        f"- **CI gate (quality_threshold):** {gate}",
+        *_settings_lines(data),
         "",
         "## Summary",
         "",
@@ -165,8 +244,9 @@ def _write_markdown(data) -> str:
                 score = f"{tc['match_score']:.4f}"
             latency = tc.get("latency_s")
             lines.append(
-                f"| {analysis.case_label(tc)} | {tc.get('evaluation')} |"
-                f" {tc.get('match_result')} | {score} | ${tc['total_cost']:.6f} |"
+                f"| {analysis.case_label(tc)} | {_text(tc.get('evaluation'))} |"
+                f" {_text(tc.get('match_result'))} | {score} |"
+                f" ${tc['total_cost']:.6f} |"
                 f" {_fmt_seconds(latency if isinstance(latency, (int, float)) else None)} |"
             )
 
@@ -180,13 +260,14 @@ def _write_markdown(data) -> str:
     elif summary:
         top = summary["best_quality"]
         value = summary["best_value"]
-        lines += [
-            "",
-            f"## Quality by tag — best combo ({_combo_label(top)})",
-            "",
-            "| Tag | Cases | Quality | Errors | |",
-            "| --- | --- | --- | --- | --- |",
-        ]
+        if summary["tag_breakdown"]:  # no tags: no empty table
+            lines += [
+                "",
+                f"## Quality by tag — best combo ({_combo_label(top)})",
+                "",
+                "| Tag | Cases | Quality | Errors | |",
+                "| --- | --- | --- | --- | --- |",
+            ]
         for row in summary["tag_breakdown"]:
             warn = "⚠️" if row["warn"] else ""
             quality = "—" if row["quality"] is None else f"{row['quality']:.0f}%"
@@ -207,7 +288,7 @@ def _write_markdown(data) -> str:
             lines.append(f"- **Within noise:** {_noise_text(summary)}")
         lines.append(
             f"- **Best value:** {_combo_label(value)} "
-            f"({_fmt_score(value)} · ${value['total_cost']:.4f})"
+            f"({_fmt_score(value)} · ${_fmt_dollars(value['total_cost'])})"
         )
         if summary.get("fastest"):
             lines.append(f"- **Fastest:** {_fastest_text(summary['fastest'])}")
@@ -366,7 +447,7 @@ def _print_insights(summary, console: Console) -> None:
         console.print(f"Within noise : {_noise_text(summary)}", style="yellow")
     console.print(
         f"Best value   : {_combo_label(value)} "
-        f"({_fmt_score(value)} · ${value['total_cost']:.4f}/run)"
+        f"({_fmt_score(value)} · ${_fmt_dollars(value['total_cost'])}/run)"
     )
     if summary.get("fastest"):
         console.print(f"Fastest      : {_fastest_text(summary['fastest'])}")
@@ -439,17 +520,26 @@ def write_from_record(record: dict) -> str:
 
     ``record`` comes from ``compare.load_record`` (shape already checked). The
     insights are recomputed from ``results`` rather than trusted from the file,
-    so old records get current semantics (e.g. the run-total error count). The
+    so old records get current semantics (e.g. the run-total error count), with
+    the run's own CI gate: the stored ``insights.quality_threshold`` and
+    ``insights.gate`` (a record from before gates has neither: no gate). The
     filename is the record's ``run_id`` (basename only), or a derived fallback for
     records that predate the field.
     """
     run_id = record.get("run_id")
     if not isinstance(run_id, str) or not os.path.basename(run_id):
         run_id = f"{record['timestamp']}_{_slugify(record['benchmark'])}"
+    stored = record.get("insights")
+    stored = stored if isinstance(stored, dict) else {}
+    threshold = stored.get("quality_threshold")
     record = {
         **record,
         "run_id": os.path.basename(run_id),
-        "insights": analysis.summarize(record["results"], None),
+        "insights": analysis.summarize(
+            record["results"],
+            threshold if is_number(threshold) else None,
+            _stored_gate(stored.get("gate")),
+        ),
     }
     md_path = _write_markdown(record)
     console = make_console()
@@ -592,7 +682,7 @@ def _fmt_cost_delta(delta) -> str:
     if abs(delta) < _COST_EPS:
         return "stable"
     arrow = "↑" if delta > 0 else "↓"
-    return f"{delta:+.4f} {arrow}"
+    return f"{_fmt_dollars(delta, '+')} {arrow}"
 
 
 def _fmt_latency_delta(delta) -> str:
@@ -636,7 +726,9 @@ def render_comparison(diff_result, console: Console | None = None) -> None:
     version note follow.
     """
     console = console or make_console()
-    table = Table(title=f"DELTA: {diff_result['run_a']} → {diff_result['run_b']}")
+    # An old record may have no run_id.
+    run_a, run_b = diff_result["run_a"] or "run A", diff_result["run_b"] or "run B"
+    table = Table(title=f"DELTA: {run_a} → {run_b}")
     table.add_column("Model", overflow="fold")
     table.add_column("Prompt", overflow="fold")
     table.add_column("Quality Δ", justify="right", overflow="fold")
