@@ -98,8 +98,8 @@ def _print_block(lines):
 
 
 def _shown(value):
-    """A config text for a detail line, without the trailing newline a YAML
-    block (``>`` / ``|``) ends with: a blank line would split the case's block."""
+    """A text for a detail line without trailing whitespace (a YAML ``>`` / ``|``
+    block's or a reply's final newline): a blank line would split the case's block."""
     return value.rstrip() if isinstance(value, str) else value
 
 
@@ -212,7 +212,7 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
             "cost": 0.0,
             "latency_s": None,
         }
-    detail.append(f"Raw response: {response['response']}")
+    detail.append(f"Raw response: {_shown(response['response'])}")
 
     match_result = False
     match_score = None

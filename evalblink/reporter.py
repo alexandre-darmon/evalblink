@@ -81,8 +81,8 @@ def _fmt_dollars(value, sign: str = "") -> str:
 
 
 def _fmt_number(value) -> str:
-    """A threshold as written: ``0.7``, ``80``, ``0.825``."""
-    return f"{value:g}"
+    """A threshold as written: ``0.7``, ``80``, ``0.825``, ``99.99995``."""
+    return f"{value:.15g}"
 
 
 def _text(value) -> str:
@@ -130,8 +130,9 @@ def _settings_lines(data) -> list:
         lines.append(
             f"- **Per-case threshold (weighted_match):** {_fmt_number(threshold)}"
         )
-    elif not recorded and is_number(threshold):
-        # An older record doesn't say which of the two thresholds this is.
+    elif not recorded and judged and is_number(threshold):
+        # An older record doesn't say which of the two thresholds this is
+        # (without a judged or weighted_match case, neither applied).
         lines.append(f"- **Per-case threshold:** {_fmt_number(threshold)}")
     insights = data.get("insights") or {}
     gate = insights.get("quality_threshold")

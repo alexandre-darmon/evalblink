@@ -723,6 +723,19 @@ def test_verbose_keeps_a_yaml_block_expected_output_in_the_case_block(
     assert lines[-2:] == ["Expected: billing", "Match result: False"]
 
 
+def test_verbose_keeps_a_reply_ending_in_a_newline_in_the_case_block(
+    monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        runner, "openrouter_request", lambda *a, **k: _resp("billing\n\n")
+    )
+    case = {"id": "c0", "variables": {"q": "x"}, "expected_output": "billing"}
+    runner.run(_config([{**case, "evaluation": "exact_match"}]), verbose=True)
+    lines = _verbose_block(capsys)
+    assert "Raw response: billing" in lines
+    assert lines[-1] == "Match result: True"
+
+
 def test_verbose_shows_a_judge_error_as_not_scored(monkeypatch, capsys):
     case = {"id": "c1", "variables": {"q": "x"}, "evaluation": "llm_judge"}
     monkeypatch.setattr(runner, "openrouter_request", lambda *a, **k: _resp("hi"))

@@ -581,6 +581,18 @@ def test_the_markdown_header_names_the_weighted_match_threshold(tmp_path, monkey
 
 
 @pytest.mark.parametrize(
+    "gate, shown", [(99.99995, "99.99995"), (80, "80"), (80.0, "80"), (0.825, "0.825")]
+)
+def test_the_markdown_header_shows_the_gate_as_written(
+    tmp_path, monkeypatch, gate, shown
+):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    out = write({"name": "G", "quality_threshold": gate}, _results(), "ts")
+    header = _header(Path(out["markdown"]).read_text())
+    assert f"- **CI gate (quality_threshold):** {shown}\n" in header
+
+
+@pytest.mark.parametrize(
     "record_threshold, modes, expected",
     [
         # Neither threshold was set: the judge's default applied.
@@ -588,6 +600,8 @@ def test_the_markdown_header_names_the_weighted_match_threshold(tmp_path, monkey
         # Either of the two: an older record doesn't say which.
         (0.8, ("exact_match", "llm_judge"), "- **Per-case threshold:** 0.8\n"),
         (0.8, ("weighted_match", "exact_match"), "(weighted_match):** 0.8\n"),
+        # Neither a judged nor a weighted_match case: no threshold applied.
+        (0.8, ("exact_match", "contains"), "- **Max tokens:** 100\n"),
     ],
 )
 def test_the_header_of_a_record_without_judge_threshold(
@@ -611,6 +625,8 @@ def test_the_header_of_a_record_without_judge_threshold(
     assert expected in header
     assert "None" not in header
     assert "- **CI gate:** none\n" in header
+    if "llm_judge" not in modes and "weighted_match" not in modes:
+        assert "threshold" not in header.lower()
 
 
 @pytest.mark.parametrize("old", [False, True])
