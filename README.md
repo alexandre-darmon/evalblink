@@ -473,27 +473,22 @@ Every option, every validation rule and every output file is in the [reference](
 
 ---
 
-## vs promptfoo
+## Features at a glance
 
-[promptfoo](https://www.promptfoo.dev) is the most complete open-source eval tool, and [is joining OpenAI](https://www.promptfoo.dev/blog/promptfoo-joining-openai/) (announced March 2026). evalblink is smaller and Python-first, and aims to be neutral and statistically careful.
-
-| | evalblink | promptfoo |
-|---|---|---|
-| Install | `pip` / `pipx` | `npm` / `npx` (Python for custom assertions and providers) |
-| Ownership | Independent | Joining OpenAI |
-| Models | Every OpenRouter model, and local ones (Ollama, LM Studio, llama.cpp, vLLM, any OpenAI-compatible server) | Many providers, local models, your own app (HTTP, scripts) |
-| Cost | Per call, judge calls included; dry-run estimate and budget | Per call; `cost` assertion |
-| Latency | p50 / p95 per combo, change in `compare` | Per call; `latency` assertion |
-| Confidence intervals, "within noise" | ✅ | ❌ |
-| Repeats | ✅ `repeats`, with flaky-case report | ✅ `--repeat` |
-| Run comparison | CLI `compare`, with a CI regression gate | Web viewer diff |
-| Reports | Terminal, JSON, Markdown | Web viewer, HTML, JSON, CSV, … |
-| Structured output | `json_match`, `json_schema` | `is-json` / `contains-json` with a schema |
-| Custom scorers | Python | Python, JavaScript and more |
-| LLM judge | Reference-guided, bias guardrails, self-preference warning | Many model-graded metrics (rubric, factuality, RAG…) |
-| Per-category breakdown | Tags, with automatic warnings | Named metrics, metadata filters |
-| Red teaming | ❌ | ✅ |
-| Web UI | V2 | ✅ |
+| | evalblink |
+|---|---|
+| Install | `pip` / `pipx` / `uv tool`, Python 3.10+ |
+| Models | Every OpenRouter model with one key, local ones (Ollama, LM Studio, llama.cpp, vLLM) and any OpenAI-compatible server or company gateway, side by side in one table |
+| Scoring | `exact_match`, `contains` / `not_contains` / `regex`, `json_match`, `json_schema`, `weighted_match`, Python scorers and an LLM judge, mixed in one benchmark |
+| LLM judge | Reference-guided, bias guardrails, self-preference warning |
+| Statistics | A 95 % interval on every score, the combos within noise of the best, `repeats` with a flaky-case report |
+| Cost | Per call, judge calls included; a dry-run estimate and a budget |
+| Latency | p50 / p95 per combo, and its change in `compare` |
+| Per-category breakdown | Tags, with automatic warnings |
+| Run comparison | `compare`, per-case transitions with `--detailed`, a CI regression gate |
+| CI | Exit codes, a quality gate, a GitHub Action |
+| Reports | Terminal, JSON, Markdown |
+| Cache | Every reply cached locally: a rerun is reproducible and costs nothing |
 
 ---
 
