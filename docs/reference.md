@@ -26,22 +26,22 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 | `name` | ✅ | Benchmark display name |
 | `models` | ✅ | List of model IDs: OpenRouter ones (`openai/gpt-4o-mini`), or `provider:model` for a local or self-hosted server (`ollama:llama3.2`). See [Local and self-hosted models](#local-and-self-hosted-models) |
 | `providers` | — | Where local / self-hosted servers listen: `{name: {base_url, api_key_env?, api_key_header?, api_key_prefix?, headers?, ca_bundle?, check_models?, concurrency?, timeout?}}`, to move a built-in one or add your own, a company gateway included (see [Company LLM gateways](#company-llm-gateways)) |
-| `quality_threshold` | — | Top-level CI/CD gate: `evalblink run` exits 1 if the best combo score falls below this percentage (0–100) |
+| `quality_threshold` | — | Top-level CI/CD gate, a percentage (0–100): `evalblink run` exits 1 when the fail-safe pass rate — passed cases / all cases, so a case that could not be scored (a pipeline error) counts as a failure — falls below it. The best combo decides: the best of the combos `gate` names, or of every combo without a `gate`. See [Exit codes](#exit-codes) |
 | `max_cost_usd` | — | `--dry-run` exits 1 if the estimated cost exceeds this amount |
 | `gate` | — | `{model, prompt}`, either optional: the `quality_threshold` gate checks the combos it names instead of the best combo of the run |
 | `concurrency` | — | Max parallel API requests — a whole number from 1 to 100 (default: `5`) |
 | `repeats` | — | Runs of every model × prompt × test case — a whole number from 1 to 100 (default: `1`). See [Statistics](#statistics-intervals-noise-and-repeats) |
 | `inference.temperature` | — | Sampling temperature (default: `0` for reproducibility) |
-| `inference.max_tokens` | — | Max output tokens per call — a positive whole number such as `100`; `100.0` is rejected (default: `100`) |
+| `inference.max_tokens` | — | Max output tokens per call — a positive whole number such as `100`; `100.0` is rejected (default: `100`). Reasoning models spend it on thinking before they answer: start at 1024–2048 even for a one-word label (see **Reasoning models** below) |
 | `inference.top_p` | — | Nucleus sampling, 0–1, sent as is with each candidate call (not set by default) |
 | `inference.seed` | — | A whole number sent as is with each candidate call, for servers that honour it |
-| `inference.response_format` | — | `json_object`, or `{type: json_schema, json_schema: {name, schema, strict?}}`: asks the server for JSON (candidate calls only). The server must support it |
+| `inference.response_format` | — | `json_object`, or `{type: json_schema, json_schema: {name, schema, strict?}}`: asks the server for JSON (candidate calls only); `text` asks for plain text. Sent as `{type: …}`; the server must support it |
 | `inference.extra_body` | — | More request-body fields for each candidate call (`{top_k: 20}`); not `model`, `messages`, `stream`, nor a field with its own key above |
-| `evaluation.judge_model` | ✅ if `llm_judge` used | Model ID used as the judge (OpenRouter or `provider:model`) — must be a string whenever present |
-| `evaluation.judge_threshold` | — | Per-case pass threshold for `llm_judge` — normalized score 0–1 (default: `0.70`) |
+| `evaluation.judge_model` | ✅ if `llm_judge` used | Model ID used as the judge (OpenRouter or `provider:model`) — must be a string whenever present. One judge per benchmark: a test case can't name its own |
+| `evaluation.judge_threshold` | — | Per-case pass threshold for `llm_judge`, 0–1 (default: `0.70`). The judge's 1–5 score becomes (score − 1) / 4 and the case passes when that is ≥ the threshold: `0.70` and `0.75` need a 4 or 5, `0.5` a 3 or more |
 | `evaluation.judge_max_tokens` | — | Output budget of each judge call — a positive whole number (default: `4096`; reasoning judges need thousands) |
 | `evaluation.quality_threshold` | ✅ if `weighted_match` used | Per-case pass threshold for `weighted_match` — weighted score 0–1 |
-| `evaluation.variables` | ✅ if `weighted_match` used | Weighted dimension definitions (`name`, `weight`, optional `tolerance`) |
+| `evaluation.variables` | ✅ if `weighted_match` used | One entry per dimension, `use_case`, `percent` and `order`: `name`, `weight`, and for `percent` an optional `tolerance` (default `0.20`). Weights are used as given, not rescaled: make them sum to 1 (see [Weighted match](#weighted-match)) |
 | `prompts[].id` | ✅ | Unique identifier used in reports |
 | `prompts[].template` | ✅ | Jinja2 template — use `{{ variable }}` (double braces); rendered in a sandbox |
 | `prompts[].system` | — | Optional system message (also a sandboxed Jinja2 template) |
@@ -51,12 +51,15 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 | `test_cases[].evaluation` | ✅ | `exact_match` \| `contains` \| `not_contains` \| `regex` \| `json_match` \| `json_schema` \| `python` \| `llm_judge` \| `weighted_match` |
 | `test_cases[].expected_output` | ✅ except for `llm_judge` and `python` | The label (`exact_match`), the text that must (`contains`) or must not (`not_contains`) appear — a string or a list of strings — the pattern (`regex`), the JSON values to find (`json_match`), a JSON Schema (`json_schema`), or a JSON array (`weighted_match`). Optional for `python`, which receives it |
 | `test_cases[].scorer` | ✅ if `python` | `"file.py:function"`, the file relative to the YAML |
-| `test_cases[].criteria` | ✅ if `llm_judge` | Evaluation rubric shown to the judge |
+| `test_cases[].criteria` | ✅ if `llm_judge` | Evaluation rubric shown to the judge — the rules it checks (it never sees the `system` prompt) |
 | `test_cases[].reference` | — | Optional gold answer injected into the judge prompt |
 | `test_cases[].variables` | — | Per-case variables that override or extend global `variables` |
 | `test_cases[].tags` | — | Free-form strings for per-category result breakdown |
+| `test_cases[].human_score` | — | A reviewer's 1–5 score for the case, collected now for a planned command that will compare the judge's scores with yours. Not used yet: it plays no part in scoring and isn't copied into the results. In a CSV it must be a whole number |
 
-> **Threshold naming:** `quality_threshold` at the top level is the CI/CD gate (0–100 %). `evaluation.quality_threshold` is the per-case pass threshold for `weighted_match` (0–1). `evaluation.judge_threshold` is the per-case pass threshold for `llm_judge` (0–1, default 0.70). These are three distinct concepts.
+> **Threshold naming:** `quality_threshold` at the top level is the CI/CD gate (0–100 %), compared with the best fail-safe pass rate among the combos `gate` names (every combo without one). `evaluation.quality_threshold` is the per-case pass threshold for `weighted_match` (0–1). `evaluation.judge_threshold` is the per-case pass threshold for `llm_judge` (0–1, default 0.70). These are three distinct concepts.
+
+> **Reasoning models** think before they answer, and the thinking comes out of `inference.max_tokens`. Many do, on OpenRouter (the `gpt-oss`, `nemotron`, `qwen3` and `lfm-3` families, free ones included) as locally (qwen3, gemma4, deepseek-r1). When the budget runs out before the answer, the reply is empty and the case is an API error: `⚠ API error: OpenRouter returned null content. Increase max_tokens. (finish_reason: length)` (or `… returned empty/non-text ('') content. …` from a server that sends empty text). Start at 1024–2048, even for a one-word label, and raise it when you see that error. The judge has its own budget, `evaluation.judge_max_tokens`.
 
 > **Validation:** `evalblink validate` — and `evalblink run`, which validates first — reports config mistakes as errors (exit 1) instead of failing mid-run:
 >
@@ -71,6 +74,27 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 > Single-brace `{variable}` syntax, a `max_tokens` below 200 with `llm_judge`, and a long `expected_output` are warnings (exit 0).
 >
 > **Sandboxed templates:** `template` and `system` render in a Jinja2 `SandboxedEnvironment` — filters such as `{{ items | join(", ") }}` work, but unsafe attribute access is blocked: a single unsafe attribute such as `{{ x.__class__ }}` renders as empty, while calling or chaining through one (`{{ x.__class__() }}`, `{{ x.__class__.__mro__ }}`) raises `jinja2.exceptions.SecurityError` — which `evalblink validate` reports as an error.
+
+## Choosing models and a judge
+
+**OpenRouter models** are named `vendor/model`: `openai/gpt-oss-20b`, `google/gemini-2.5-flash-lite`. A `:free` suffix (`liquid/lfm-3-1.7b:free`) is the free tier: it costs $0 but is rate-limited, and it still needs `OPENROUTER_API_KEY`. Find ids in the catalog (no key needed):
+
+```bash
+evalblink models --free --text          # free text models: text in, text-only out
+evalblink models --provider anthropic   # one vendor
+evalblink models --min-context 100k     # room for long inputs
+```
+
+**Check the ids before a long run.** `evalblink run my_benchmark.yaml --dry-run` needs no key and makes no completion call, and it stops on an id that isn't in the catalog, the judge's included when a case uses `llm_judge`: `✗ Unknown model 'openai/gpt-4o-mni': not in the OpenRouter catalog — did you mean 'openai/gpt-4o-mini'?` (exit 1).
+
+**Local models** use the name the server knows, after its prefix: `ollama list` shows them (`ollama:qwen3:4b`). `--dry-run` doesn't check local names, but `run` does before its first call, and a missing one stops it with what the server has: `… has no model 'llama3.2'. Get it: ollama pull llama3.2. Available: qwen2.5:7b`. A [company gateway](#company-llm-gateways)'s models are checked the same way when it lists them (and `check_models` isn't `false`), so its `Available:` list gives the names to use. See [Local and self-hosted models](#local-and-self-hosted-models).
+
+**The judge** (`evaluation.judge_model`, one per benchmark) scores every `llm_judge` case of every model and prompt:
+
+- **Another vendor than the candidates.** A judge tends to favour its own vendor's replies; `run` warns at start when the judge is a candidate or shares a candidate's vendor (`⚠️  Self-preference risk: judge '…' shares vendor 'openai' with candidate(s): …`).
+- **At least as capable as the best candidate,** or it misses the mistakes it is there to catch.
+- **Free judges are rate-limited,** and some reason at length before their verdict: `nvidia/nemotron-3.5-lightning:free` takes 2,000–6,000 tokens, so give such a judge `evaluation.judge_max_tokens` of 4096 (the default) or more. The [LLM-as-judge](#llm-as-judge) examples use the more concise `nvidia/nemotron-3-ultra-550b-a55b:free`.
+- **Its cost is extra:** one judge call per `llm_judge` case, model, prompt and repeat. `--dry-run` shows it on a `Judge cost (llm_judge cases)` line unless it is $0.
 
 ## Test cases from a CSV or JSONL file
 
@@ -101,6 +125,24 @@ conv_004,"I was charged twice, and the parcel never arrived.",billing,bill;order
 - **CSV / TSV:** the first row names the columns; field headers match whatever their case (`ID`, `Tags`, `Expected Output`). `tags` are separated by `;`. An empty cell leaves a field unset, while an empty variable stays an empty string. A `json_match`, `json_schema` or `weighted_match` `expected_output` is JSON in its cell (`"{""label"": ""billing""}"` once quoted the CSV way). Every row must have one cell per column, and an unclosed quote is an error rather than a cell that swallows the next rows. Excel's exports work: "CSV UTF-8" (with a byte-order mark), and the `;`-separated CSV it writes in locales that use a decimal comma.
 - **JSONL** (or `.ndjson`): one JSON object per line, with the same keys as a YAML test case; extra keys are variables too, and `null` leaves a field unset.
 - **No `id` column?** Each row is named after the line it starts on (`line_2`, `line_3`…).
+- **Mixing modes:** an `evaluation` column picks the mode per row, and the file's `evaluation` is the default for rows that leave it empty. Fill in the columns each row's mode needs and leave the others empty:
+
+  ```yaml
+  evaluation:
+    judge_model: "google/gemini-2.5-flash-lite"   # needed as soon as one row is llm_judge
+  test_cases:
+    file: cases/tickets.csv
+    evaluation: exact_match                       # rows with an empty `evaluation` cell
+  ```
+
+  ```
+  id,ticket,evaluation,expected_output,criteria,reference
+  t1,I was charged twice this month.,,billing,,
+  t2,The app crashes when I upload a photo.,,bug,,
+  t3,How do I close my account?,llm_judge,,"Gives the steps to close the account, or says where to find them. Invents no setting.",Settings > Account > Close account
+  ```
+
+  `t1` and `t2` are `exact_match` cases with no `criteria` or `reference`; `t3` is judged, with no `expected_output`. `ticket` fills `{{ ticket }}`.
 - Mistakes stop before any API call with the file and line: `Invalid test cases in bench.yaml: cases.csv:4: 3 cells but 2 columns — quote values that contain the delimiter`. A column whose name is close to a field (`expeced_output`) gets a warning, since it would otherwise silently become a variable.
 
 The file is expanded into the usual list before validation, so `validate`, `--dry-run`, the run filters and every report treat its rows exactly like YAML test cases. [`benchmarks/csv_classification.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/csv_classification.yaml) is a complete example.
@@ -273,7 +315,9 @@ test_cases:
     tags: ["frustration", "edge_case"]
 ```
 
-The judge reasons step by step before committing to a score (chain-of-thought-first, G-Eval / MT-Bench style). The judge returns a score of 1–5, normalized to 0–1. Cases scoring below `judge_threshold` count as failures. The judge gets its own output budget, `evaluation.judge_max_tokens` (default 4096), independent of the candidate's `inference.max_tokens`: judges that reason at length before answering can use thousands of tokens (the free `nvidia/nemotron-3.5-lightning:free` takes 2,000–6,000 per verdict, which is why the examples use the more concise `nemotron-3-ultra`) and return nothing when the budget runs out — raise it if you see `judge_api_error … finish_reason: length`. A failed judge call shows `⚠ judge API error: …` on the case's progress line, and a reply with no usable score shows `⚠ judge error: …` with the end of the reply, suggesting a larger `evaluation.judge_max_tokens` only when the reply looks cut off; either way the reason is kept in the case's `error` field. A reply that is JSON as a whole (a fence around it allowed) is read strictly. A judge may also write its reasoning first and its verdict last: the verdict is then the last JSON object in the reply (bare or in a ```` ```json ```` fence, within its last 32,768 characters), and it needs both `reasoning` and `score`. A last object without them (the candidate's own JSON, quoted), or a reply that goes on after it into an unfinished object or a fence opened and never closed, has no usable score: an earlier draft verdict never stands in for it. Only fence lines after the verdict count (```` ``` ```` at the start of a line, up to 3 spaces in): a ```` ``` ```` in a sentence, in the reasoning or in prose before the verdict changes nothing; the fence that opens right before the verdict is its own, closed by the next fence line even after some text; and a fenced verdict whose closing fence never came is still read. The judge's reasoning is stored in the JSON record (`results[].test_cases[].reasoning`) — not in the Markdown report — so you can check *why* a response scored poorly. If the judge call fails or its reply has no usable score, the case is a pipeline error (`status` `judge_api_error` / `judge_error`, score `null`): it counts under **Errors** and is excluded from the score, never as a 0.
+The judge reasons step by step before committing to a score (chain-of-thought-first, G-Eval / MT-Bench style). The judge returns a score of 1–5, normalized to 0–1 as (score − 1) / 4: 1 → 0, 2 → 0.25, 3 → 0.5, 4 → 0.75, 5 → 1. A case passes when that is at least `judge_threshold`: the default `0.70` and `0.75` both need a 4 or 5, `0.5` a 3 or more, and anything above `0.75` a 5. The judge gets its own output budget, `evaluation.judge_max_tokens` (default 4096), independent of the candidate's `inference.max_tokens`: judges that reason at length before answering can use thousands of tokens (the free `nvidia/nemotron-3.5-lightning:free` takes 2,000–6,000 per verdict, which is why the examples use the more concise `nemotron-3-ultra`) and return nothing when the budget runs out — raise it if you see `judge_api_error … finish_reason: length`. A failed judge call shows `⚠ judge API error: …` on the case's progress line, and a reply with no usable score shows `⚠ judge error: …` with the end of the reply, suggesting a larger `evaluation.judge_max_tokens` only when the reply looks cut off; either way the reason is kept in the case's `error` field. A reply that is JSON as a whole (a fence around it allowed) is read strictly. A judge may also write its reasoning first and its verdict last: the verdict is then the last JSON object in the reply (bare or in a ```` ```json ```` fence, within its last 32,768 characters), and it needs both `reasoning` and `score`. A last object without them (the candidate's own JSON, quoted), or a reply that goes on after it into an unfinished object or a fence opened and never closed, has no usable score: an earlier draft verdict never stands in for it. Only fence lines after the verdict count (```` ``` ```` at the start of a line, up to 3 spaces in): a ```` ``` ```` in a sentence, in the reasoning or in prose before the verdict changes nothing; the fence that opens right before the verdict is its own, closed by the next fence line even after some text; and a fenced verdict whose closing fence never came is still read. The judge's reasoning is stored in the JSON record (`results[].test_cases[].reasoning`) — not in the Markdown report — so you can check *why* a response scored poorly. If the judge call fails or its reply has no usable score, the case is a pipeline error (`status` `judge_api_error` / `judge_error`, score `null`): it counts under **Errors** and is excluded from the score, never as a 0.
+
+**What the judge sees.** A single user message, built the same way for every case: evalblink's fixed instructions (the judge prompt can't be customised), then the prompt's rendered `template` as the original task, the case's `criteria`, the candidate's reply, and the case's `reference` when it has one. It does not see the prompt's `system` message, and it is told the criteria were not shown to the model being judged. It runs at temperature 0 with its own `judge_max_tokens`; the candidate's `inference` settings (`temperature`, `top_p`, `seed`, `response_format`, `extra_body`) don't apply to it. So write every rule the judge must check into `criteria` (or into the `template`): a rule that lives only in `system` — "keep it under 100 words" in the example above — is never checked unless `criteria` says it too. There is one judge per benchmark, `evaluation.judge_model`; a test case can't pick another.
 
 **Built-in bias mitigations:**
 - Judge prompt instructs against rewarding length (verbosity bias: 10–20% magnitude)
@@ -338,12 +382,14 @@ test_cases:
     tags: ["summarize", "translate"]
 ```
 
-Returns a weighted score 0.0–1.0. Cases scoring below `evaluation.quality_threshold` are counted as failures.
+Returns a weighted score, 0.0–1.0 when the weights sum to 1. Cases scoring below `evaluation.quality_threshold` are counted as failures.
 
 **Scoring per dimension:**
-- `use_case`: F1 score — `2 × precision × recall / (precision + recall)` — on matched labels
-- `percent`: fraction of expected items within `tolerance` of the expected value
-- `order`: fraction of expected items with an exact order match
+- `use_case`: F1 score — `2 × precision × recall / (precision + recall)` — on matched labels. Labels match exactly, case included
+- `percent`: fraction of expected items whose label the reply has, with a `percent` within `tolerance` of the expected value (bounds included). `tolerance` is read only on the `percent` entry; it defaults to `0.20`
+- `order`: fraction of expected items whose label the reply has, with the same `order`
+
+The case score is `use_case × its weight + percent × its weight + order × its weight`. Weights are not rescaled and need not sum to 1, but `evaluation.quality_threshold` is on a 0–1 scale: weights summing to 3 let a perfect reply score 3.0, and weights summing to 0.6 cap every score at 0.6. Make them sum to 1. A reply that isn't JSON, or isn't a list of objects with `use_case`, `percent` (a number) and `order`, scores 0.0: a task failure, not a pipeline error.
 
 ## Local and self-hosted models
 
