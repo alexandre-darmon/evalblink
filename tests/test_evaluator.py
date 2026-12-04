@@ -767,6 +767,10 @@ D = '{"reasoning": "draft", "score": 2}'
         f"~~~~~~~~~~\nThinking.\n~~~~~~~~~~\n{V}\n~~~~~~~~~~\nEnd.",
         f"Thinking.\n{V}\n~~~~~~\nEnd\n~~~~~~\nMore\n~~~~~~\nFin",
         f"Thinking.\n{V}\n\n{F}\nParis is the capital.\n{F}\n",
+        # The same after a verdict whose own block is closed.
+        f"Thinking.\n{F}json\n{V}\n{F}\n\n~~~~~~~~~~\nEnd of evaluation.",
+        f"Thinking.\n{F}json\n{V}\n{F}\n\n``````````\nEnd of evaluation.",
+        f"Thinking.\n{F}json\n{V}\n{F}\n{F}\nThanks.",
         # A start before the verdict that doesn't parse and never closes (an
         # abandoned draft, a truncated JSON quoted from the candidate, a brace
         # in prose) doesn't hold it.
@@ -926,6 +930,28 @@ QUOTED = '{"reasoning": "ok", "score": 5}'  # quoted in the verdict, unescaped
         (f'R\n{{"reasoning": "a\nOutput {QUOTED} is bad", "score": 1}}', False),
         # A "}" in a string before it: the parse still ran into it.
         (f'R\n{{"reasoning": "a }} b", "draft": {D}, "score": 4,}}', False),
+        # A verdict listing criteria, broken before them (a brace in a raw
+        # newline's string, a stray comma, keys in single quotes or unquoted):
+        # a criterion after a key's colon or a "}," is a value, not a verdict.
+        (
+            f'R\n{{"reasoning": "the }} is gone.\nok", "c": [{QUOTED}], "score": 2}}',
+            False,
+        ),
+        (f'R\n{{"reasoning": "a {{ opens.\nok", "c": [{QUOTED}], "score": 2}}', False),
+        (
+            f'R\n{{\n  "reasoning": "no }}\n",\n  "c": [\n    {QUOTED}\n  ],\n  "score": 2\n}}',
+            False,
+        ),
+        (
+            f'{F}json\n{{"reasoning": "}}", "x": 1,, "c": [{QUOTED}], "score": 2}}\n{F}',
+            False,
+        ),
+        (f'R\n{{"reasoning": "}} x\n", "c": [{D},\n {QUOTED}], "score": 2}}{F}', False),
+        (f"R\n{{'reasoning': 'a', 'c': [{QUOTED}], 'score': 2}}", False),
+        (f'R\n{{reasoning: "a", "c": [{QUOTED}], "score": 2}}', False),
+        # The same rule: the last of a list of per-criterion objects is a
+        # value in that list, not an overall verdict.
+        (f"R\n[{QUOTED},\n {D}]", False),
         # Cut off after the quoted object: the outer one never closes.
         (f'R\n{{"reasoning": "Output {QUOTED} misses the rub', True),
         (f'R\n{{"reasoning": "Output {QUOTED}', True),
@@ -968,7 +994,8 @@ def test_judge_reply_that_used_its_whole_budget_must_end_with_its_verdict(
     disable_cache, client_factory, completion, reply, score
 ):
     params = {**JUDGE_PARAMS, "judge_max_tokens": 1000}
-    for tokens in (1000, 1001):
+    # A reply cut at max_tokens can report a few tokens fewer (gemini: 119/120).
+    for tokens in (900, 997, 1000, 1001):
         client = client_factory(completion(reply, completion_tokens=tokens))
         result = evaluate_llm_judge(client, params, "answer", "task", "criteria")
         assert result["score_raw"] == score
@@ -980,7 +1007,7 @@ def test_judge_reply_that_used_its_whole_budget_must_end_with_its_verdict(
             )
     # Under budget, each is read: a draft followed by prose or by a label
     # without a colon can't be told from a verdict followed by a remark.
-    client = client_factory(completion(reply, completion_tokens=999))
+    client = client_factory(completion(reply, completion_tokens=899))
     result = evaluate_llm_judge(client, params, "answer", "task", "criteria")
     assert result["status"] in ("success", "fail")
 
@@ -1012,6 +1039,7 @@ def test_judge_error_quotes_the_end_of_a_long_reply_quickly(
     assert evaluator._tail("a  b", 80) == "a b"
     assert evaluator._tail("x" * 81, 80) == "…" + "x" * 80
     assert evaluator._tail("   " * 400 + "ab", 80) == "…ab"
+    assert evaluator._tail("Thinking" + "\n" * 2000, 80) == "Thinking"
 
 
 # --- judge score must be a whole number ---------------------------------------

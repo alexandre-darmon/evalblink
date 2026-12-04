@@ -84,6 +84,9 @@ _CUT_END = re.compile(
 )
 # A naive brace count (strings ignored), to tell which object holds which.
 _BRACES = {"{": 1, "}": -1}
+# What comes right before an object that is a value inside a structure: a
+# key's colon ('"criteria": [' too) or the comma after an object in a list.
+_VALUE_BEFORE = re.compile(r"(?:[\"']\s*:\s*\[?|\}\s*,)\s*\Z")
 
 
 def _closes(line, fence):
@@ -154,8 +157,9 @@ def _last_object(raw):
     Returns ``(value, problem, cut, final)``: ``value`` is ``None`` when no
     object parses; ``problem`` says why that object can't be the verdict
     though it parses (an object that starts after it and doesn't parse, or
-    one before it that doesn't parse and holds it, see :func:`_held`; an
-    ending in :data:`_CUT_END`; or a markdown fence opened after it and never
+    one before it that doesn't parse and holds it, see :func:`_held`; a
+    key's colon or a ``},`` right before it, which makes it a value in a
+    structure that doesn't parse; an ending in :data:`_CUT_END`; or a markdown fence opened after it and never
     closed), else ``None``; ``cut`` is whether the reply looks cut off (a
     problem other than a broken object holding it, or the object's own block
     never closed); ``final`` is whether nothing follows it but whitespace,
@@ -174,8 +178,8 @@ def _last_object(raw):
     fence line after the object opens a block that must be closed, and so
     does a closing one after a label (``Final verdict:``); inside the
     object's own block only a ```` ```json ```` line opens one (a new
-    verdict), the rest is content. After an object in no block, a bare fence
-    line (no info string) left open is a stray closing fence or a rule
+    verdict), the rest is content. After an object whose block is closed (or
+    in no block), a bare fence line (no info string) left open is a stray closing fence or a rule
     (``~~~~~~``), and the fence lines after it are read on their own, unless
     a label announces it or it ends the reply after more text
     (``Let me reconsider.\\n```\\n``). Only fence lines count, so a
@@ -206,6 +210,8 @@ def _last_object(raw):
     ):  # An unfinished object, or a label ("Final verdict:") with nothing after.
         return value, "the reply looks cut off after its last object", True, False
     held = _held(text, failed, begin)
+    if held is None and _VALUE_BEFORE.search(text[max(0, begin - 256) : begin]):
+        held = False  # a value in a structure that doesn't parse
     if held is not None:
         problem = "the reply's last object is inside one that doesn't parse"
         return value, problem, held, False
@@ -258,10 +264,11 @@ def _last_object(raw):
         # fence lines after it may pair among themselves (an example after
         # the verdict, introduced without a colon).
         inner = _open_fence(text, start=end, fence=opened)[0]
-    elif inner is not None and own is None and opener and not opener[2].strip():
-        # After an object in no block, a bare fence line left open is a stray
-        # closing fence or a rule ("~~~~~~"), unless a label announces it or
-        # it ends the reply after more text: the fence lines after it count.
+    elif inner is not None and fence is None and opener and not opener[2].strip():
+        # After an object whose block is closed or which has none, a bare
+        # fence line left open is a stray closing fence or a rule ("~~~~~~"),
+        # unless a label announces it or it ends the reply after more text:
+        # the fence lines after it count.
         between = text[end : opener.start()]
         if not _announces(between) and (
             text[opener.end() :].strip() or not between.strip()
@@ -276,8 +283,8 @@ def _last_object(raw):
 
 
 def _judge_verdict(raw, spent=False):
-    """The judge's JSON verdict in ``raw``; ``spent``: the reply used its
-    whole token budget, so it was cut off wherever it ends.
+    """The judge's JSON verdict in ``raw``; ``spent``: the reply used (nearly)
+    its whole token budget, so it was cut off wherever it ends.
 
     A reply that is only JSON (fenced or not) is parsed as is, by
     :func:`_extract_json`. The judge prompt asks it to think step by step, so
@@ -289,7 +296,8 @@ def _judge_verdict(raw, spent=False):
     (a draft verdict, the candidate's own ``{"score": 1, …}``) is never used
     in its place. Raises ``json.JSONDecodeError`` when the last object isn't a
     verdict, when it sits inside an object that doesn't parse (a verdict
-    quoting another one without escaping its quotes), or when the reply looks
+    quoting another one without escaping its quotes, or listing criteria
+    after a broken string), or when the reply looks
     cut off after it: an object that starts after the last complete one and
     doesn't parse, a lone ``{``, a label or an inline fence opener with
     nothing after it (``Final verdict:``, ``Final verdict: ```json``; the
@@ -322,6 +330,16 @@ def _judge_verdict(raw, spent=False):
     return verdict
 
 
+def _spent(completion_tokens, budget) -> bool:
+    """Whether a reply used (nearly) all of its token budget: some providers
+    report a reply cut at ``max_tokens`` a few tokens short of it."""
+    return (
+        is_number(completion_tokens)
+        and is_number(budget)
+        and completion_tokens >= 0.9 * budget
+    )
+
+
 def _looks_cut_off(raw, completion_tokens, budget) -> bool:
     """Whether an unusable judge reply probably ran out of its token budget.
 
@@ -334,7 +352,7 @@ def _looks_cut_off(raw, completion_tokens, budget) -> bool:
     or its fences don't balance, or when it ends as in :data:`_CUT_END`
     (``Final verdict: ```json``).
     """
-    if is_number(budget) and completion_tokens >= 0.9 * budget:
+    if _spent(completion_tokens, budget):
         return True
     value, _, cut, _ = _last_object(raw)
     if value is None:
@@ -377,6 +395,7 @@ def _judge_score(value):
 
 def _tail(text, limit=80):
     """The end of ``text`` on one line, without control characters."""
+    text = text.rstrip()  # a reply can end in a long run of newlines
     end = text[-8 * limit :]  # only the end shows: a long reply is quick too
     shown = "".join(" " if unicodedata.category(c)[0] == "C" else c for c in end)
     shown = " ".join(shown.split())
@@ -744,10 +763,9 @@ def evaluate_llm_judge(
     judge_prompt_tokens = judge_response["prompt_tokens"]
     judge_completion_tokens = judge_response["completion_tokens"]
     judge_cost = judge_response["cost"]
-    # A reply that used its whole budget was cut off (the finish reason isn't
-    # kept): it must end with its verdict.
-    spent = is_number(judge_completion_tokens) and is_number(judge_max_tokens)
-    spent = spent and judge_completion_tokens >= judge_max_tokens
+    # A reply that used (nearly) its whole budget was cut off (the finish
+    # reason isn't kept): it must end with its verdict.
+    spent = _spent(judge_completion_tokens, judge_max_tokens)
     try:
         parsed = _judge_verdict(raw, spent)
         score = _judge_score(parsed["score"])
