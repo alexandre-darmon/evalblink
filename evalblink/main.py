@@ -1465,7 +1465,9 @@ def main(argv=None):
         os._exit(130)
     except EOFError:  # `init` with stdin closed
         sys.exit("\nNo input — aborted.")
-    except openrouter.ClientSetupError as exc:  # a proxy URL httpx can't parse
+    except (
+        openrouter.ClientSetupError
+    ) as exc:  # a proxy URL or SSL_CERT_FILE httpx can't use
         sys.exit(f"✗  {exc}")
 
 
