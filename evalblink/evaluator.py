@@ -74,6 +74,11 @@ _FENCE_BEFORE = re.compile(r"```[\w.+-]*\Z")
 _FENCE_AFTER = re.compile(r"[ \t]*(`{3,})(.*)")
 # A language tag glued to a fence ("```json").
 _TAG = re.compile(r"[\w.+-]+")
+# How the text after the last object ends when the reply is cut off before
+# the next one began: a label ("Final verdict:", "**Verdict:**"), an inline
+# fence opener ("Final verdict ```json", "Final verdict: ```"), the start of
+# one ("Final verdict:\n``"), or a "[" (a verdict in a list).
+_CUT_END = re.compile(r"(?i)(?:```[ \t]*json\w*|:[*_]*(?:\s*```|\s+``?)?|\[)\Z")
 
 
 def _closes(line, fence):
@@ -89,16 +94,17 @@ def _announces(text) -> bool:
     return text.rstrip().rstrip("*_").endswith(":")
 
 
-def _open_fence(text, stop=None):
-    """The fence of the block left open by the fence lines that start before
-    ``stop`` (``None`` when none is), and the last of those lines.
+def _open_fence(text, stop=None, start=0, fence=None):
+    """The fence of the block left open by the fence lines from ``start`` on
+    that start before ``stop`` (``None`` when none is; ``fence`` is the one
+    open at ``start``), and the last of those lines.
 
     As in CommonMark, a fence line opens a block, and only a fence line of at
     least as many of the same character and nothing else closes it: inside a
     block, a ```` ```python ```` line is content.
     """
-    fence = last = None
-    for line in _FENCE_LINE.finditer(text):
+    last = None
+    for line in _FENCE_LINE.finditer(text, start):
         if stop is not None and line.start() >= stop:
             break
         if fence is None:
@@ -114,8 +120,9 @@ def _last_object(raw):
 
     Returns ``(value, problem, unclosed)``: ``value`` is ``None`` when no
     object parses; ``problem`` says why the reply looks cut off *after* that
-    object (an object that starts after it and doesn't parse, or a markdown
-    fence opened after it and never closed), else ``None``; ``unclosed`` is
+    object (an object that starts after it, or one it is nested in, and
+    doesn't parse; an ending in :data:`_CUT_END`; or a markdown fence opened
+    after it and never closed), else ``None``; ``unclosed`` is
     whether the object sits in a fence that is never closed.
 
     The object sits in a fenced block when one is open before it (following
@@ -139,21 +146,23 @@ def _last_object(raw):
     starts = [m.start() for m in _VERDICT_START.finditer(text)]
     # From the end: the first object that parses is the last one; an earlier
     # start whose object ends at or after it contains it (the verdict around a
-    # nested object). Starts that don't parse are remembered: one after the
-    # verdict means the reply ends in an unfinished object.
+    # nested object). Starts that don't parse are remembered, with where they
+    # fail: one after the verdict, or one before it that fails after it (the
+    # verdict is nested in it), means the reply ends in an unfinished object.
     value = begin = end = None
     failed = []
     for at in reversed(starts[-_VERDICT_MAX_TRIES:]):
         try:
             found, stop = _DECODER.raw_decode(text, at)
-        except (ValueError, RecursionError):
-            failed.append(at)
+        except (ValueError, RecursionError) as exc:
+            failed.append((at, getattr(exc, "pos", -1)))
             continue
         if value is None or stop >= end:
             value, begin, end = found, at, stop
     if value is None:
         return None, None, False
-    if any(at >= end for at in failed) or _announces(text):
+    unfinished = any(at >= end or at < begin and pos >= end for at, pos in failed)
+    if unfinished or _CUT_END.search(text[end:].rstrip()[-80:]):
         # An unfinished object, or a label ("Final verdict:") with nothing after.
         return value, "the reply looks cut off after its last object", False
     offset = len(raw) - len(text)
@@ -179,6 +188,7 @@ def _last_object(raw):
             fence = None  # "{…}```": the end of the object's block, if any
         elif fence is None or tag.lower().startswith("json"):
             inner = glued[1]  # "{…}```json": a new block
+    far, opened = fence is not None and not near, inner
     for line in _FENCE_LINE.finditer(text, end):  # from the next line on
         if inner is not None:
             if _closes(line, inner):
@@ -194,6 +204,11 @@ def _last_object(raw):
                 fence = None
         elif fence is None or not near or line[2].strip().lower().startswith("json"):
             inner = line[1]
+    if inner is not None and far:
+        # The block opened further up may have closed before the object: the
+        # fence lines after it may pair among themselves (an example after
+        # the verdict, introduced without a colon).
+        inner = _open_fence(text, start=end, fence=opened)[0]
     if inner is not None:
         problem = "the reply looks cut off (an unclosed ``` after its last object)"
         return value, problem, False
@@ -215,9 +230,10 @@ def _judge_verdict(raw):
     (a draft verdict, the candidate's own ``{"score": 1, …}``) is never used
     in its place. Raises ``json.JSONDecodeError`` when the last object isn't a
     verdict, or when the reply looks cut off after it: an object that starts
-    after the last complete one and doesn't parse, a lone ``{``, or a label
-    with nothing after it (``Final verdict:``; the judge was still writing,
-    perhaps a final verdict to replace a draft), or a fence opened after it
+    after the last complete one (or holds it) and doesn't parse, a lone
+    ``{``, a label or an inline fence opener with nothing after it
+    (``Final verdict:``, ``Final verdict: ```json``; the judge was still
+    writing, perhaps a final verdict to replace a draft), or a fence opened after it
     and never closed (see :func:`_last_object`). A ```` ``` ```` in prose or
     in a reasoning string doesn't count.
 

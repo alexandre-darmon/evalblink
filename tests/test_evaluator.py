@@ -746,6 +746,17 @@ D = '{"reasoning": "draft", "score": 2}'
         # Tilde fences: a ``` inside a ~~~ block is content.
         f"Analysis.\n~~~json\n{V}\n~~~",
         f"The candidate answered:\n~~~\n{F}\n~~~\n\n{F}json\n{V}\n{F}\n",
+        # A block left open further up, then the verdict and a code example
+        # introduced without a colon: its fences pair up.
+        (
+            f"Reply:\n{F}python\ndef f(x):\n    return 1\n\nAnalysis.\n{V}\n\n"
+            f"Example\n{F}\nx = 1\n{F}\n"
+        ),
+        # Text after the verdict that only looks like a cut: inline code ending
+        # in a colon, a fence mentioned at the end of a sentence, a nested object.
+        f"{V}\nThe key was `score:`",
+        f"{V}\nThe reply should end with {F}",
+        '{"reasoning": "fine", "detail": {"a": 1}, "score": 4}',
     ],
 )
 def test_judge_reads_a_verdict_in_a_block_opened_before_it(
@@ -809,6 +820,24 @@ def test_judge_still_rejects_a_reply_cut_off_after_its_verdict(
         f"Q:\n{F}python\n" + "c\n" * 20_000 + f"Draft: {D}\nFinal:\n{F}json\n",
         # A line starting with inline code is no fence: the ```json opens one.
         f"{F}json{F} fences were used.\nDraft: {D}\n\nFinal verdict:\n{F}json\n",
+        # An inline fence opener, or the start of one, ending the reply.
+        f"Draft: {D}\nFinal verdict: {F}json\n",
+        f"Draft: {D}\nFinal verdict: {F}",
+        f"Draft: {D}\nSo the final is {F}json",
+        f"{F}json\n{D}\n{F}\nRevised verdict {F}json\n",
+        f"Draft: {D}\nFinal verdict:\n``",
+        f"Draft: {D}\nFinal: [",
+        # The final verdict cut off after an object nested in it.
+        'R.\n{"reasoning": "x", "items": [{"reasoning": "i", "score": 1}',
+        'R.\n{"reasoning": "x", "items": [{"reasoning": "i", "score": 1}, ',
+        f'Draft: {D}\nFinal: {{"reasoning": "x", "per": {{"reasoning": "y", "score": 5}}, "sc',
+        f'R.\n{F}json\n{{"reasoning": "x", "items": [{{"reasoning": "i", "score": 1}}',
+        # A draft in a block left open further up, then a closed example and
+        # a label with a fence ending the reply.
+        (
+            f"Q:\n{F}python\ndef f(x):\n    return 1\n\nAnalysis.\n{D}\nEx\n{F}\n"
+            f"x\n{F}\nFinal verdict:\n{F}\n"
+        ),
     ],
 )
 def test_judge_never_scores_a_draft_when_cut_off(
