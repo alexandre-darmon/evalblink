@@ -283,15 +283,22 @@ def _ssl_context(ca: str) -> ssl.SSLContext:
 
 
 class ClientSetupError(RuntimeError):
-    """The environment's proxy settings can't make an HTTP client."""
+    """The environment's proxy or CA settings can't make an HTTP client."""
 
 
 def make_client(**kwargs) -> httpx.Client:
     """``httpx.Client(**kwargs)``; a proxy URL from the environment that httpx
-    can't parse is a :class:`ClientSetupError` whose message never quotes it
-    (httpx's would show the start of a password with a ``/`` in it)."""
+    can't parse, or an ``SSL_CERT_FILE`` it can't load, is a
+    :class:`ClientSetupError` whose message never quotes it (httpx's would
+    show the start of a password with a ``/`` in it)."""
     try:
         return httpx.Client(**kwargs)
+    except OSError:  # ssl.SSLError too: httpx loads SSL_CERT_FILE here
+        if not os.environ.get("SSL_CERT_FILE"):
+            raise
+        raise ClientSetupError(
+            "SSL_CERT_FILE doesn't name a readable PEM CA file: fix it or unset it"
+        ) from None
     except (httpx.InvalidURL, ValueError):
         raise ClientSetupError(
             "a proxy setting (HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, or the"
@@ -393,12 +400,22 @@ def connect_hint(exc: BaseException, endpoint: Endpoint) -> str:
                 " (or the server doesn't send its intermediate certificates). Ask"
                 " for the CA chain that signs this gateway"
             )
+        # httpx trusts only SSL_CERT_FILE (else SSL_CERT_DIR) when it is set,
+        # instead of the usual public CAs. Its name only: never the value.
+        env = next((v for v in ("SSL_CERT_FILE", "SSL_CERT_DIR") if os.getenv(v)), None)
+        if env:
+            return (
+                f"the server's TLS certificate isn't signed by a CA in {env}, which"
+                f" replaces the usual public CAs. Check that {env} holds the"
+                f" gateway's CA, or unset it, or set {where}.ca_bundle (a PEM file,"
+                " or `ca_bundle: system`), which this server then uses instead"
+            )
         hint = (
             "the server's TLS certificate is not trusted. Set"
             f" {where}.ca_bundle to your company's CA bundle (a PEM file), or"
             " `ca_bundle: system` to use the operating system's certificates"
         )
-        if os.getenv("REQUESTS_CA_BUNDLE") and not os.getenv("SSL_CERT_FILE"):
+        if os.getenv("REQUESTS_CA_BUNDLE"):
             hint += (
                 " (REQUESTS_CA_BUNDLE is set, but evalblink's HTTP client"
                 " doesn't read it: point ca_bundle, or SSL_CERT_FILE, at that file)"

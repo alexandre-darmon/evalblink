@@ -58,12 +58,35 @@ _DECODER = json.JSONDecoder()
 _VERDICT_START = re.compile(r'\{\s*"')
 _VERDICT_SCAN = 32_768
 _VERDICT_MAX_TRIES = 1_000
-# A fence that opens right before an object (``` or ```json, then whitespace);
-# a space before the language tag only on a fence line ("the ``` fence." is prose).
-_FENCE_BEFORE = re.compile(r"(?:^[ \t]{0,3}```[ \t]*|```)[\w.+-]*\Z", re.MULTILINE)
 # A markdown fence line: ``` at the start of a line (up to 3 spaces of indent,
-# as in CommonMark). A ``` inside a sentence ("omits the ``` fence") is prose.
-_FENCE_LINE = re.compile(r"(?m)^[ \t]{0,3}```")
+# as in CommonMark, where a tab is 4 columns), its run of backticks and the
+# rest of the line. A ``` inside a sentence ("omits the ``` fence") is prose.
+_FENCE_LINE = re.compile(r"(?m)^ {0,3}(`{3,})(.*)")
+# A fence that opens right before an object, at the end of a line of text
+# ("Score: 5/5```json"). A line that starts with ``` is no line of text: a
+# fence line there (a block's closing ``` too) is followed by _open_fence, and
+# a tab-indented one is indented code.
+_FENCE_BEFORE = re.compile(r"```[\w.+-]*\Z")
+
+
+def _open_fence(text, fence=None, stop=None):
+    """The fence still open after the fence lines of ``text[:stop]``,
+    given ``fence`` (a run of backticks) open before them, and where the block
+    open at the start was closed (the end of its closing line, else ``None``).
+
+    As in CommonMark, a fence line opens a block, and only a fence line of at
+    least as many backticks and nothing else closes it: inside a block, a
+    ```` ```python ```` line is content.
+    """
+    closed = None
+    stop = len(text) if stop is None else stop
+    for line in _FENCE_LINE.finditer(text, 0, stop):
+        if fence is None:
+            fence = line[1]
+        elif len(line[1]) >= len(fence) and not line[2].strip():
+            fence = None
+            closed = line.end() if closed is None else closed
+    return fence, closed
 
 
 def _last_object(raw):
@@ -73,9 +96,13 @@ def _last_object(raw):
     object parses; ``problem`` says why the reply looks cut off *after* that
     object (an object that starts after it and doesn't parse, or a markdown
     fence opened after it and never closed), else ``None``; ``unclosed`` is
-    whether the object sits in a fence that is never closed. Only the text
-    after the object counts, so a ```` ``` ```` in the prose before it or in
-    one of its strings changes nothing.
+    whether the object sits in a fence that is never closed. The object sits
+    in a fence when a fenced block is open before it, following the fence
+    lines of the whole reply (not only the scanned end, so a long reply is
+    read the same way; see :func:`_open_fence`), or when a ```` ``` ```` ends
+    the line of text right before it; that block's closing fence line after
+    it then closes it. Only fence lines count, so a ```` ``` ```` in a
+    sentence or in one of the object's strings changes nothing.
     """
     text = raw[-_VERDICT_SCAN:]
     starts = [m.start() for m in _VERDICT_START.finditer(text)]
@@ -98,23 +125,28 @@ def _last_object(raw):
     if any(at >= end for at in failed):
         return value, "the reply looks cut off after its last object", False
     after = text[end:]
-    # A fence that opens right before the object is its own, and the first
-    # fence line after the object closes it. Any other fence line after it
-    # opens a block; a ``` inside a sentence ("omits the ``` fence") is prose.
-    unclosed = False
-    if _FENCE_BEFORE.search(text[max(0, begin - 64) : begin].rstrip()):
-        rest = after.lstrip()
-        fence = _FENCE_LINE.search(after)
-        if rest.startswith("```"):
-            after = rest[3:]
-        elif fence:
-            after = after[fence.end() :]
-        else:
-            unclosed = True
-    if len(_FENCE_LINE.findall(after)) % 2 == 1:
-        problem = "the reply looks cut off (an unclosed ``` after its last object)"
-        return value, problem, unclosed
-    return value, None, unclosed
+    # The object sits in a block when one is open before it (fence lines are
+    # followed over the whole reply) or a ``` ends the line of text right
+    # before it ("Score: 5/5```json"). A ``` right after the object, or the
+    # block's closing fence line, closes that block; any block opened after
+    # it must be closed too.
+    offset = len(raw) - len(text)
+    fence, _ = _open_fence(raw, stop=offset + begin)
+    before = text[:begin].rstrip()
+    line = before[before.rfind("\n") + 1 :]
+    inline = not line.lstrip().startswith("```") and _FENCE_BEFORE.search(line[-64:])
+    if fence is None and inline:
+        fence = "```"
+    own = fence is not None
+    if own and after.lstrip(" \t").startswith("```"):
+        own, fence, after = False, None, after.lstrip(" \t")[3:]
+    fence, closed = _open_fence(after, fence)
+    if fence is None:
+        return value, None, False
+    if own and closed is None:  # its own block, never closed: still complete
+        return value, None, True
+    problem = "the reply looks cut off (an unclosed ``` after its last object)"
+    return value, problem, False
 
 
 def _judge_verdict(raw):
@@ -132,9 +164,9 @@ def _judge_verdict(raw):
     verdict, or when the reply looks cut off after it: an object that starts
     after the last complete one and doesn't parse (the judge was still
     writing, perhaps a final verdict to replace a draft), or a
-    ```` ``` ```` fence line opened after it and never closed. A fence before the
-    verdict (prose that mentions ```` ``` ````, a reasoning string quoting
-    one) doesn't count.
+    ```` ``` ```` fence line opened after it and never closed (the fence line
+    that closes a verdict's own fenced block opens nothing). A ```` ``` ````
+    in prose or in a reasoning string doesn't count.
 
     The candidate scorers (``json_match``, ``json_schema``, ``weighted_match``)
     keep the strict :func:`_extract_json`: they grade whether the model
@@ -170,9 +202,37 @@ def _looks_cut_off(raw, completion_tokens, budget) -> bool:
         return True
     value, problem, unclosed = _last_object(raw)
     if value is None:
-        fences = len(_FENCE_LINE.findall(raw))
-        return raw.count("{") > raw.count("}") or fences % 2 == 1
+        return raw.count("{") > raw.count("}") or _open_fence(raw)[0] is not None
     return problem is not None or unclosed
+
+
+# A whole number written as text: ASCII digits, an optional sign, and an
+# optional ".0" ("4", "+4", "4.0"; not "1_0", "٤" or "4.5").
+_WHOLE = re.compile(r"\s*([+-]?\d+)(?:\.0+)?\s*", re.ASCII)
+
+
+class _ScoreError(ValueError):
+    """A judge verdict whose score isn't a whole number."""
+
+
+def _judge_score(value):
+    """The judge's score as an int: a whole number (``4``, ``4.0``, or ``"4"``
+    quoted). A bool, a fraction (``4.6``, a 0–1 judge's ``0.9``) or anything
+    else raises :class:`_ScoreError`; the caller clamps a whole number to 1–5.
+    """
+    number = value
+    digits = isinstance(value, str) and _WHOLE.fullmatch(value)
+    if digits:
+        try:
+            number = int(digits[1])
+        except ValueError:  # more digits than int() reads
+            pass
+    if isinstance(number, int) and not isinstance(number, bool):
+        return number
+    if isinstance(number, float) and number.is_integer():
+        return int(number)
+    shown = _tail(json.dumps(value, ensure_ascii=False), 40)
+    raise _ScoreError(f"judge score must be a whole number from 1 to 5, got {shown}")
 
 
 def _tail(text, limit=80):
@@ -543,17 +603,22 @@ def evaluate_llm_judge(
     judge_cost = judge_response["cost"]
     try:
         parsed = _judge_verdict(raw)
-        score = int(parsed["score"])
-    except (KeyError, TypeError, ValueError, OverflowError):
+        score = _judge_score(parsed["score"])
+    except (KeyError, TypeError, ValueError) as exc:
         # Judge returned malformed JSON / no usable score — pipeline failure.
-        # ValueError covers JSONDecodeError and int("high"); OverflowError is
-        # int(Infinity) from a judge replying {"score": Infinity}.
+        # ValueError covers JSONDecodeError and _ScoreError ("high", 4.6, true).
         # A larger budget only helps a reply that ran out of it.
         hint = (
             "; it looks cut off, so raise evaluation.judge_max_tokens"
             f" (now {judge_max_tokens})"
             if _looks_cut_off(raw, judge_completion_tokens, judge_max_tokens)
             else ""
+        )
+        reason = (
+            str(exc)
+            if isinstance(exc, _ScoreError)
+            else 'judge reply has no usable {"reasoning", "score"} JSON'
+            f" ({judge_completion_tokens} completion tokens){hint}"
         )
         return {
             "status": "judge_error",
@@ -567,14 +632,10 @@ def evaluate_llm_judge(
             "judge_cost": judge_cost,
             "raw_response": raw,
             "from_cache": from_cache,
-            "error": (
-                'judge reply has no usable {"reasoning", "score"} JSON'
-                f" ({judge_completion_tokens} completion tokens){hint};"
-                f' it ends: "{_tail(raw)}"'
-            ),
+            "error": f'{reason}; it ends: "{_tail(raw)}"',
         }
 
-    score = max(1, min(5, score))
+    score = max(1, min(5, score))  # a whole score out of range: the nearest end
     normalized = (score - 1) / 4  # 1-5 → 0.0-1.0
     passed = normalized >= threshold
     return {

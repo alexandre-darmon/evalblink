@@ -442,8 +442,13 @@ def _tls_failure():
     return exc
 
 
+def _no_ca_env(monkeypatch):
+    for name in ("REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def test_connect_hints(monkeypatch):
-    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+    _no_ca_env(monkeypatch)
     hint = openrouter.connect_hint(_tls_failure(), _endpoint())
     assert "TLS certificate is not trusted" in hint
     assert "providers.custom.ca_bundle" in hint and "REQUESTS_CA_BUNDLE" not in hint
@@ -483,6 +488,28 @@ def test_connect_hints(monkeypatch):
     assert "Start it: ollama serve" in openrouter.connect_hint(
         refused, providers.resolve("ollama:m")
     )
+
+
+@pytest.mark.parametrize("env", ["SSL_CERT_FILE", "SSL_CERT_DIR"])
+def test_the_tls_hint_names_the_ca_variable_that_replaces_the_public_cas(
+    monkeypatch, env
+):
+    # httpx trusts only SSL_CERT_FILE (or SSL_CERT_DIR) when it is set: a public
+    # gateway then fails, and a ca_bundle is not the first thing to check.
+    _no_ca_env(monkeypatch)
+    monkeypatch.setenv(env, "/secret/corp-ca.pem")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", "/etc/other.pem")
+    hint = openrouter.connect_hint(_tls_failure(), _endpoint())
+    assert hint == (
+        f"the server's TLS certificate isn't signed by a CA in {env}, which"
+        f" replaces the usual public CAs. Check that {env} holds the gateway's"
+        " CA, or unset it, or set providers.custom.ca_bundle (a PEM file, or"
+        " `ca_bundle: system`), which this server then uses instead"
+    )
+    assert "/secret" not in hint  # the variable's name, never its value
+    # A ca_bundle of its own replaces the variable: that hint is unchanged.
+    with_ca = providers.resolve("custom:m", _gateway(ca_bundle="ca.pem"))
+    assert env not in openrouter.connect_hint(_tls_failure(), with_ca)
 
 
 def test_a_tls_failure_in_a_call_names_the_fix(client_factory, store, monkeypatch):
@@ -1077,7 +1104,8 @@ def _cert_error(code, text):
     return exc
 
 
-def test_each_certificate_failure_gets_its_own_hint():
+def test_each_certificate_failure_gets_its_own_hint(monkeypatch):
+    _no_ca_env(monkeypatch)
     plain, with_ca = (
         _endpoint(),
         providers.resolve("custom:m", _gateway(ca_bundle="ca.pem")),
@@ -1161,6 +1189,28 @@ def test_an_unparsable_proxy_stops_without_quoting_it(monkeypatch, capsys):
     with pytest.raises(SystemExit) as stop:
         main.main()
     assert "percent-encode" in str(stop.value.code) and "PX" not in str(stop.value.code)
+
+
+@pytest.mark.parametrize("pem", [None, "not a certificate\n"])
+def test_an_unusable_ssl_cert_file_stops_without_quoting_it(monkeypatch, tmp_path, pem):
+    path = tmp_path / "CERTSEKRET.pem"
+    if pem is not None:
+        path.write_text(pem)
+    _no_ca_env(monkeypatch)
+    monkeypatch.setenv("SSL_CERT_FILE", str(path))
+    with pytest.raises(openrouter.ClientSetupError) as exc:
+        openrouter.make_client()
+    assert str(exc.value) == (
+        "SSL_CERT_FILE doesn't name a readable PEM CA file: fix it or unset it"
+    )
+    assert exc.value.__cause__ is None
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
+    monkeypatch.setattr(main, "load_config", lambda p: _config())
+    monkeypatch.setattr(main.sys, "argv", ["evalblink", "run", "bench.yaml"])
+    with pytest.raises(SystemExit) as stop:
+        main.main()
+    assert "SSL_CERT_FILE doesn't name" in str(stop.value.code)
+    assert "CERTSEKRET" not in str(stop.value.code)
 
 
 def test_a_token_in_the_path_shows_as_its_variable(monkeypatch):
