@@ -577,7 +577,7 @@ def openrouter_request(
     providers_config: dict | None = None,
     params: dict | None = None,
 ) -> dict:
-    """Call the model's server (or the cache) and return ``{response, *_tokens, cost, latency_s}``.
+    """Call the model's server (or the cache) and return ``{response, *_tokens, cost, latency_s, finish_reason}``.
 
     ``model`` is an OpenRouter id, or a local one (``ollama:llama3.2``) served
     by a provider from ``providers.BUILTIN`` or the config's ``providers:``
@@ -646,6 +646,7 @@ def openrouter_request(
                 **{k: cached[k] for k in _RESULT_KEYS},
                 "response": clean_text(cached["response"]),
                 "latency_s": _latency(latency),
+                "finish_reason": _finish(cached.get("finish_reason")),
                 "from_cache": True,
             }
 
@@ -769,6 +770,7 @@ def openrouter_request(
             "completion_tokens": _usage_value(usage, "completion_tokens", endpoint),
             "cost": _usage_value(usage, "cost", endpoint),
             "latency_s": round(latency, 3),
+            "finish_reason": _finish(full["choices"][0].get("finish_reason")),
         }
     except (KeyError, IndexError, TypeError, AttributeError) as exc:
         raise RuntimeError(
@@ -790,6 +792,12 @@ def openrouter_request(
     if use_cache:
         _cache_set(key, request_result)
     return {**request_result, "from_cache": False}
+
+
+def _finish(value) -> str | None:
+    """The reply's ``finish_reason`` (``"length"`` when cut at ``max_tokens``),
+    or ``None`` when the server gives none or an older cache entry lacks it."""
+    return value if isinstance(value, str) and value else None
 
 
 def _latency(value) -> float | None:

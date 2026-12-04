@@ -1012,6 +1012,35 @@ def test_judge_reply_that_used_its_whole_budget_must_end_with_its_verdict(
     assert result["status"] in ("success", "fail")
 
 
+def test_judge_reply_the_server_says_ran_out_must_end_with_its_verdict(
+    disable_cache, client_factory, completion
+):
+    # finish_reason "length" is exact: a cut reply far under 90 % of the
+    # budget (reasoning tokens counted apart, a provider's own cap) is caught.
+    draft = 'R\nDraft: {"reasoning": "partly right", "score": 2}\nOn reflection the'
+    params = {**JUDGE_PARAMS, "judge_max_tokens": 1000}
+    client = client_factory(
+        completion(draft, completion_tokens=100, finish_reason="length")
+    )
+    result = evaluate_llm_judge(client, params, "answer", "task", "criteria")
+    assert result["status"] == "judge_error"
+    assert result["score_raw"] is None
+    assert "it looks cut off, so raise evaluation.judge_max_tokens" in result["error"]
+    # A verdict that ends the reply is read even when the server cut it there.
+    verdict = 'R\n{"reasoning": "fine", "score": 4}'
+    client = client_factory(
+        completion(verdict, completion_tokens=100, finish_reason="length")
+    )
+    result = evaluate_llm_judge(client, params, "answer", "task", "criteria")
+    assert result["score_raw"] == 4
+    # "stop" is no cut-off sign: the 90 % rule alone applies.
+    client = client_factory(
+        completion(draft, completion_tokens=100, finish_reason="stop")
+    )
+    result = evaluate_llm_judge(client, params, "answer", "task", "criteria")
+    assert result["score_raw"] == 2
+
+
 @pytest.mark.parametrize(
     "reply",
     [

@@ -330,9 +330,16 @@ def _judge_verdict(raw, spent=False):
     return verdict
 
 
-def _spent(completion_tokens, budget) -> bool:
-    """Whether a reply used (nearly) all of its token budget: some providers
-    report a reply cut at ``max_tokens`` a few tokens short of it."""
+_CUT_REASONS = {"length", "max_tokens"}
+
+
+def _spent(completion_tokens, budget, finish_reason=None) -> bool:
+    """Whether a reply ran out of its token budget: the server says so
+    (``finish_reason`` ``length``), or it used 90 % of ``budget`` or more —
+    an older cache entry has no finish reason, and some providers report a
+    reply cut at ``max_tokens`` a few tokens short of it."""
+    if finish_reason in _CUT_REASONS:
+        return True
     return (
         is_number(completion_tokens)
         and is_number(budget)
@@ -340,11 +347,11 @@ def _spent(completion_tokens, budget) -> bool:
     )
 
 
-def _looks_cut_off(raw, completion_tokens, budget) -> bool:
+def _looks_cut_off(raw, completion_tokens, budget, finish_reason=None) -> bool:
     """Whether an unusable judge reply probably ran out of its token budget.
 
-    The reply's finish reason isn't kept, so this goes by what is visible: the
-    reply used nearly all of ``budget`` (reasoning tokens count too), or it
+    The server said it ran out (``finish_reason``), the reply used nearly all
+    of ``budget`` (reasoning tokens count too, see :func:`_spent`), or it
     ends inside a JSON object or a markdown fence. As in :func:`_judge_verdict`,
     only the text after the last complete object counts, plus that object's
     own fence if it is never closed, and the object that holds it, if it is
@@ -352,7 +359,7 @@ def _looks_cut_off(raw, completion_tokens, budget) -> bool:
     or its fences don't balance, or when it ends as in :data:`_CUT_END`
     (``Final verdict: ```json``).
     """
-    if _spent(completion_tokens, budget):
+    if _spent(completion_tokens, budget, finish_reason):
         return True
     value, _, cut, _ = _last_object(raw)
     if value is None:
@@ -763,9 +770,10 @@ def evaluate_llm_judge(
     judge_prompt_tokens = judge_response["prompt_tokens"]
     judge_completion_tokens = judge_response["completion_tokens"]
     judge_cost = judge_response["cost"]
-    # A reply that used (nearly) its whole budget was cut off (the finish
-    # reason isn't kept): it must end with its verdict.
-    spent = _spent(judge_completion_tokens, judge_max_tokens)
+    # A reply that ran out of its budget was cut off: it must end with its
+    # verdict.
+    finish_reason = judge_response.get("finish_reason")
+    spent = _spent(judge_completion_tokens, judge_max_tokens, finish_reason)
     try:
         parsed = _judge_verdict(raw, spent)
         score = _judge_score(parsed["score"])
@@ -776,7 +784,9 @@ def evaluate_llm_judge(
         hint = (
             "; it looks cut off, so raise evaluation.judge_max_tokens"
             f" (now {judge_max_tokens})"
-            if _looks_cut_off(raw, judge_completion_tokens, judge_max_tokens)
+            if _looks_cut_off(
+                raw, judge_completion_tokens, judge_max_tokens, finish_reason
+            )
             else ""
         )
         reason = (

@@ -378,6 +378,7 @@ def test_invalid_cache_entry_is_a_miss_and_refetched(
     client = client_factory(completion("fresh"))
     result = openrouter_request(client, "p", "m")
     assert result.pop("latency_s") >= 0
+    result.pop("finish_reason")
     assert result == {
         "response": "fresh",
         "prompt_tokens": 10,
@@ -934,3 +935,31 @@ def test_a_connection_failure_is_left_as_it_was(client_factory, monkeypatch):
             use_cache=False,
         )
     assert str(exc.value).endswith("is it running? Start it: ollama serve")
+
+
+@pytest.mark.parametrize(
+    "finish, kept", [("length", "length"), ("stop", "stop"), (None, None), (7, None)]
+)
+def test_finish_reason_is_returned_and_cached(
+    monkeypatch, tmp_path, client_factory, completion, finish, kept
+):
+    monkeypatch.setattr(openrouter.cache, "CACHE_DIR", str(tmp_path))
+    body = completion("fresh")
+    if finish is not None:
+        body["choices"][0]["finish_reason"] = finish
+    client = client_factory(body)
+    assert openrouter_request(client, "p", "m")["finish_reason"] == kept
+    hit = openrouter_request(client_factory([]), "p", "m")
+    assert hit["from_cache"] is True
+    assert hit["finish_reason"] == kept
+
+
+def test_a_cache_entry_without_finish_reason_still_hits(
+    monkeypatch, tmp_path, client_factory
+):
+    monkeypatch.setattr(openrouter.cache, "CACHE_DIR", str(tmp_path))
+    entry = {"response": "x", "prompt_tokens": 1, "completion_tokens": 1, "cost": 0}
+    (tmp_path / f"{_key()}.json").write_text(json.dumps(entry))
+    hit = openrouter_request(client_factory([]), "p", "m")
+    assert hit["from_cache"] is True
+    assert hit["finish_reason"] is None
