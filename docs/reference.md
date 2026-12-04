@@ -5,6 +5,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 ## Contents
 
 - [Configuration reference](#configuration-reference)
+- [Choosing models and a judge](#choosing-models-and-a-judge)
 - [Test cases from a CSV or JSONL file](#test-cases-from-a-csv-or-jsonl-file)
 - [Evaluation modes](#evaluation-modes)
 - [Local and self-hosted models](#local-and-self-hosted-models)
@@ -17,7 +18,9 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 - [Caching](#caching)
 - [Results and history](#results-and-history)
 - [CI/CD integration](#cicd-integration)
+- [Limitations](#limitations)
 - [CLI details](#cli-details)
+  - [Run filters](#run-filters)
 
 ## Configuration reference
 
@@ -565,6 +568,8 @@ Changed combos are listed first. Scores leave out pipeline-error cases, so when 
 
 `report` and `compare` exit with a one-line message when a results file is missing, unreadable, not JSON, or not shaped like a run record (it needs string `benchmark` and `timestamp` fields and a well-formed `results` list). `history` lists every readable run and prints `⚠  Skipping <reason>` for each file it can't use. `report` and `history` recompute the insights from `results`, so the `pipeline error(s) excluded from scoring` line and the history **Errors** column show the run total, matching the warning at the end of the run.
 
+`evalblink history` lists the runs in `results/`, newest first, one row each: **Run ID**, **Benchmark**, **Timestamp**, **Best Score** (the highest combo score; `—` when nothing was scored), **Total Cost** and **Errors**. **Total Cost** is the only place the run total appears: the results table and the Markdown report give each combo's cost (judge calls included) with no total line, and in the JSON it is the sum of `results[].total_cost`. A reply served from the cache counts at the cost recorded when it was first fetched, so the total is what the run costs without the cache, not what you paid this time.
+
 ## CI/CD integration
 
 ### GitHub Action
@@ -603,6 +608,21 @@ jobs:
 
 Outputs: `json` and `markdown`, the paths of the run record and report (empty on a dry run).
 
+**Budget check.** A live run never reads `max_cost_usd`; only `--dry-run` does. To stop the job before any paid call, put a dry-run step before the live one: it exits 1 when the estimate exceeds `max_cost_usd` or a model isn't in the OpenRouter catalog, and needs no key.
+
+```yaml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: alexandre-darmon/evalblink@v0.2.0   # estimate only
+        with:
+          config: benchmarks/my-benchmark.yaml
+          args: --dry-run
+      - uses: alexandre-darmon/evalblink@v0.2.0   # the live run
+        with:
+          config: benchmarks/my-benchmark.yaml
+          openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
+```
+
 ### Exit codes
 
 `evalblink run` exits `0` (pass) or `1` (fail), so it also works as a plain step:
@@ -630,11 +650,52 @@ Outputs: `json` and `markdown`, the paths of the run record and report (empty on
 
 The regression check compares pass rates point for point; `compare` also marks the changes that are within noise (see [Statistics](#statistics-intervals-noise-and-repeats)), which tells you whether a failed check is worth a second look or a re-run with more cases.
 
+**Choosing `POINTS` (the Action's `max-drop`).** One case is worth 100 / (test cases × `repeats`) points of a combo's pass rate: 2.5 points with 40 test cases, 10 with 10. The check fails on a drop of *more than* `POINTS`, so with the default `2` and 40 cases a single case that flips fails the job. To tolerate one flipped case, set it a little above one case's worth (`3` for 40 cases); keep it below to fail on any flip.
+
+**Flaky models.** Unscored cases count as failures in the regression check, and it looks at every shared combo. A rate-limited free model that hits more API errors than in the baseline run can therefore fail it even when nothing else changed. The `quality_threshold` gate looks only at the best combo (or the `gate` one), so another model's errors don't fail it. In CI, run only the models you rely on (`args: -m openai/gpt-4o-mini`, and make the baseline with the same filters), or use paid models there.
+
+**Keeping the baseline.** After a run you're happy with, copy its record into the repo and commit it: `cp results/<run>.json benchmarks/baseline.json`. Refresh it the same way when the test cases, models, benchmark `name` or `args` filters change: combos it doesn't share with the run aren't checked, and when none can be compared the check fails. Keep `results/` and `.evalblink_cache/` out of git (list both in `.gitignore`); only the baseline needs committing.
+
+## Limitations
+
+What evalblink doesn't do today (some of it is on the [roadmap](https://github.com/alexandre-darmon/evalblink#roadmap)):
+
+- **One turn per prompt.** Each call sends an optional `system` message and one user message rendered from `template`: no multi-turn conversations and no few-shot message lists (put examples in the template text).
+- **Text only.** Messages are plain text: no images, audio or files in a prompt.
+- **No tool or function calling, no streaming.** Only the reply's text content is scored; a reply with no text (such as a tool call) is an `api_error`. `extra_body` can't set `stream`.
+- **OpenAI-compatible chat completions APIs only.** Every call goes to `/chat/completions` on OpenRouter or a server you declare. A provider's native API (Anthropic Messages, Gemini) is reached through OpenRouter or a gateway that speaks the OpenAI format.
+- **One `inference:` block for every model.** No per-model `temperature`, `max_tokens` or other settings.
+- **One judge per benchmark, with a fixed prompt.** `evaluation.judge_model` grades every `llm_judge` case; you write each case's `criteria` (and optional `reference`), not the judge prompt. No pairwise (A vs B) judging.
+- **It calls models, not your application.** A RAG pipeline or an agent can't be the thing under test.
+
 ## CLI details
 
-**API key.** `OPENROUTER_API_KEY` comes from the environment or a `.env` file read from the directory you run `evalblink` in (or the nearest parent that has one), never from the installed package's directory. `evalblink run` exits 1 with a clear message, before any API call, if it is unset, empty or whitespace-only — unless every model it calls is local (`ollama:…`), which needs none. A key with a non-ASCII character (a pasted `…` or curly quote) can't be sent in an HTTP header: every call fails with a clear `api_error` (and `models` / `--dry-run` / `init` say so in one line). Save `.env` as UTF-8 (a BOM is fine); a file in another encoding is ignored with a warning. `evalblink validate` and `evalblink run --dry-run` need no API key and make no completion calls (`--dry-run` only fetches the public model catalog).
+**API key.** `OPENROUTER_API_KEY` comes from the environment or a `.env` file read from the directory you run `evalblink` in (or the nearest parent that has one), never from the installed package's directory. A variable already set in the environment wins over the same one in `.env`, for every variable it holds (`CUSTOM_API_KEY` too): `OPENROUTER_API_KEY=… evalblink run` overrides the file. `evalblink run` exits 1 with a clear message, before any API call, if it is unset, empty or whitespace-only — unless every model it calls is local (`ollama:…`), which needs none. A key with a non-ASCII character (a pasted `…` or curly quote) can't be sent in an HTTP header: every call fails with a clear `api_error` (and `models` / `--dry-run` / `init` say so in one line). Save `.env` as UTF-8 (a BOM is fine); a file in another encoding is ignored with a warning. `evalblink validate` and `evalblink run --dry-run` need no API key and make no completion calls (`--dry-run` only fetches the public model catalog).
 
 `evalblink run` and `evalblink validate` with no path use the only YAML in `benchmarks/` (what `init` writes) and print `Using <path>` to stderr. With several YAMLs there, they use `benchmarks/exact_match_classification.yaml` when it exists (as in this repo) and otherwise exit with the list to pick from; with none, they suggest `evalblink init`.
 
+`evalblink --version` prints the installed version, and `evalblink <command> -h` lists a command's options. Short flags: `run -v` (`--verbose`), `-m` (`--model`), `-p` (`--prompt`), `-t` (`--tag`), `-n` (`--limit`); `compare -d` (`--detailed`); `init -y` and `cache clear -y` (`--yes`).
+
 - `models --min-context` takes values like `100k`, `8K` or `131072`; anything else is an argparse usage error (exit 2). A catalog price that is negative or non-numeric (OpenRouter quotes `-1` for its `openrouter/*` routers) is unknown: `models` shows it as `?` and `--free` leaves it out.
 - `init` asks three questions: a name, the evaluation mode (`exact_match` or `llm_judge`) and the models to compare, comma-separated. Press Enter at each for the defaults. It then writes a complete, commented starter: an example prompt and example test cases, `temperature: 0`, `max_tokens: 1024` (headroom for free reasoning models), `concurrency: 2` (free models rate-limit bursts) and, for `llm_judge`, the free judge `nvidia/nemotron-3-ultra-550b-a55b:free`. The file validates and runs as-is; replace the example test cases with your own in your editor. The default model is the free `liquid/lfm-3-1.7b:free` (or the first free catalog model if OpenRouter has retired it). While you choose, it lists up to five free text models from the catalog (text in, text-only out; audio and image generators are left out) and a small paid option without free-tier rate limits, `openai/gpt-oss-20b`, with its price. That option is never preselected. Models absent from the catalog get a warning, and an empty name or model list is asked again. `init` carries on without suggestions when the catalog can't be fetched. The output file is the optional path argument, or `benchmarks/<slug>.yaml`, relative to the directory you run `init` in (never the install directory); `init` prints its absolute path when done (`benchmarks/benchmark.yaml` for a name with no letters or digits); an existing file is only overwritten after you confirm. `init --yes` asks nothing and writes the `exact_match` starter with the default model, refusing to overwrite an existing file. Before writing, `init` runs `validate` on the result and exits 1 without writing if there are errors.
+
+### Run filters
+
+`evalblink run` can run a slice of a benchmark without editing it. The whole config is validated first, so a filter never hides a mistake elsewhere.
+
+| Flag | Keeps | Repeatable |
+|---|---|---|
+| `-m`, `--model ID` | that model, written as in `models` | yes |
+| `-p`, `--prompt ID` | that prompt id | yes |
+| `-t`, `--tag TAG` | test cases with that tag; given several times, cases with any of them | yes |
+| `-n`, `--limit N` | the first N test cases, in config (or file) order, after `--tag` | no |
+
+```bash
+evalblink run my_benchmark.yaml -m openai/gpt-4o-mini -p v2
+evalblink run my_benchmark.yaml -t edge_case -t non_english -n 5
+```
+
+- A filtered run prints `Filtered: 1 model(s) × 1 prompt(s) × 4 case(s)` to stderr, and `--dry-run` estimates only the slice.
+- An unknown name exits 1 with the available ones: `No model 'openai/gpt-4o-mni' in the config. Available: openai/gpt-4o-mini, anthropic/claude-sonnet-4.6, mistralai/mistral-small-2603`. A tag no case has exits 1 too (`No test case has tag 'smoke'.`), and `--limit` must be 1 or more (a usage error, exit 2).
+- A `gate` whose model or prompt is filtered out is dropped for that run, with `Note: gate ignored — its combo is filtered out.`; the `quality_threshold` gate then looks at the best combo of the slice.
+- The filters are saved in the JSON record as `filters` (for example `{"tag": ["edge_case"], "limit": 5}`; `null` without filters). `evalblink compare` with no run named pairs the latest run with the latest earlier run of the same benchmark and filters, and `compare <baseline> --fail-on-regression` fails when the latest run's filters differ from the baseline's (see [Exit codes](#exit-codes)).
