@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from decimal import Decimal
 
 from rich.cells import cell_len
 from rich.console import Console
@@ -254,13 +255,15 @@ def _write_markdown(data) -> str:
         ]
         for tc in run["test_cases"]:
             if tc["match_score"] is None:
-                score = ERROR_LABELS.get(tc.get("status"), "error")
+                # Unscored: the Score column says why; "False" would read as a fail.
+                match, score = "—", ERROR_LABELS.get(tc.get("status"), "error")
             else:
+                match = _text(tc.get("match_result"))
                 score = f"{tc['match_score']:.4f}"
             latency = tc.get("latency_s")
             lines.append(
                 f"| {analysis.case_label(tc)} | {_text(tc.get('evaluation'))} |"
-                f" {_text(tc.get('match_result'))} | {score} |"
+                f" {match} | {score} |"
                 f" {fmt_usd(tc['total_cost'])} |"
                 f" {_fmt_seconds(latency if isinstance(latency, (int, float)) else None)} |"
             )
@@ -592,8 +595,8 @@ def render_estimate(est, console: Console | None = None) -> None:
     if any(row["est_judge_cost"] is None for row in est["rows"]):
         console.print("Judge cost (llm_judge cases): unknown (the judge has no price)")
     elif est["judge_cost"]:
-        console.print(f"Judge cost (llm_judge cases): ${est['judge_cost']:.6f}")
-    console.print(f"Estimated total cost: ${est['total_cost']:.6f}", style="bold")
+        console.print(f"Judge cost (llm_judge cases): {fmt_usd(est['judge_cost'])}")
+    console.print(f"Estimated total cost: {fmt_usd(est['total_cost'])}", style="bold")
     if unpriced:
         console.print(
             f"The total leaves out {', '.join(unpriced)}: no price, cost unknown.",
@@ -636,23 +639,22 @@ def render_estimate(est, console: Console | None = None) -> None:
 
     budget = est["max_cost_usd"]
     if budget is not None:
+        total, budget = fmt_usd(est["total_cost"]), _fmt_budget(budget)
         if est["over_budget"]:
             console.print(
-                f"✗ Over budget: estimate ${est['total_cost']:.6f} exceeds "
-                f"max_cost_usd ${budget:.6f}.",
+                f"✗ Over budget: estimate {total} exceeds max_cost_usd {budget}.",
                 style="red",
             )
         elif unpriced:
             # The unpriced models could cost anything: no clean bill of health.
             console.print(
                 f"Within budget without the unpriced models: estimate"
-                f" ${est['total_cost']:.6f} ≤ max_cost_usd ${budget:.6f}.",
+                f" {total} ≤ max_cost_usd {budget}.",
                 style="yellow",
             )
         else:
             console.print(
-                f"✓ Within budget: estimate ${est['total_cost']:.6f} ≤ "
-                f"max_cost_usd ${budget:.6f}.",
+                f"✓ Within budget: estimate {total} ≤ max_cost_usd {budget}.",
                 style="green",
             )
 
@@ -666,10 +668,19 @@ def _fmt_est_cost(row) -> str:
     """
     cost, judge_cost = row["est_cost"], row["est_judge_cost"]
     if cost is None:
-        return f"? + judge ${judge_cost:.6f}" if judge_cost else "unknown"
+        return f"? + judge {fmt_usd(judge_cost)}" if judge_cost else "unknown"
     if judge_cost is None:
-        return f"${cost:.6f} + judge ?"
-    return f"${cost + judge_cost:.6f}"
+        return f"{fmt_usd(cost)} + judge ?"
+    return fmt_usd(cost + judge_cost)
+
+
+def _fmt_budget(value) -> str:
+    """``max_cost_usd`` as written: ``$10.000000``, but ``$0.0000004`` rather
+    than a rounded ``$0.000000``."""
+    text = f"{value:.6f}"
+    if float(text) != value:
+        text = format(Decimal(repr(float(value))), "f")
+    return f"${text}"
 
 
 def _unpriced(est) -> list:

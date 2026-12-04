@@ -809,16 +809,31 @@ def test_text_checks_reject_a_bad_expected_output(evaluation, expected, message)
     assert any(message in e for e in errors), errors
 
 
-@pytest.mark.parametrize("pattern", ["bill\n", "^bill$\n", "bill \t", "\\bbill\n\n"])
-def test_a_regex_ending_in_whitespace_is_warned_about(pattern):
+@pytest.mark.parametrize(
+    "pattern", ["bill\n", "^bill$\n", "bill \t\n", "\\bbill\n\n", "bill\r\n"]
+)
+def test_a_regex_ending_in_a_newline_is_warned_about(pattern):
     # A YAML `|` / `>` block keeps its final newline: the pattern, used as
     # written, then needs it in the reply, whose own end is stripped.
     errors, warnings = validate(_text_check_config("regex", pattern))
     assert errors == []
     [warning] = warnings
-    assert "regex expected_output ends with whitespace" in warning
-    assert "whitespace must be in the reply" in warning
-    assert "write |- or >-, or quote the pattern" in warning
+    assert "regex expected_output ends with a newline" in warning
+    assert "the reply must hold that newline" in warning
+    assert "write |- or >- to drop it" in warning
+    assert "quote" not in warning
+
+
+@pytest.mark.parametrize(
+    "pattern, reply",
+    [("Total: ", "Total: 42"), ("Total:\\ ", "Total: 42"), ("bill\t", "bill\tx")],
+)
+def test_a_regex_ending_in_a_space_is_not_warned_about(pattern, reply):
+    # Only quoting gives a pattern a trailing space or tab: it is meant.
+    errors, warnings = validate(_text_check_config("regex", pattern))
+    assert errors == []
+    assert warnings == []
+    assert regex(reply, pattern)
 
 
 @pytest.mark.parametrize(
