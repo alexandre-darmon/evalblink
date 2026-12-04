@@ -2056,6 +2056,72 @@ def test_a_kept_baseline_not_in_results_is_compared_whatever_its_timestamp(
     assert "REGRESSION: a/b / v1 pass rate -50.0 points" in capsys.readouterr().out
 
 
+def test_a_rename_after_a_baseline_from_results_fails_the_regression_check(
+    monkeypatch, tmp_path, capsys
+):
+    # Older runs of the baseline's benchmark don't hide that the run made
+    # after it is of another benchmark.
+    monkeypatch.chdir(tmp_path)
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_a", "A", 9, 0),
+        ("2026-01-02_000000_a", "A", 9, 0),  # copied as the baseline
+        ("2026-01-03_000000_a2", "A2", 9, 0),  # the config, renamed
+    )
+    (tmp_path / "benchmarks").mkdir()
+    baseline = tmp_path / "benchmarks" / "baseline.json"
+    baseline.write_text((tmp_path / "results" / "2026-01-02_000000_a.json").read_text())
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 1
+    assert " ".join(capsys.readouterr().out.split()) == (
+        "FAIL: no regression check possible. No run of 'A' in results/: the latest"
+        " runs are of other benchmarks ('A2'). Renamed the benchmark? Refresh the"
+        " baseline."
+    )
+
+
+def test_only_older_runs_of_other_benchmarks_leave_nothing_to_check(
+    monkeypatch, tmp_path, capsys
+):
+    # Right after `cp`: no run since the baseline, so no rename to report.
+    monkeypatch.chdir(tmp_path)
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_x", "X", 9, 0),
+        ("2026-01-02_000000_a", "A", 9, 0),  # copied as the baseline
+    )
+    (tmp_path / "benchmarks").mkdir()
+    baseline = tmp_path / "benchmarks" / "baseline.json"
+    baseline.write_text((tmp_path / "results" / "2026-01-02_000000_a.json").read_text())
+    message = "No run of 'A' in results/ newer than the baseline to compare with."
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 0
+    assert capsys.readouterr().out.strip() == f"{message} Nothing to check."
+    assert _run_cli(["compare", str(baseline)]) == message
+
+
+def test_a_baseline_without_run_id_is_not_any_run_without_one(
+    monkeypatch, tmp_path, capsys
+):
+    # run_id is optional: two records missing it are not the same run.
+    monkeypatch.chdir(tmp_path)
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 10, 0),
+        ("2026-01-02_000000_b", "B", 5, 0),
+    )
+    newest = tmp_path / "results" / "2026-01-02_000000_b.json"
+    record = json.loads(newest.read_text())
+    del record["run_id"]
+    newest.write_text(json.dumps(record))
+    baseline = tmp_path / "baseline.json"
+    record = json.loads((tmp_path / "results" / "2026-01-01_000000_b.json").read_text())
+    del record["run_id"]
+    baseline.write_text(json.dumps(record))
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 1
+    captured = capsys.readouterr()
+    assert "baseline.json → results/2026-01-02_000000_b.json" in captured.err
+    assert "REGRESSION: a/b / v1 pass rate -50.0 points" in captured.out
+
+
 def test_benchmark_names_are_listed_once_newest_first_and_capped():
     runs = [(None, {"benchmark": b}) for b in ("C", "D", "C", "E", "F")]
     assert main._benchmark_names(runs) == "'C', 'D', 'E', …"

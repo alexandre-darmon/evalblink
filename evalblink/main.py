@@ -201,7 +201,8 @@ def _check_local_servers(config, called, console):
 
     Each server is asked once for its model list (``GET /models``); a server
     that doesn't list models is trusted. Ollama's ``llama3.2`` matches its
-    listed ``llama3.2:latest``.
+    listed ``llama3.2:latest``, in any case (Ollama resolves names that way);
+    another server's name listed only in another case gets "Did you mean".
     """
     servers: dict = {}
     for model in called:
@@ -493,17 +494,28 @@ def cmd_compare(args):
             path_a = _record_path(args.file_a)
             record_a = _load(path_a)
             # Not the baseline itself, even when it is a copy of a results file.
+            run_id = record_a.get("run_id")
             own = [
                 os.path.abspath(path) == os.path.abspath(path_a)
-                or record.get("run_id") == record_a.get("run_id")
+                or (run_id is not None and record.get("run_id") == run_id)
                 for path, record in runs
             ]
-            pool = [pr for pr, is_own in zip(runs, own) if not is_own]
             # Nor a run older than it: when its run is in results/, only the
             # runs listed before it (newest first) were made after it. Not by
             # timestamp alone: it is local time, so a CI run can read earlier
             # than a baseline made on a laptop east of UTC.
-            later = {path for path, _ in runs[: own.index(True) if any(own) else None]}
+            pool = runs[: own.index(True) if any(own) else None]
+            if not pool and len(runs) > sum(own):
+                # Runs there are, none made after the baseline: never compare
+                # back (nor call a run of another benchmark a rename).
+                message = (
+                    f"No run of {record_a.get('benchmark')!r} in {RESULTS_DIR}/"
+                    " newer than the baseline to compare with."
+                )
+                if args.fail_on_regression is not None:
+                    print(f"{message} Nothing to check.")
+                    sys.exit(0)
+                sys.exit(message)
         else:
             if not runs:
                 sys.exit(f"No run records in {RESULTS_DIR}/ — run a benchmark first.")
@@ -516,18 +528,6 @@ def cmd_compare(args):
             others = others[1:]  # the first one is the latest run itself
             same = [pr for pr in others if pr[1].get("filters") == key.get("filters")]
             others = same or others
-        elif others:
-            newer = [pr for pr in others if pr[0] in later]
-            if not newer:  # the baseline is the latest run: never compare back
-                message = (
-                    f"No run of {what} in {RESULTS_DIR}/ newer than the baseline"
-                    " to compare with."
-                )
-                if args.fail_on_regression is not None:
-                    print(f"{message} Nothing to check.")
-                    sys.exit(0)
-                sys.exit(message)
-            others = newer
         if not others:
             message = f"No other run of {what} in {RESULTS_DIR}/ to compare with."
             if args.fail_on_regression is not None:
