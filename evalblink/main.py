@@ -707,7 +707,7 @@ def cmd_history(args):
             r["benchmark"],
             r["timestamp"],
             score,
-            f"${r['total_cost']:.6f}",
+            reporter.fmt_usd(r["total_cost"]),
             str(r["errors"]) if r["errors"] else "—",
         )
     console.print(table)

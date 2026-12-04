@@ -275,6 +275,34 @@ def test_history_shows_runs(monkeypatch, tmp_path, capsys):
     assert "Test Bench" in out and "90.0%" in out and "$0.010000" in out
 
 
+def test_history_shows_a_tiny_cost_as_paid(monkeypatch, tmp_path, capsys):
+    combo = {
+        "model": "m",
+        "prompt_id": "p",
+        "score": 90.0,
+        "success": 9,
+        "total": 10,
+        "total_prompt_tokens": 1,
+        "total_completion_tokens": 1,
+        "total_cost": 2e-7,
+        "test_cases": [],
+    }
+    record = {
+        "run_id": "2026-01-01_test",
+        "benchmark": "Test Bench",
+        "timestamp": "2026-01-01_120000",
+        "results": [combo],
+    }
+    (tmp_path / "run.json").write_text(json.dumps(record))
+    monkeypatch.setattr(main, "RESULTS_DIR", str(tmp_path))
+    monkeypatch.setattr(main.sys, "argv", ["evalblink", "history"])
+    with pytest.raises(SystemExit) as exc:
+        main.main()
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "<$0.000001" in out and "$0.000000" not in out
+
+
 def test_history_skips_invalid_json(monkeypatch, tmp_path):
     (tmp_path / "bad.json").write_text("not valid json {{")
     monkeypatch.setattr(main, "RESULTS_DIR", str(tmp_path))

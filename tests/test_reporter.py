@@ -345,18 +345,46 @@ def test_a_combo_with_nothing_scored_shows_no_score(tmp_path, monkeypatch, score
     assert json.loads(Path(out["json"]).read_text())["results"][1]["score"] == score
 
 
-@pytest.mark.parametrize("cost, text", [(1e-7, "<$0.000001"), (-0.0, "$0.0000")])
+@pytest.mark.parametrize(
+    "cost, text, column",
+    [(1e-7, "<$0.000001", "<$0.000001"), (-0.0, "$0.0000", "$0.000000")],
+)
 def test_best_value_line_shows_a_tiny_cost_as_paid(
-    tmp_path, monkeypatch, capsys, cost, text
+    tmp_path, monkeypatch, capsys, cost, text, column
 ):
     monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
     [combo] = _results()
-    out = write({"name": "Tiny"}, [{**combo, "total_cost": cost}], "ts")
+    cases = [{**tc, "total_cost": cost} for tc in combo["test_cases"]]
+    combo = {**combo, "total_cost": cost, "test_cases": cases}
+    out = write({"name": "Tiny"}, [combo], "ts")
     md = Path(out["markdown"]).read_text()
     assert f"- **Best value:** m/cheap / v1 (50.0% · {text})" in md
-    assert (
-        f"Best value   : m/cheap / v1 (50.0% · {text}/run)" in capsys.readouterr().out
-    )
+    printed = capsys.readouterr().out
+    assert f"Best value   : m/cheap / v1 (50.0% · {text}/run)" in printed
+    # The results table, the Markdown summary and per-case rows agree with it.
+    [row] = [line for line in printed.splitlines() if "m/cheap" in line and "│" in line]
+    assert f" {column} " in row
+    assert f"| 10 | 5 | {column} |" in md
+    assert f"| exact_match | True | 1.0000 | {column} |" in md
+
+
+@pytest.mark.parametrize(
+    "cost, text",
+    [
+        (0, "$0.000000"),
+        (0.0, "$0.000000"),
+        (-0.0, "$0.000000"),
+        (1e-7, "<$0.000001"),
+        (4.99e-7, "<$0.000001"),
+        (5.0000001e-7, "$0.000001"),
+        (1e-6, "$0.000001"),
+        (4.9e-5, "$0.000049"),
+        (0.0012345, "$0.001234"),
+        (2.5, "$2.500000"),
+    ],
+)
+def test_fmt_usd_never_shows_a_paid_cost_as_free(cost, text):
+    assert reporter.fmt_usd(cost) == text
 
 
 def test_nothing_scored_gives_no_recommendation(tmp_path, monkeypatch, capsys):

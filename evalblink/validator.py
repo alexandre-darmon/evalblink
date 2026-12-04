@@ -780,7 +780,7 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
                 )
             elif eval_type == "regex":
                 try:
-                    re.compile(expected)
+                    compiled = re.compile(expected)
                 # Not only re.error: a{4294967296} overflows, deep nesting recurses.
                 except (re.error, OverflowError, RecursionError, ValueError) as exc:
                     errors.append(
@@ -788,16 +788,19 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
                         f" valid regular expression: {exc}"
                     )
                 else:
-                    if expected != expected.rstrip():
-                        # Used as written: a YAML `|` / `>` block's final newline
-                        # must be in the reply, whose own end is stripped.
+                    # Used as written: a YAML `|` / `>` block's final newline
+                    # must be in the reply, whose own end is stripped — unless
+                    # (?x) makes whitespace in the pattern insignificant.
+                    if expected != expected.rstrip() and not (
+                        compiled.flags & re.VERBOSE
+                    ):
                         warnings.append(
                             f"test_cases[{label}]: regex expected_output ends with"
                             " whitespace, such as the final newline a YAML | or >"
-                            " block keeps: the pattern is used as written, and the"
-                            " reply's own trailing whitespace is ignored, so it"
-                            " never matches at the reply's end — write |- or >-,"
-                            " or quote the pattern"
+                            " block keeps: the pattern is used as written, so that"
+                            " whitespace must be in the reply, whose own trailing"
+                            " whitespace is ignored — write |- or >-, or quote"
+                            " the pattern"
                         )
             elif eval_type == "exact_match" and len(expected) > max_tokens * 4:
                 warnings.append(

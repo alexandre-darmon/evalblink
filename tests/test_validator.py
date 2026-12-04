@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from evalblink.evaluator import regex
 from evalblink.validator import validate
 
 INF = float("inf")
@@ -816,7 +817,29 @@ def test_a_regex_ending_in_whitespace_is_warned_about(pattern):
     assert errors == []
     [warning] = warnings
     assert "regex expected_output ends with whitespace" in warning
+    assert "whitespace must be in the reply" in warning
     assert "write |- or >-, or quote the pattern" in warning
+
+
+@pytest.mark.parametrize(
+    "pattern, reply",
+    [
+        ("(?x)\nbill  # x\n", "the bill"),
+        (
+            "(?x)\n^\\(?\\d{3}\\)?   # area code\n[-.\\s]?\\d{3}[-.\\s]?\\d{4}$\n",
+            "(555) 123-4567",
+        ),
+        ("(?x) ^ \\d{3} - \\d{4} $\n", "123-4567"),  # a `>` block
+        ("(?ix)BILL\n", "the bill"),
+    ],
+)
+def test_a_verbose_regex_ending_in_whitespace_is_not_warned_about(pattern, reply):
+    # (?x) ignores whitespace in the pattern, so a `|` block's final newline
+    # is harmless: the natural way to write a commented multi-line regex.
+    errors, warnings = validate(_text_check_config("regex", pattern))
+    assert errors == []
+    assert warnings == []
+    assert regex(reply, pattern)
 
 
 @pytest.mark.parametrize(

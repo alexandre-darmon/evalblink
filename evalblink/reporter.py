@@ -88,6 +88,13 @@ def _fmt_cost(value) -> str:
     return "<$0.000001" if value and float(text) == 0 else f"${text}"
 
 
+def fmt_usd(value) -> str:
+    """A cost to 6 decimals (results table, Markdown, ``-v``, ``history``), or
+    ``<$0.000001`` for a paid amount that 6 decimals would show as free."""
+    text = f"${value + 0.0:.6f}"
+    return "<$0.000001" if value and text == "$0.000000" else text
+
+
 def _fmt_number(value) -> str:
     """A threshold as written: ``0.7``, ``80``, ``0.825``, ``99.99995``."""
     return f"{value:.15g}"
@@ -232,7 +239,7 @@ def _write_markdown(data) -> str:
             f"| {run['model']} | {run['prompt_id']} | {_fmt_score(run)} | "
             f"{_fmt_ci(run)} | {run['success']}/{scored} | {errors} | "
             f"{run['total_prompt_tokens']} | {run['total_completion_tokens']} | "
-            f"${run['total_cost']:.6f} | "
+            f"{fmt_usd(run['total_cost'])} | "
             f"{_fmt_seconds(_latency(run, 'latency_p50_s'))} | "
             f"{_fmt_seconds(_latency(run, 'latency_p95_s'))} |"
         )
@@ -254,7 +261,7 @@ def _write_markdown(data) -> str:
             lines.append(
                 f"| {analysis.case_label(tc)} | {_text(tc.get('evaluation'))} |"
                 f" {_text(tc.get('match_result'))} | {score} |"
-                f" ${tc['total_cost']:.6f} |"
+                f" {fmt_usd(tc['total_cost'])} |"
                 f" {_fmt_seconds(latency if isinstance(latency, (int, float)) else None)} |"
             )
 
@@ -373,7 +380,7 @@ def _results_table(data, width: int) -> Table:
                 f"{run['success']}/{scored}",
                 str(run.get("errors", 0)),
                 f"{run['total_prompt_tokens']}/{run['total_completion_tokens']}",
-                f"${run['total_cost']:.6f}",
+                fmt_usd(run["total_cost"]),
                 _fmt_seconds(_latency(run, "latency_p50_s")),
             ]
         )
