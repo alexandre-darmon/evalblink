@@ -1,0 +1,86 @@
+# examples/openrouter.yaml: hosted models through OpenRouter, the default setup.
+#
+#   export OPENROUTER_API_KEY=...                       # or put it in .env (see .env.example)
+#   evalblink validate examples/openrouter.yaml         # offline: config, templates, modes
+#   evalblink run examples/openrouter.yaml --dry-run    # cost estimate: no key, no completion call
+#   evalblink run examples/openrouter.yaml
+#
+# Every example in this folder labels the same support tickets, so you can see
+# what changes from one setup to the next. Reference: docs/reference.md
+name: "Ticket triage (OpenRouter)"
+
+models:                                   # OpenRouter ids: vendor/model, `:free` for the free tier
+  - "liquid/lfm-3-1.7b:free"              # free, but rate-limited, and it still needs the key
+  - "openai/gpt-oss-20b"                  # a small paid model
+# More: `evalblink models --free --text`, `evalblink models --provider openai`.
+
+inference:
+  temperature: 0                          # with the cache, a rerun is reproducible and costs nothing
+  max_tokens: 1024                        # both models reason before they answer: without headroom
+                                          # the reply comes back empty ("Increase max_tokens")
+
+evaluation:
+  judge_model: "google/gemini-2.5-flash-lite"  # another vendor than the candidates (self-preference)
+  # judge_threshold: 0.70                 # the judge's 1–5 score maps to (score − 1) / 4: 0.70 needs a 4 or 5
+  # judge_max_tokens: 4096                # the judge's own budget; verbose reasoning judges need 2k–6k
+
+repeats: 2                                # each case twice: cases whose answer flips are reported as flaky
+concurrency: 4                            # requests at a time (default 5)
+quality_threshold: 80                     # `run` exits 1 below 80 % (cases that hit an error count as failures)
+gate: {model: "openai/gpt-oss-20b"}       # the threshold applies to this model's best prompt, not the run's best combo
+max_cost_usd: 0.05                        # `run --dry-run` exits 1 when the estimate is above it
+
+variables:                                # shared by every case; a case's own variables win
+  labels: "billing, bug, account, other"
+
+prompts:
+  - id: "v1"
+    template: |
+      Label this support ticket with one of: {{ labels }}.
+      Answer with the label only.
+
+      Ticket: {{ ticket }}
+  - id: "v2"
+    system: "You route support tickets. Answer with one lowercase label and nothing else."
+    template: |
+      Labels: {{ labels }}.
+      billing: charges, refunds, invoices. bug: the product misbehaves.
+      account: login, password, profile. other: anything else.
+      When a ticket mixes topics, pick what the customer needs in the end.
+
+      Ticket: {{ ticket }}
+
+test_cases:
+  - id: "double_charge"
+    variables: {ticket: "I was charged twice for my subscription this month."}
+    evaluation: exact_match               # the whole reply, case-insensitive: "Billing" passes, "Billing." doesn't
+    expected_output: "billing"
+    tags: [billing, easy]                 # the report breaks the pass rate down by tag
+  - id: "export_crash"
+    variables: {ticket: "The app crashes every time I click Export."}
+    evaluation: exact_match
+    expected_output: "bug"
+    tags: [bug, easy]
+  - id: "locked_out"
+    variables: {ticket: "I can't log in since I changed my password yesterday."}
+    evaluation: exact_match
+    expected_output: "account"
+    tags: [account, medium]
+  - id: "refund_after_crash"
+    variables: {ticket: "The app crashed during checkout and I was charged anyway. I want my money back."}
+    evaluation: exact_match
+    expected_output: "billing"
+    tags: [billing, edge_case]
+  - id: "dark_mode"
+    variables: {ticket: "Could you add a dark mode?"}
+    evaluation: contains                  # passes if the text appears anywhere, case-insensitive ("another"
+                                          # too): looser than exact_match
+    expected_output: "other"
+    tags: [other, easy]
+  - id: "freeze_and_silence"
+    variables: {ticket: "The app freezes on export and nobody answered my last two emails."}
+    evaluation: llm_judge                 # the judge reads the rendered template (not `system`) and the reply
+    criteria: >-
+      The reply is the label "bug": the freeze is what needs fixing, the slow
+      support is a side issue. Any other label, or more than the label, fails.
+    tags: [bug, edge_case]

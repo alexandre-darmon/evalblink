@@ -581,7 +581,9 @@ def test_run_with_some_pipeline_errors_warns_and_uses_the_gate(
     path = _write_cli_config(tmp_path)
     assert _run_cli(["run", str(path), "--no-cache"]) == 0  # no gate set
     out, err = capsys.readouterr()
-    assert "1 of 2 case(s) hit a pipeline error" in err
+    assert (
+        "1 of 2 case(s) hit a pipeline error (API error) and are excluded from scores."
+    ) in " ".join(err.split())
     assert "no case could be scored" not in out
 
     # The scored case passes (100% of scored), but the gate is fail-safe: the
@@ -605,6 +607,57 @@ def test_run_without_pipeline_errors_prints_no_error_warning(
     fake_http(_ok("yes"))
     assert _run_cli(["run", str(_write_cli_config(tmp_path))]) == 0
     assert "pipeline error" not in capsys.readouterr().out
+
+
+def test_the_pipeline_error_warning_names_the_kinds_that_occurred(
+    fake_http, tmp_path, capsys
+):
+    (tmp_path / "scorers.py").write_text("def broken(response, case):\n    1 / 0\n")
+    fake_http(_ok("yes"), httpx.Response(400, text="<html>bad</html>"), _ok("yes"))
+    path = _write_cli_config(
+        tmp_path,
+        test_cases=[
+            {
+                "id": "c1",
+                "evaluation": "python",
+                "scorer": "scorers.py:broken",
+                "variables": {"q": "1"},
+            },
+            {
+                "id": "c2",
+                "evaluation": "exact_match",
+                "expected_output": "yes",
+                "variables": {"q": "2"},
+            },
+            {
+                "id": "c3",
+                "evaluation": "exact_match",
+                "expected_output": "yes",
+                "variables": {"q": "3"},
+            },
+        ],
+    )
+    assert _run_cli(["run", str(path), "--no-cache"]) == 0
+    err = " ".join(capsys.readouterr().err.split())
+    assert (
+        "2 of 3 case(s) hit a pipeline error (API error, scorer error) and are"
+        " excluded from scores."
+    ) in err
+    assert "API / judge failure" not in err
+
+
+def test_error_kinds_follow_the_labels_and_fall_back_to_error():
+    def combo(*statuses):
+        return {
+            "test_cases": [
+                {"match_score": None, "status": s} if s else {"match_score": 1.0}
+                for s in statuses
+            ]
+        }
+
+    results = [combo("scorer_error", None), combo("internal_error", "scorer_error")]
+    assert main._error_kinds(results) == "internal error, scorer error"
+    assert main._error_kinds([combo("judge_error", "mystery")]) == "judge error, error"
 
 
 def test_validate_cli_rejects_template_that_fails_to_render(tmp_path, capsys):
@@ -1552,3 +1605,380 @@ def test_tag_order_does_not_split_a_slice(fake_http, tmp_path):
         for p in (tmp_path / "results").glob("*.json")
     }
     assert len(filters) == 1
+
+
+# ── compare: runs of the benchmark with other filters fail closed ────────────
+
+
+def test_a_baseline_with_other_filters_fails_the_regression_check(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "kept").mkdir()
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 10, 0),  # the full run kept as the baseline
+        ("2026-01-02_000000_b", "B", 0, 0, {"tag": ["fact"], "limit": 5}),
+    )
+    baseline = tmp_path / "kept" / "baseline.json"
+    (tmp_path / "results" / "2026-01-01_000000_b.json").rename(baseline)
+    argv = ["compare", str(baseline), "--fail-on-regression", "2"]
+    assert _run_cli(argv) == 1  # the Action's `args: --tag …` + `baseline`
+    out = " ".join(capsys.readouterr().out.split())
+    assert out.startswith("FAIL: no regression check possible.")
+    assert (
+        "The latest run of 'B' in results/, results/2026-01-02_000000_b.json, used"
+        " --tag fact --limit 5, not the same filters as the baseline (no filters)."
+    ) in out
+    # Without --fail-on-regression it is an error too, with the same reason.
+    code = _run_cli(["compare", str(baseline)])
+    assert isinstance(code, str) and "same filters as the baseline" in code
+
+
+def test_an_older_matching_run_never_stands_in_for_the_latest(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "kept").mkdir()
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 10, 0),  # the full run kept as the baseline
+        ("2026-01-02_000000_b", "B", 10, 0),  # an older full run: no regression
+        ("2026-01-03_000000_b", "B", 0, 0, {"tag": ["fact"]}),  # `run --tag fact`
+    )
+    baseline = tmp_path / "kept" / "baseline.json"
+    (tmp_path / "results" / "2026-01-01_000000_b.json").rename(baseline)
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert out.startswith("FAIL: no regression check possible. The latest run of")
+    assert "2026-01-03_000000_b.json, used --tag fact, not the same filters" in out
+    # A newer full run is the latest again: it is the one checked.
+    _results_dir(tmp_path, ("2026-01-04_000000_b", "B", 9, 0))
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "5"]) == 1
+    assert "REGRESSION: a/b / v1 pass rate -10.0 points" in capsys.readouterr().out
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "10"]) == 0
+
+
+def test_compare_shows_a_combo_scored_in_neither_run(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    # Every case a pipeline error in both: an old record (score 0.0), a new one.
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 0, 10),
+        ("2026-01-02_000000_b", "B", 0, 10),
+    )
+    path = tmp_path / "results" / "2026-01-02_000000_b.json"
+    record = json.loads(path.read_text())
+    record["results"][0]["score"] = None
+    path.write_text(json.dumps(record))
+    assert _run_cli(["compare"]) == 0  # no TypeError
+    out = " ".join(capsys.readouterr().out.split())
+    assert "no score in either run" in out
+    assert (
+        "Verdict: No like-for-like shared combos. 1 shared combo(s) left out:"
+        " nothing could be scored in either run."
+    ) in out
+
+
+def test_a_regression_check_over_only_unscored_combos_fails_closed(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    # The only shared combo has nothing scored in either run: no quality to
+    # check, so --fail-on-regression can't pass ("nothing to compare").
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 0, 10),
+        ("2026-01-02_000000_b", "B", 0, 10),
+    )
+    path = tmp_path / "results" / "2026-01-02_000000_b.json"
+    record = json.loads(path.read_text())
+    record["results"][0]["score"] = None
+    path.write_text(json.dumps(record))
+    assert _run_cli(["compare", "--fail-on-regression", "0"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "No regression beyond" not in out
+    assert (
+        "FAIL: nothing to compare — no shared combo with the same test cases has"
+        " a score in either run (every case hit a pipeline error)."
+    ) in out
+    assert "share no model × prompt combo" not in out
+
+
+def test_without_arguments_the_latest_run_is_the_one_checked(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 10, 0),
+        ("2026-01-02_000000_b", "B", 10, 0),  # a matching pair, but older
+        ("2026-01-03_000000_b", "B", 0, 0, {"tag": ["fact"]}),
+    )
+    # Not 01 → 02 (a stale pass): the latest run has no earlier run to match.
+    assert _run_cli(["compare", "--fail-on-regression", "0"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "with the same filters as the latest run (--tag fact)" in out
+    assert "2026-01-02_000000_b.json, used no filters." in out
+    # Once it has one, they are compared — and the drop is caught.
+    _results_dir(tmp_path, ("2026-01-04_000000_b", "B", 9, 0))
+    assert _run_cli(["compare", "--fail-on-regression", "0"]) == 1
+    captured = capsys.readouterr()
+    assert "2026-01-02_000000_b.json → results/2026-01-04_000000_b.json" in (
+        captured.err
+    )
+    assert "REGRESSION: a/b / v1 pass rate -10.0 points" in captured.out
+
+
+def test_the_latest_run_with_new_filters_fails_the_regression_check(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 10, 0, {"tag": ["fact"]}),
+        ("2026-01-02_000000_other", "Other", 1, 0),
+        ("2026-01-03_000000_b", "B", 0, 0),
+    )
+    assert _run_cli(["compare", "--fail-on-regression", "0"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "with the same filters as the latest run (no filters)" in out
+    assert "2026-01-01_000000_b.json, used --tag fact." in out
+    # Genuinely no other run of the benchmark: still a pass with a note.
+    (tmp_path / "results" / "2026-01-01_000000_b.json").unlink()
+    assert _run_cli(["compare", "--fail-on-regression", "0"]) == 0
+    assert "No other run of 'B' in results/ to compare with. Nothing to check." in (
+        capsys.readouterr().out
+    )
+
+
+# ── the gate's FAIL line blames only the gated combos' unscored cases ────────
+
+
+@pytest.fixture
+def per_model_http(monkeypatch, tmp_path):
+    """``install({model: [reply for c1, reply for c2]})``; ``None`` = an API error."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+
+    def install(replies):
+        def post(self, **kwargs):
+            body = kwargs["json"]
+            case = int(body["messages"][-1]["content"].rsplit(" ", 1)[-1])
+            reply = replies[body["model"]][case - 1]
+            if reply is None:
+                return httpx.Response(400, text="<html>bad</html>")
+            return _ok(reply)
+
+        monkeypatch.setattr(httpx.Client, "post", post)
+
+    return install
+
+
+@pytest.mark.parametrize(
+    "replies, threshold, gate, verdict",
+    [
+        # The best combo fails on its own scored cases; m/b's errors are not
+        # why (the reported run, and the one the defect report reproduced).
+        (
+            {"m/a": ["yes", "no"], "m/b": [None, None]},
+            70,
+            None,
+            "FAIL: best score is below quality_threshold (70).",
+        ),
+        # The gated combo has no error at all; the error is m/b's.
+        (
+            {"m/a": ["no", "no"], "m/b": [None, "yes"]},
+            50,
+            {"model": "m/a"},
+            "FAIL: m/a score is below quality_threshold (50).",
+        ),
+        # The gated combo has an error, but fails on its scored case anyway.
+        (
+            {"m/a": ["yes", "yes"], "m/b": [None, "no"]},
+            75,
+            {"model": "m/b"},
+            "FAIL: m/b score is below quality_threshold (75).",
+        ),
+        # Its scored case passes: the unscored one is what fails it.
+        (
+            {"m/a": ["no", "no"], "m/b": [None, "yes"]},
+            90,
+            {"model": "m/b"},
+            (
+                "FAIL: m/b score is below quality_threshold (90) once the 1 case(s)"
+                " that could not be scored count as failures."
+            ),
+        ),
+        # Several gated combos: name the one whose errors decided it.
+        (
+            {"m/a": ["no", "no"], "m/b": [None, "yes"]},
+            90,
+            None,
+            (
+                "FAIL: best score is below quality_threshold (90) once the 1 case(s)"
+                " of m/b / v1 that could not be scored count as failures."
+            ),
+        ),
+        # A gated combo with nothing scored fails on having no score, at any
+        # threshold: its errors are not "below" the bar, there is no score.
+        (
+            {"m/a": ["yes", "yes"], "m/b": [None, None]},
+            50,
+            {"model": "m/b"},
+            "FAIL: m/b has no score: every gated case hit a pipeline error.",
+        ),
+        (
+            {"m/a": ["yes", "yes"], "m/b": [None, None]},
+            80,
+            {"model": "m/b"},
+            "FAIL: m/b has no score: every gated case hit a pipeline error.",
+        ),
+        (
+            {"m/a": ["yes", "yes"], "m/b": [None, None]},
+            0,
+            {"model": "m/b"},
+            "FAIL: m/b has no score: every gated case hit a pipeline error.",
+        ),
+    ],
+)
+def test_the_gate_blames_only_the_errors_that_failed_it(
+    per_model_http, tmp_path, capsys, replies, threshold, gate, verdict
+):
+    per_model_http(replies)
+    extra = {"gate": gate} if gate else {}
+    path = _write_cli_config(
+        tmp_path, models=["m/a", "m/b"], quality_threshold=threshold, **extra
+    )
+    assert _run_cli(["run", str(path), "--no-cache"]) == 1
+    out = capsys.readouterr().out
+    assert [x for x in out.splitlines() if x.startswith("FAIL")] == [verdict]
+
+
+def test_history_shows_a_dash_for_a_run_with_nothing_scored(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 0, 10),  # nothing scored
+        ("2026-01-02_000000_b", "B", 4, 2),  # 4/8 scored
+    )
+    path = tmp_path / "results" / "2026-01-01_000000_b.json"
+    record = json.loads(path.read_text())
+    unscored = {**record["results"][0], "score": None}
+    record["results"] = [unscored, {**unscored, "model": "c/d"}]
+    path.write_text(json.dumps(record))
+    # The second run: an unscored combo beside a scored one.
+    path = tmp_path / "results" / "2026-01-02_000000_b.json"
+    record = json.loads(path.read_text())
+    record["results"].append({**unscored, "model": "c/d"})
+    path.write_text(json.dumps(record))
+    monkeypatch.setenv("COLUMNS", "200")  # one table line per run
+    assert _run_cli(["history"]) == 0
+    rows = {
+        x.split("│")[1].strip(): [c.strip() for c in x.split("│")[4:7]]
+        for x in capsys.readouterr().out.splitlines()
+        if "_b " in x
+    }
+    assert rows == {
+        "2026-01-01_000000_b": ["—", "$0.000000", "20"],
+        "2026-01-02_000000_b": ["50.0%", "$0.000000", "12"],
+    }
+
+
+def test_history_shows_no_score_for_an_old_records_all_error_combo(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    # An older record stored 0.0 for a combo whose every case hit an error:
+    # history reads it like report and compare do — no score, not 0.0 %.
+    _results_dir(tmp_path, ("2026-01-01_000000_b", "B", 0, 10))
+    monkeypatch.setenv("COLUMNS", "200")
+    assert _run_cli(["history"]) == 0
+    [row] = [x for x in capsys.readouterr().out.splitlines() if "_b " in x]
+    assert [c.strip() for c in row.split("│")[4:7]] == ["—", "$0.000000", "10"]
+
+
+# ── compare: a baseline whose benchmark has no run in results/ ───────────────
+
+
+def test_a_renamed_benchmark_fails_the_regression_check(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "kept").mkdir()
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 9, 0),  # kept as the baseline
+        ("2026-01-02_000000_c", "C", 1, 0),  # the config, renamed
+        ("2026-01-03_000000_d", "D", 1, 0),
+        ("2026-01-04_000000_c", "C", 1, 0),
+    )
+    baseline = tmp_path / "kept" / "baseline.json"
+    (tmp_path / "results" / "2026-01-01_000000_b.json").rename(baseline)
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert out == (
+        "FAIL: no regression check possible. No run of 'B' in results/: the latest"
+        " runs are of other benchmarks ('C', 'D'). Renamed the benchmark? Refresh"
+        " the baseline."
+    )
+    # Without --fail-on-regression it is the usual error.
+    code = _run_cli(["compare", str(baseline)])
+    assert code == "No other run of 'B' in results/ to compare with."
+
+
+def test_a_baseline_alone_in_results_still_passes_with_a_note(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "kept").mkdir()
+    _results_dir(tmp_path, ("2026-01-01_000000_b", "B", 9, 0))
+    baseline = tmp_path / "kept" / "baseline.json"
+    (tmp_path / "results" / "2026-01-01_000000_b.json").rename(baseline)
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 0
+    assert "No other run of 'B' in results/ to compare with. Nothing to check." in (
+        capsys.readouterr().out
+    )
+
+
+def test_benchmark_names_are_listed_once_newest_first_and_capped():
+    runs = [(None, {"benchmark": b}) for b in ("C", "D", "C", "E", "F")]
+    assert main._benchmark_names(runs) == "'C', 'D', 'E', …"
+    assert main._benchmark_names(runs[:3]) == "'C', 'D'"
+
+
+def test_the_filter_mismatch_advice_fits_the_regression_check(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "kept").mkdir()
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 10, 0),
+        ("2026-01-02_000000_b", "B", 0, 0, {"tag": ["fact"]}),
+    )
+    baseline = tmp_path / "kept" / "baseline.json"
+    (tmp_path / "results" / "2026-01-01_000000_b.json").rename(baseline)
+    # Naming both runs would fail the check too: not offered under it.
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert out.endswith(
+        "not the same filters as the baseline (no filters). Run the benchmark with"
+        " the same filters as the baseline, or refresh the baseline."
+    )
+    assert "name both runs" not in out
+    # A plain compare keeps the advice.
+    code = _run_cli(["compare", str(baseline)])
+    assert code.endswith(
+        " Run the benchmark with the same filters, or name both runs to compare"
+        " them anyway."
+    )
+    # Without a baseline: the latest run against its earlier one.
+    _results_dir(tmp_path, ("2026-01-00_000000_b", "B", 10, 0))
+    assert _run_cli(["compare", "--fail-on-regression", "0"]) == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert out.endswith(
+        "used no filters. Run the benchmark with the same filters as that run."
+    )
+    code = _run_cli(["compare"])
+    assert code.endswith("or name both runs to compare them anyway.")

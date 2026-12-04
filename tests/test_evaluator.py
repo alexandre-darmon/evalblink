@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -72,6 +73,47 @@ def test_vendor_warning_silent_when_no_overlap():
 
 def test_vendor_warning_silent_without_judge():
     assert judge_vendor_warning(None, ["anthropic/claude"]) is None
+
+
+def test_vendor_warning_local_judge_grading_itself_is_the_same_model():
+    msg = judge_vendor_warning("ollama:qwen3.8:27b-mlx", ["ollama:qwen3.8:27b-mlx"])
+    assert msg is not None
+    assert "is the same model as a candidate" in msg
+    assert "shares vendor" not in msg
+
+
+@pytest.mark.parametrize(
+    "judge, candidate",
+    [
+        ("ollama:qwen3:8b", "ollama:qwen3:4b"),  # the provider is not a vendor
+        ("ollama:gemma4:31b-mlx", "ollama:qwen3.8:27b-mlx"),
+        ("qwen/qwen3-32b", "ollama:qwen3:4b"),  # a local id names no vendor
+        ("ollama:llama3.2", "meta-llama/llama-3.3-70b-instruct"),
+    ],
+)
+def test_vendor_warning_silent_for_different_local_models(judge, candidate):
+    assert judge_vendor_warning(judge, [candidate]) is None
+
+
+def test_vendor_warning_reads_the_vendor_of_a_provider_model_id():
+    # lmstudio / a gateway serving `vendor/model` ids: the vendor is after the ":".
+    msg = judge_vendor_warning(
+        "google/gemini-2.5-flash-lite", ["lmstudio:google/gemma-3-4b", "openai/x"]
+    )
+    assert msg is not None
+    assert "shares vendor 'google' with candidate(s): lmstudio:google/gemma-3-4b" in msg
+    assert "openai/x" not in msg
+
+
+def test_vendor_warning_names_both_risks():
+    msg = judge_vendor_warning(
+        "anthropic/claude-haiku", ["anthropic/claude-haiku", "anthropic/claude-opus"]
+    )
+    assert "is the same model as a candidate and shares vendor 'anthropic'" in msg
+    assert msg.endswith(
+        "with candidate(s): anthropic/claude-opus. Judge scores for these may be"
+        " inflated."
+    )
 
 
 # --- weighted_match ---------------------------------------------------------
@@ -320,7 +362,233 @@ def test_judge_errors_name_the_judge_budget(disable_cache, client_factory):
     )
     assert result["status"] == "judge_error"
     assert "16 completion tokens" in result["error"]
+    assert "it looks cut off, so raise evaluation.judge_max_tokens" in result["error"]
+
+
+# A judge told to "think step by step" often reasons first, then gives its
+# verdict, bare or in a fence (google/gemini-2.5-flash-lite does it every time).
+@pytest.mark.parametrize(
+    "reply, score",
+    [
+        (
+            (
+                "The reply is empathetic and on topic. Score: 5/5"
+                '```json\n{"reasoning": "kind and clear", "score": 5}\n```'
+            ),
+            5,
+        ),
+        (
+            (
+                "The model answered 4, which is right.\n\n"
+                '{"reasoning": "correct", "score": 4}'
+            ),
+            4,
+        ),
+        (
+            # The last verdict wins; a placeholder that isn't JSON is skipped.
+            (
+                'I must return {"reasoning": "<analysis>", "score": <1-5>}.\n'
+                'Draft: {"reasoning": "first", "score": 2}\n'
+                'Final:\n```json\n{"reasoning": "on reflection", "score": 3,'
+                ' "notes": {"score": 1}}\n```'
+            ),
+            3,
+        ),
+        (
+            # A quoted candidate reply with a "score" is not the verdict.
+            (
+                'The response returned {"score": 1, "label": "neg"}, as asked. '
+                'I said "fine".\n{"reasoning": "matches", "score": 4}\nDone.'
+            ),
+            4,
+        ),
+        # Nested objects side by side inside the verdict.
+        ('So: {"reasoning": "a", "d": {"k": 1}, "e": {"j": 2}, "score": 3}', 3),
+        # A reasoning string that ends with "{": not the start of an object.
+        ('Ok: {"reasoning": "the set {", "score": 2} done.', 2),
+        # Many unparseable fragments before the verdict don't hide it.
+        ('bad {"a" ' * 600 + '{"reasoning": "ok", "score": 4}', 4),
+        # Prose after the verdict, with a stray quote.
+        ('{"reasoning": "ok", "score": 4} That is 5" tall.', 4),
+        # Prose that mentions ``` once, then a fenced verdict: not cut off.
+        (
+            (
+                "The response returns the code without the required ``` fence.\n"
+                '```json\n{"reasoning": "no fence", "score": 2}\n```'
+            ),
+            2,
+        ),
+        # A ``` inside the verdict's reasoning, bare or fenced.
+        ('Thoughts.\n{"reasoning": "it lacks the ``` fence", "score": 2}', 2),
+        (
+            (
+                'Thoughts.\n```json\n{"reasoning": "it lacks the ``` fence",'
+                ' "score": 3}\n```\nThat is all.'
+            ),
+            3,
+        ),
+        # A fenced verdict whose closing fence never came: still complete.
+        ('Verdict:\n```json\n{"reasoning": "ok", "score": 4}', 4),
+        # A closed code block after the verdict is fine.
+        ('{"reasoning": "ok", "score": 5}\nFor example:\n```\nprint(1)\n```', 5),
+        # Text between a fenced verdict and its closing fence.
+        ('Verdict:\n```json\n{"reasoning": "ok", "score": 4}\n// end\n```', 4),
+        # A space before the language tag (CommonMark allows it).
+        ('Verdict:\n``` json\n{"reasoning": "ok", "score": 4}\n```', 4),
+        # The closing fence right after the object, on the same line.
+        ('```json\n{"reasoning": "ok", "score": 4}```', 4),
+        # A ``` inside a sentence after the verdict is prose, not a fence.
+        ('{"reasoning": "ok", "score": 4} Note: it omits the ``` fence.', 4),
+    ],
+)
+def test_judge_finds_the_verdict_after_its_reasoning(
+    disable_cache, client_factory, completion, reply, score
+):
+    client = client_factory(completion(reply))
+    result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
+    assert result["status"] in ("success", "fail")
+    assert result["score_raw"] == score
+    assert result["reasoning"] != "<analysis>"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        'Some thoughts. {"verdict": "good"} and {"reasoning": "no score"}',
+        'Reasoning first. {"reasoning": "r", "score": "high"}',
+        'Reasoning first. {"reasoning": "r", "score": <integer 1-5>}',
+        # A whole-JSON reply keeps the strict parse: no verdict fished out of it.
+        '[{"reasoning": "r", "score": 5}]',
+        '{"result": {"reasoning": "r", "score": 5}}',
+        # Cut off while writing the final verdict: not the draft's score.
+        (
+            'Draft: {"reasoning": "first", "score": 2}\n'
+            'Final:\n```json\n{"reasoning": "on refl'
+        ),
+        'Draft: {"reasoning": "first", "score": 2}\nFinal: {"reasoning": "a } b',
+        'Draft: {"reasoning": "first", "score": 2}\nFinal: {"reasoning": "a",',
+        # The candidate's own JSON, quoted, then cut off: not a verdict.
+        (
+            'The response returned {"score": 1, "label": "neg"} which matches'
+            " the criteria well because"
+        ),
+        # Cut off after a "}" inside a string of the final verdict.
+        'Draft: {"reasoning": "first", "score": 2}\nFinal: {"reasoning": "x}", "score"',
+        # A final object without the verdict's keys: never the draft's score.
+        'Draft: {"reasoning": "first", "score": 2}\nFinal: {"score": 5}',
+        'Draft: {"reasoning": "first", "score": 2}\nFinal: {"reasoning": "none"}',
+        # Prose mentioning ```, then a fenced verdict cut off mid-object.
+        'It lacks the ``` fence.\n```json\n{"reasoning": "the code is missing its',
+        # A complete verdict, then a new fence left open: still writing.
+        '{"reasoning": "first", "score": 2}\nOn reflection:\n```\nThe score',
+        (
+            '```json\n{"reasoning": "first", "score": 2}\n```\n'
+            "On reflection:\n```json\nThe score"
+        ),
+    ],
+)
+def test_judge_reply_without_a_verdict_is_still_a_pipeline_error(
+    disable_cache, client_factory, completion, reply
+):
+    client = client_factory(completion(reply))
+    result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
+    assert result["status"] == "judge_error"
+    assert result["score_normalized"] is None
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "{" * 200_000,
+        "x{" * 100_000,
+        '{"a":' * 20_000,
+        '{"a":[' * 20_000,
+        '{"' * 100_000,
+        'x {"a": 1} ' * 20_000,
+    ],
+)
+def test_judge_verdict_scan_is_fast_on_degenerate_replies(reply):
+    # A judge stuck in a repetition loop: the scan must not hold a worker
+    # thread for seconds (it took 8.7 s on "{" * 200_000 when it was quadratic).
+    started = time.perf_counter()
+    with pytest.raises(json.JSONDecodeError):
+        evaluator._judge_verdict(reply)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_judge_verdict_is_found_at_the_end_of_a_long_reply():
+    reply = "thinking " * 20_000 + '{"reasoning": "ok", "score": 4}'
+    assert evaluator._judge_verdict(reply)["score"] == 4
+
+
+def test_judge_error_blames_the_budget_only_when_the_reply_was_cut_off(
+    disable_cache, client_factory, completion
+):
+    # A complete reply far under budget: quote its end, no budget advice.
+    prose = "The answer is fine.\n\tI would rate it\x07 highly overall " + "x" * 100
+    client = client_factory(completion(prose, completion_tokens=40))
+    result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
+    assert result["status"] == "judge_error"
+    error = result["error"]
+    assert error.startswith(
+        'judge reply has no usable {"reasoning", "score"} JSON (40 completion tokens);'
+        ' it ends: "…'
+    )
+    assert "judge_max_tokens" not in error and "cut off" not in error
+    assert error.endswith('x"') and "\x07" not in error and "\n" not in error
+    assert len(error) < 200
+
+    short = client_factory(completion("I would rate it highly.", completion_tokens=6))
+    result = evaluate_llm_judge(short, JUDGE_PARAMS, "answer", "task", "criteria")
+    assert result["error"].endswith('it ends: "I would rate it highly."')
+
+    # Nearly the whole budget used (reasoning tokens count): it ran out.
+    params = {**JUDGE_PARAMS, "judge_max_tokens": 1000}
+    client = client_factory(completion("Let me think about it", completion_tokens=990))
+    result = evaluate_llm_judge(client, params, "answer", "task", "criteria")
+    assert (
+        "it looks cut off, so raise evaluation.judge_max_tokens (now 1000)"
+        in (result["error"])
+    )
+
+    # An unclosed fence is cut off too.
+    client = client_factory(completion('Verdict:\n```json\n{"reasoning": "a"}'))
+    result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
     assert "evaluation.judge_max_tokens" in result["error"]
+
+    # Prose mentioning ```, then an opening fence and a truncated verdict.
+    reply = 'It lacks the ``` fence.\n```json\n{"reasoning": "the code is missing'
+    client = client_factory(completion(reply))
+    result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
+    assert result["status"] == "judge_error"
+    assert "it looks cut off, so raise evaluation.judge_max_tokens" in result["error"]
+
+    # A complete verdict, then a new fence left open: cut off.
+    reply = '{"reasoning": "first", "score": 2}\nOn reflection:\n```\nThe score'
+    client = client_factory(completion(reply))
+    result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
+    assert result["status"] == "judge_error"
+    assert "it looks cut off" in result["error"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        # A ``` in the prose or in a string doesn't make a complete reply cut
+        # off: only the text after the last object counts.
+        'It lacks the ``` fence. {"reasoning": "r", "score": "high"}',
+        '```json\n{"reasoning": "no ``` fence", "score": "high"}\n```',
+        'The ``` is missing. Done.\n```json\n{"verdict": "good"}\n```\nThat is all.',
+    ],
+)
+def test_judge_error_ignores_fences_before_the_last_object(
+    disable_cache, client_factory, completion, reply
+):
+    client = client_factory(completion(reply, completion_tokens=40))
+    result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
+    assert result["status"] == "judge_error"
+    assert "cut off" not in result["error"]
+    assert "judge_max_tokens" not in result["error"]
 
 
 # --- contains / not_contains / regex ---------------------------------------

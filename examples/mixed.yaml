@@ -1,0 +1,66 @@
+# examples/mixed.yaml: a local model and hosted ones in one results table, to
+# see whether the model on your machine is good enough for the task.
+#
+#   ollama pull qwen3:4b
+#   export OPENROUTER_API_KEY=...          # for the hosted models and the judge
+#   evalblink run examples/mixed.yaml
+#
+# Add a gateway the same way: its `providers:` block from company_gateway.yaml,
+# and its models in the list below.
+name: "Ticket triage (local vs hosted)"
+
+models:
+  - "openai/gpt-oss-20b"                  # OpenRouter (vendor/model)
+  - "google/gemini-2.5-flash-lite"        # OpenRouter
+  - "ollama:qwen3:4b"                     # this machine (provider:model)
+# Cases are queued in this order. A local server takes one request at a time,
+# and its waiting cases hold the run's workers: hosted models listed first report
+# first and the local queue starts after them; list the local model first when
+# it is the slow part, and the whole run ends sooner.
+
+inference:
+  temperature: 0
+  max_tokens: 2048                        # the reasoning models (gpt-oss, qwen3) need the headroom
+
+evaluation:
+  judge_model: "mistralai/mistral-small-2603"  # hosted, from none of the candidates' vendors
+
+variables:
+  labels: "billing, bug, account, other"
+
+prompts:
+  - id: "v1"
+    system: "You route support tickets. Answer with one lowercase label and nothing else."
+    template: |
+      Labels: {{ labels }}.
+      billing: charges, refunds, invoices. bug: the product misbehaves.
+      account: login, password, profile. other: anything else.
+
+      Ticket: {{ ticket }}
+
+test_cases:
+  - id: "double_charge"
+    variables: {ticket: "I was charged twice for my subscription this month."}
+    evaluation: exact_match
+    expected_output: "billing"
+  - id: "export_crash"
+    variables: {ticket: "The app crashes every time I click Export."}
+    evaluation: exact_match
+    expected_output: "bug"
+  - id: "locked_out"
+    variables: {ticket: "I can't log in since I changed my password yesterday."}
+    evaluation: exact_match
+    expected_output: "account"
+  - id: "refund_after_crash"
+    variables: {ticket: "The app crashed during checkout and I was charged anyway. I want my money back."}
+    evaluation: exact_match
+    expected_output: "billing"
+  - id: "freeze_and_silence"
+    variables: {ticket: "The app freezes on export and nobody answered my last two emails."}
+    evaluation: llm_judge
+    criteria: >-
+      The reply is the label "bug": the freeze is what needs fixing, the slow
+      support is a side issue. Any other label, or more than the label, fails.
+
+# The table shows each model's score with its 95 % interval, cost (local: $0)
+# and p50 latency; "Within noise" says when the gap is too small to trust.

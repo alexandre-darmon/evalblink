@@ -24,7 +24,7 @@ models:
 #   ollama:
 #     base_url: "http://gpu-box.local:11434/v1"
 #     concurrency: 2              # requests at a time (default 1: no queueing in the latency)
-#     timeout: 900                # seconds per request (default 600)
+#     timeout: 900                # seconds per attempt (default 600)
 #   lab:                          # then models: ["lab:qwen2.5-7b"]
 #     base_url: "https://vllm.lab.example/v1"
 #     api_key_env: "LAB_API_KEY"  # sent as a Bearer token, read from this variable

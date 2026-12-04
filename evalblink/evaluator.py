@@ -21,6 +21,7 @@ import unicodedata
 import httpx
 import jsonschema
 
+from . import providers
 from .openrouter import is_number, openrouter_request
 from .schemas import DEFAULT_JUDGE_MAX_TOKENS
 
@@ -47,6 +48,138 @@ def _extract_json(raw):
         raise
     except (RecursionError, ValueError) as exc:  # "[[[[…" / a 5000-digit int
         raise json.JSONDecodeError(f"unparseable JSON ({exc})", text, 0) from None
+
+
+_DECODER = json.JSONDecoder()
+# Where a verdict can start: "{" then a key. The scan reads only the end of the
+# reply (where the verdict is), from the end, and tries a bounded number of
+# starts, so a degenerate reply ("{"a":{"a":…", a repetition loop) can't hold a
+# worker thread: each failed parse builds an error that counts lines up to it.
+_VERDICT_START = re.compile(r'\{\s*"')
+_VERDICT_SCAN = 32_768
+_VERDICT_MAX_TRIES = 1_000
+# A fence that opens right before an object (``` or ```json, then whitespace);
+# a space before the language tag only on a fence line ("the ``` fence." is prose).
+_FENCE_BEFORE = re.compile(r"(?:^[ \t]{0,3}```[ \t]*|```)[\w.+-]*\Z", re.MULTILINE)
+# A markdown fence line: ``` at the start of a line (up to 3 spaces of indent,
+# as in CommonMark). A ``` inside a sentence ("omits the ``` fence") is prose.
+_FENCE_LINE = re.compile(r"(?m)^[ \t]{0,3}```")
+
+
+def _last_object(raw):
+    """The last top-level JSON object in the end of ``raw``, and what follows.
+
+    Returns ``(value, problem, unclosed)``: ``value`` is ``None`` when no
+    object parses; ``problem`` says why the reply looks cut off *after* that
+    object (an object that starts after it and doesn't parse, or a markdown
+    fence opened after it and never closed), else ``None``; ``unclosed`` is
+    whether the object sits in a fence that is never closed. Only the text
+    after the object counts, so a ```` ``` ```` in the prose before it or in
+    one of its strings changes nothing.
+    """
+    text = raw[-_VERDICT_SCAN:]
+    starts = [m.start() for m in _VERDICT_START.finditer(text)]
+    # From the end: the first object that parses is the last one; an earlier
+    # start whose object ends at or after it contains it (the verdict around a
+    # nested object). Starts that don't parse are remembered: one after the
+    # verdict means the reply ends in an unfinished object.
+    value = begin = end = None
+    failed = []
+    for at in reversed(starts[-_VERDICT_MAX_TRIES:]):
+        try:
+            found, stop = _DECODER.raw_decode(text, at)
+        except (ValueError, RecursionError):
+            failed.append(at)
+            continue
+        if value is None or stop >= end:
+            value, begin, end = found, at, stop
+    if value is None:
+        return None, None, False
+    if any(at >= end for at in failed):
+        return value, "the reply looks cut off after its last object", False
+    after = text[end:]
+    # A fence that opens right before the object is its own, and the first
+    # fence line after the object closes it. Any other fence line after it
+    # opens a block; a ``` inside a sentence ("omits the ``` fence") is prose.
+    unclosed = False
+    if _FENCE_BEFORE.search(text[max(0, begin - 64) : begin].rstrip()):
+        rest = after.lstrip()
+        fence = _FENCE_LINE.search(after)
+        if rest.startswith("```"):
+            after = rest[3:]
+        elif fence:
+            after = after[fence.end() :]
+        else:
+            unclosed = True
+    if len(_FENCE_LINE.findall(after)) % 2 == 1:
+        problem = "the reply looks cut off (an unclosed ``` after its last object)"
+        return value, problem, unclosed
+    return value, None, unclosed
+
+
+def _judge_verdict(raw):
+    """The judge's JSON verdict in ``raw``.
+
+    A reply that is only JSON (fenced or not) is parsed as is, by
+    :func:`_extract_json`. The judge prompt asks it to think step by step, so
+    many judges write their reasoning first and end with the verdict, bare or
+    in a ```` ```json ```` fence (``…so the score is 5. {"reasoning": …,
+    "score": 5}``). Then the verdict is the last top-level ``{…}`` object in
+    the reply's last 32,768 characters, and it must have both ``"reasoning"``
+    and ``"score"`` (the schema the prompt asks for). An object quoted earlier
+    (a draft verdict, the candidate's own ``{"score": 1, …}``) is never used
+    in its place. Raises ``json.JSONDecodeError`` when the last object isn't a
+    verdict, or when the reply looks cut off after it: an object that starts
+    after the last complete one and doesn't parse (the judge was still
+    writing, perhaps a final verdict to replace a draft), or a
+    ```` ``` ```` fence line opened after it and never closed. A fence before the
+    verdict (prose that mentions ```` ``` ````, a reasoning string quoting
+    one) doesn't count.
+
+    The candidate scorers (``json_match``, ``json_schema``, ``weighted_match``)
+    keep the strict :func:`_extract_json`: they grade whether the model
+    followed a "return JSON" instruction, and prose around the JSON breaks it.
+    """
+    try:
+        return _extract_json(raw)
+    except json.JSONDecodeError:
+        pass
+    verdict, problem, _ = _last_object(raw)
+    if verdict is None:
+        raise json.JSONDecodeError("no JSON verdict in the reply", raw, 0)
+    if problem:
+        raise json.JSONDecodeError(problem, raw, 0)
+    if not (
+        isinstance(verdict, dict) and "reasoning" in verdict and "score" in verdict
+    ):
+        raise json.JSONDecodeError("the reply's last object isn't a verdict", raw, 0)
+    return verdict
+
+
+def _looks_cut_off(raw, completion_tokens, budget) -> bool:
+    """Whether an unusable judge reply probably ran out of its token budget.
+
+    The reply's finish reason isn't kept, so this goes by what is visible: the
+    reply used nearly all of ``budget`` (reasoning tokens count too), or it
+    ends inside a JSON object or a markdown fence. As in :func:`_judge_verdict`,
+    only the text after the last complete object counts, plus that object's
+    own fence if it is never closed; a reply with no complete object is cut
+    off when its braces or its fences don't balance.
+    """
+    if is_number(budget) and completion_tokens >= 0.9 * budget:
+        return True
+    value, problem, unclosed = _last_object(raw)
+    if value is None:
+        fences = len(_FENCE_LINE.findall(raw))
+        return raw.count("{") > raw.count("}") or fences % 2 == 1
+    return problem is not None or unclosed
+
+
+def _tail(text, limit=80):
+    """The end of ``text`` on one line, without control characters."""
+    text = "".join(" " if unicodedata.category(c)[0] == "C" else c for c in text)
+    text = " ".join(text.split())
+    return text if len(text) <= limit else "…" + text[-limit:]
 
 
 def exact_match(response, expected):
@@ -279,26 +412,56 @@ def python_score(fn, response, case) -> tuple[bool, float, str | None]:
 
 
 def _vendor(model):
-    """The provider prefix of an OpenRouter model id (text before the first '/')."""
-    return model.split("/", 1)[0].strip().lower() if model else ""
+    """Who made ``model``, or ``""`` when the id doesn't say.
+
+    An OpenRouter id names its vendor before the first "/"
+    (``anthropic/claude-haiku`` → ``anthropic``). A local or gateway id
+    (``provider:model``, see :func:`providers.split`) names the server, not
+    the vendor — ollama serves many vendors' models — so its vendor is known
+    only when the model part is itself ``vendor/model``
+    (``lmstudio:google/gemma-3-4b``, ``custom:openai/gpt-4o``).
+    """
+    if not isinstance(model, str) or not model.strip():
+        return ""
+    provider, name = providers.split(model.strip())
+    if provider is not None and "/" not in name:
+        return ""
+    return name.split("/", 1)[0].strip().lower()
 
 
 def judge_vendor_warning(judge_model, models):
-    """Warn when the judge shares a vendor with any candidate it grades.
+    """Warn when the judge is one of the candidates, or shares their vendor.
 
     Self-preference bias: a judge tends to over-score responses from its own
-    vendor (README: 10-25% magnitude). Returns a one-line warning naming the
-    overlapping candidates, or ``None`` when there is no judge or no overlap.
+    vendor (README: 10-25% magnitude), let alone its own. Returns a one-line
+    warning naming the candidates at risk, or ``None`` when there is no judge
+    or no overlap. Two different local models (``ollama:qwen3:8b`` judging
+    ``ollama:llama3.2``) don't warn: the provider name says nothing about
+    their vendors (see :func:`_vendor`).
     """
-    judge_vendor = _vendor(judge_model)
-    if not judge_vendor:
+    if not isinstance(judge_model, str) or not judge_model.strip():
         return None
-    overlap = [m for m in (models or []) if _vendor(m) == judge_vendor]
-    if not overlap:
+    judge = judge_model.strip().lower()
+    judge_vendor = _vendor(judge_model)
+    same, shared = [], []
+    for m in models or []:
+        if not isinstance(m, str):
+            continue
+        if m.strip().lower() == judge:
+            same.append(m)
+        elif judge_vendor and _vendor(m) == judge_vendor:
+            shared.append(m)
+    risks = []
+    if same:
+        risks.append("is the same model as a candidate")
+    if shared:
+        risks.append(
+            f"shares vendor '{judge_vendor}' with candidate(s): {', '.join(shared)}"
+        )
+    if not risks:
         return None
     return (
-        f"⚠️  Self-preference risk: judge '{judge_model}' shares vendor "
-        f"'{judge_vendor}' with candidate(s): {', '.join(overlap)}. "
+        f"⚠️  Self-preference risk: judge '{judge_model}' {' and '.join(risks)}. "
         "Judge scores for these may be inflated."
     )
 
@@ -379,12 +542,19 @@ def evaluate_llm_judge(
     judge_completion_tokens = judge_response["completion_tokens"]
     judge_cost = judge_response["cost"]
     try:
-        parsed = _extract_json(raw)
+        parsed = _judge_verdict(raw)
         score = int(parsed["score"])
     except (KeyError, TypeError, ValueError, OverflowError):
         # Judge returned malformed JSON / no usable score — pipeline failure.
         # ValueError covers JSONDecodeError and int("high"); OverflowError is
         # int(Infinity) from a judge replying {"score": Infinity}.
+        # A larger budget only helps a reply that ran out of it.
+        hint = (
+            "; it looks cut off, so raise evaluation.judge_max_tokens"
+            f" (now {judge_max_tokens})"
+            if _looks_cut_off(raw, judge_completion_tokens, judge_max_tokens)
+            else ""
+        )
         return {
             "status": "judge_error",
             "match_result": False,
@@ -398,9 +568,9 @@ def evaluate_llm_judge(
             "raw_response": raw,
             "from_cache": from_cache,
             "error": (
-                f"judge reply has no usable score ({judge_completion_tokens}"
-                " completion tokens; if it was cut off, raise"
-                " evaluation.judge_max_tokens)"
+                'judge reply has no usable {"reasoning", "score"} JSON'
+                f" ({judge_completion_tokens} completion tokens){hint};"
+                f' it ends: "{_tail(raw)}"'
             ),
         }
 

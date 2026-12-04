@@ -155,7 +155,7 @@ class RunResult(TypedDict, total=False):
     prompt_id: str
     success: int
     total: int
-    score: float
+    score: float | None  # None when no case was scored (every case a pipeline error)
     total_prompt_tokens: int
     total_completion_tokens: int
     total_cost: float

@@ -1,0 +1,77 @@
+# examples/local.yaml: models on your own machine. The tickets never leave it,
+# nothing is billed, and no OpenRouter key is needed.
+#
+#   ollama pull qwen3:4b                   # any model: `ollama list` shows the names you have
+#   evalblink run examples/local.yaml
+#
+# Before the first call, `run` checks that each server answers and has the
+# model, and says how to fix it ("Start it: ollama serve", "Get it: ollama pull …").
+# Reference: docs/reference.md#local-and-self-hosted-models
+name: "Ticket triage (local)"
+
+models:                                   # provider:model, the model as the server names it (tag included)
+  - "ollama:qwen3:4b"                     # Ollama, http://localhost:11434/v1
+  # - "lmstudio:qwen/qwen3-8b"            # LM Studio, http://localhost:1234/v1
+  # - "llamacpp:qwen3-8b-q4_k_m"          # llama.cpp's llama-server, http://localhost:8080/v1. It serves the
+  #                                       # GGUF it loaded whatever the name, and the name is part of the
+  #                                       # cache key: name it after that file, change it with the file
+  # - "vllm:Qwen/Qwen3-8B"                # vLLM, http://localhost:8000/v1
+
+# Only for a server elsewhere than its default address, or one that isn't built
+# in. `base_url` is the API root, /v1 included (without it every call gets a 404).
+# providers:
+#   ollama:                               # move the built-in one: models stay "ollama:…"
+#     base_url: "http://gpu-box.local:11434/v1"  # that machine runs Ollama with OLLAMA_HOST=0.0.0.0
+#   lmstudio:
+#     base_url: "http://localhost:1235/v1"       # LM Studio on another port
+#   lab:                                  # add a server: models: ["lab:qwen3-8b"]
+#     base_url: "https://vllm.lab.example/v1"
+#     api_key_env: LAB_API_KEY            # the variable holding its key, sent as "Authorization: Bearer"
+#     concurrency: 1                      # requests at a time (a built-in server: 1; a server you add: the run's)
+#     timeout: 900                        # seconds per attempt (default 600); a timeout is retried 3 times
+
+inference:
+  temperature: 0
+  max_tokens: 2048                        # qwen3, gemma, deepseek-r1… think before they answer and spend
+                                          # this budget on it: too low and the reply comes back empty
+
+# A local server answers one request at a time by default, so its queue never
+# counts as latency. The first case includes loading the model: expect it slow.
+
+variables:
+  labels: "billing, bug, account, other"
+
+prompts:
+  - id: "v1"
+    system: "You route support tickets. Answer with one lowercase label and nothing else."
+    template: |
+      Labels: {{ labels }}.
+      billing: charges, refunds, invoices. bug: the product misbehaves.
+      account: login, password, profile. other: anything else.
+
+      Ticket: {{ ticket }}
+
+test_cases:
+  - id: "double_charge"
+    variables: {ticket: "I was charged twice for my subscription this month."}
+    evaluation: exact_match
+    expected_output: "billing"
+  - id: "export_crash"
+    variables: {ticket: "The app crashes every time I click Export."}
+    evaluation: exact_match
+    expected_output: "bug"
+  - id: "locked_out"
+    variables: {ticket: "I can't log in since I changed my password yesterday."}
+    evaluation: exact_match
+    expected_output: "account"
+  - id: "refund_after_crash"
+    variables: {ticket: "The app crashed during checkout and I was charged anyway. I want my money back."}
+    evaluation: exact_match
+    expected_output: "billing"
+  - id: "dark_mode"
+    variables: {ticket: "Could you add a dark mode?"}
+    evaluation: regex                     # Python re.search on the reply: one label, nothing around it
+    expected_output: "^(?i:other)\\.?$"
+
+# An `llm_judge` case works locally too: set evaluation.judge_model to another
+# local model ("ollama:gemma3:12b"), ideally from another family than the candidates.

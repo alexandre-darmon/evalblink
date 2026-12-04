@@ -1,0 +1,92 @@
+# examples/company_gateway.yaml: a company LLM gateway that speaks the OpenAI
+# chat completions API (an internal "LLM as a service", LiteLLM, a proxy in front
+# of Azure OpenAI or vLLM). Every model and the judge go through it: nothing is
+# sent to openrouter.ai and no OpenRouter key is needed.
+#
+#   # .env in the current folder or a parent, or the environment (the YAML holds no secret)
+#   CUSTOM_URL=https://llm-gateway.example.com/v1    # the API root, before /chat/completions
+#   CUSTOM_API_KEY=...
+#
+#   evalblink validate examples/company_gateway.yaml
+#   evalblink run examples/company_gateway.yaml
+#
+# Before the first call, `run` checks that each variable is set and asks the
+# gateway for its models (GET /models): an untrusted certificate, a host that
+# doesn't resolve (VPN?), a proxy in the way (NO_PROXY), refused credentials or
+# a model name it doesn't serve stop the run with the cause and the fix (with
+# `check_models: false`, refused credentials are only a warning and model names
+# aren't checked).
+# Reference: docs/reference.md#company-llm-gateways
+name: "Ticket triage (company gateway)"
+
+providers:
+  custom:                                 # any name: the models below are "custom:<name on the gateway>"
+    base_url: "${CUSTOM_URL}"             # ${VAR} reads the environment, here and in headers / ca_bundle
+    api_key_env: CUSTOM_API_KEY           # the variable's NAME, never the key itself
+    # The key goes in "Authorization: Bearer <key>" unless the gateway wants another header:
+    # api_key_header: X-API-Key
+    # api_key_prefix: ""                  # "" sends the bare key (already the default outside Authorization)
+    headers:                              # sent with every request
+      X-Team: "evals"
+      # X-App-Id: "${CUSTOM_APP_ID}"
+    # ca_bundle: certs/company-ca.pem     # your company's CA (PEM), relative to this file; or `system`
+    #                                     # for the OS certificates (pip install "evalblink[truststore]")
+    # check_models: false                 # if the gateway's /models list is incomplete
+    timeout: 300                          # seconds per attempt (default 600)
+    concurrency: 4                        # requests at a time to the gateway (default: the run's)
+
+models:                                   # names as the gateway knows them, `/` included if it uses one
+  - "custom:mistral-large"
+  - "custom:llama-3.3-70b"
+
+inference:
+  temperature: 0
+  max_tokens: 1024
+  # seed: 42                              # request parameters, candidate calls only (if the gateway supports them)
+  # response_format: json_object
+  # extra_body: {user: "evalblink"}
+
+evaluation:
+  judge_model: "custom:gpt-4.1"           # the judge goes through the gateway too: pick one you don't benchmark
+
+quality_threshold: 80
+
+variables:
+  labels: "billing, bug, account, other"
+
+prompts:
+  - id: "v1"
+    system: "You route support tickets. Answer with one lowercase label and nothing else."
+    template: |
+      Labels: {{ labels }}.
+      billing: charges, refunds, invoices. bug: the product misbehaves.
+      account: login, password, profile. other: anything else.
+
+      Ticket: {{ ticket }}
+
+test_cases:
+  - id: "double_charge"
+    variables: {ticket: "I was charged twice for my subscription this month."}
+    evaluation: exact_match
+    expected_output: "billing"
+  - id: "export_crash"
+    variables: {ticket: "The app crashes every time I click Export."}
+    evaluation: exact_match
+    expected_output: "bug"
+  - id: "locked_out"
+    variables: {ticket: "I can't log in since I changed my password yesterday."}
+    evaluation: exact_match
+    expected_output: "account"
+  - id: "refund_after_crash"
+    variables: {ticket: "The app crashed during checkout and I was charged anyway. I want my money back."}
+    evaluation: exact_match
+    expected_output: "billing"
+  - id: "freeze_and_silence"
+    variables: {ticket: "The app freezes on export and nobody answered my last two emails."}
+    evaluation: llm_judge
+    criteria: >-
+      The reply is the label "bug": the freeze is what needs fixing, the slow
+      support is a side issue. Any other label, or more than the label, fails.
+
+# Cost reads $0 unless the gateway reports a numeric `usage.cost` in its replies;
+# `--dry-run` always counts gateway models at $0.

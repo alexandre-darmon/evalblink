@@ -17,6 +17,7 @@ from rich.table import Table
 
 from evalblink import (
     __version__,
+    analysis,
     cache,
     compare,
     dataset,
@@ -25,9 +26,9 @@ from evalblink import (
     providers,
     reporter,
     runner,
+    schemas,
     starter,
 )
-from evalblink.analysis import summarize
 from evalblink.validator import validate as _validate_config
 
 DEFAULT_CONFIG = "benchmarks/exact_match_classification.yaml"
@@ -219,7 +220,7 @@ def _check_local_servers(config, called, console):
             try:
                 listed = openrouter.fetch_local_models(client, first)
             except httpx.HTTPError as exc:
-                detail = str(exc) or type(exc).__name__
+                detail = openrouter.error_text(exc)
                 hint = openrouter.connect_hint(exc, first)
                 sys.exit(
                     f"✗  Can't reach {name} at {base_url} ({detail})."
@@ -318,7 +319,7 @@ def cmd_run(args):
     if errors:
         console.print(
             f"\n⚠  {errors} of {total} case(s) hit a pipeline error"
-            " (API / judge failure) and are excluded from scores.",
+            f" ({_error_kinds(results)}) and are excluded from scores.",
             style="bold red",
         )
     if errors and errors == total:
@@ -337,14 +338,44 @@ def cmd_run(args):
     if result["passed"]:
         print(f"\nPASS: {subject} meets quality_threshold ({threshold}).")
         sys.exit(0)
-    if errors:
+    # The gate's own reading of the failure (see analysis.summarize).
+    summary = analysis.summarize(results, threshold, gate)
+    blamed = summary["gate_blamed"]
+    if blamed:
+        unscored = sum(c["errors"] for c in blamed)
+        where = ""
+        if summary["gate_combos"] > 1:  # the subject doesn't already name the combo
+            where = " of " + ", ".join(
+                f"{c['model']} / {c['prompt_id']}" for c in blamed
+            )
         print(
             f"\nFAIL: {subject} is below quality_threshold ({threshold}) once the"
-            f" {errors} case(s) that could not be scored count as failures."
+            f" {unscored} case(s){where} that could not be scored count as failures."
+        )
+        sys.exit(1)
+    if not summary["gate_scored"]:
+        print(
+            f"\nFAIL: {gated or 'the run'} has no score: every gated case hit a"
+            " pipeline error."
         )
         sys.exit(1)
     print(f"\nFAIL: {subject} is below quality_threshold ({threshold}).")
     sys.exit(1)
+
+
+def _error_kinds(results) -> str:
+    """The kinds of pipeline error the run's unscored cases hit, as labels:
+    ``scorer error``, or ``API error, judge error`` (in ``ERROR_LABELS`` order)."""
+    seen = {
+        tc.get("status")
+        for combo in results
+        for tc in combo.get("test_cases") or []
+        if tc.get("match_score") is None
+    }
+    kinds = [label for key, label in schemas.ERROR_LABELS.items() if key in seen]
+    if seen - set(schemas.ERROR_LABELS):  # no status, or one this release lacks
+        kinds.append("error")
+    return ", ".join(kinds)
 
 
 def _run_records():
@@ -410,15 +441,36 @@ def _load(path):
         sys.exit(str(exc))
 
 
+def _benchmark_names(runs, limit=3) -> str:
+    """The benchmarks of ``runs`` (newest first), each once: ``'A', 'B', …``."""
+    names = list(dict.fromkeys(record["benchmark"] for _, record in runs))
+    shown = ", ".join(repr(name) for name in names[:limit])
+    return shown + (", …" if len(names) > limit else "")
+
+
+def _fmt_filters(filters) -> str:
+    """A run record's ``filters`` as the `run` flags that made them."""
+    if not filters:
+        return "no filters"
+    if not isinstance(filters, dict):
+        return str(filters)
+    return " ".join(
+        f"--{name} {value}"
+        for name, values in filters.items()
+        for value in (values if isinstance(values, list) else [values])
+    )
+
+
 def cmd_compare(args):
     """Print the quality/cost delta between two persisted run records."""
     if args.file_b is not None:
         record_a = _load(_record_path(args.file_a))
         record_b = _load(_record_path(args.file_b))
     else:
-        # One run: it is the baseline for the latest run of its benchmark.
-        # None: the latest run against the previous one. Either way, only runs
-        # of the same benchmark with the same `run` filters are paired.
+        # One run: it is the baseline for the latest run of its benchmark,
+        # whatever that run's `run` filters — an older run that matches the
+        # baseline must not stand in for it (a stale check passes). None: the
+        # latest run against the latest earlier run with the same filters.
         runs = _run_records()
         if args.file_a is not None:
             path_a = _record_path(args.file_a)
@@ -435,24 +487,65 @@ def cmd_compare(args):
                 sys.exit(f"No run records in {RESULTS_DIR}/ — run a benchmark first.")
             path_a, record_a = None, None
             pool = runs
-        key = record_a or (pool[0][1] if pool else {})
-        same = [
-            pr
-            for pr in pool
-            if pr[1]["benchmark"] == key.get("benchmark")
-            and pr[1].get("filters") == key.get("filters")
-        ]
-        if record_a is None and len(same) >= 2:
-            (path_b, record_b), (path_a, record_a) = same[0], same[1]
-        elif record_a is not None and same:
-            path_b, record_b = same[0]
-        else:
-            what = f"{key.get('benchmark')!r}" if key else "it"
+        key = record_a or pool[0][1]
+        what = repr(key.get("benchmark"))
+        others = [pr for pr in pool if pr[1]["benchmark"] == key.get("benchmark")]
+        if record_a is None:
+            others = others[1:]  # the first one is the latest run itself
+            same = [pr for pr in others if pr[1].get("filters") == key.get("filters")]
+            others = same or others
+        if not others:
             message = f"No other run of {what} in {RESULTS_DIR}/ to compare with."
             if args.fail_on_regression is not None:
+                if record_a is not None and pool:
+                    # Runs there are, none of the baseline's benchmark: a
+                    # renamed config would otherwise pass every check unseen.
+                    print(
+                        f"FAIL: no regression check possible. No run of {what} in"
+                        f" {RESULTS_DIR}/: the latest runs are of other benchmarks"
+                        f" ({_benchmark_names(pool)}). Renamed the benchmark?"
+                        " Refresh the baseline."
+                    )
+                    sys.exit(1)
                 print(f"{message} Nothing to check.")
                 sys.exit(0)
             sys.exit(message)
+        path, other = others[0]
+        if other.get("filters") != key.get("filters"):
+            # Made with other `run` filters, it ran other test cases: there is
+            # nothing to check — fail closed, not open.
+            filters = _fmt_filters(key.get("filters"))
+            used = f"{path}, used {_fmt_filters(other.get('filters'))}"
+            if record_a is None:
+                message = (
+                    f"No other run of {what} in {RESULTS_DIR}/ with the same filters"
+                    f" as the latest run ({filters}): its latest other run, {used}."
+                )
+            else:
+                message = (
+                    f"The latest run of {what} in {RESULTS_DIR}/, {used}, not the"
+                    f" same filters as the baseline ({filters})."
+                )
+            if args.fail_on_regression is not None:
+                # Naming both runs would fail the check too: nothing to compare.
+                if record_a is None:
+                    message += " Run the benchmark with the same filters as that run."
+                else:
+                    message += (
+                        " Run the benchmark with the same filters as the baseline,"
+                        " or refresh the baseline."
+                    )
+                print(f"FAIL: no regression check possible. {message}")
+                sys.exit(1)
+            message += (
+                " Run the benchmark with the same filters, or name both runs to"
+                " compare them anyway."
+            )
+            sys.exit(message)
+        if record_a is None:
+            (path_b, record_b), (path_a, record_a) = pool[0], (path, other)
+        else:
+            path_b, record_b = path, other
         print(f"Comparing {path_a} → {path_b}", file=sys.stderr)
     if args.detailed:
         reporter.render_detailed(compare.detailed_diff(record_a, record_b))
@@ -464,10 +557,17 @@ def cmd_compare(args):
     if not compare.compared(result):
         # Fail closed: a renamed model or an edited test set must not turn the
         # CI check into a silent pass.
-        print(
-            "FAIL: nothing to compare — the runs share no model × prompt combo"
-            " with the same test cases. Refresh the baseline."
-        )
+        if compare.unscored_shared(result):
+            print(
+                "FAIL: nothing to compare — no shared combo with the same test"
+                " cases has a score in either run (every case hit a pipeline"
+                " error)."
+            )
+        else:
+            print(
+                "FAIL: nothing to compare — the runs share no model × prompt combo"
+                " with the same test cases. Refresh the baseline."
+            )
         sys.exit(1)
     dropped = compare.regressions(result, args.fail_on_regression)
     for row in dropped:
@@ -519,15 +619,17 @@ def cmd_history(args):
             continue
         # Recomputed from results, so every record reads the same way: best
         # combo score, and the run-total pipeline error count.
-        insights = summarize(data["results"], None) or {}
+        # A combo with no scored case has no score (None): never the best —
+        # also in an older record that stored 0.0 for it, as report/compare read it.
+        scores = [analysis.combo_score(c) for c in data["results"]]
         records.append(
             {
                 "run_id": data.get("run_id") or fname,
                 "benchmark": data["benchmark"],
                 "timestamp": data["timestamp"],
-                "best_score": (insights.get("best_quality") or {}).get("score"),
+                "best_score": max((s for s in scores if s is not None), default=None),
                 "total_cost": sum(r["total_cost"] for r in data["results"]),
-                "errors": insights.get("errors", 0),
+                "errors": sum(r.get("errors") or 0 for r in data["results"]),
             }
         )
 
@@ -992,8 +1094,9 @@ OUTPUT COLUMNS
                   "different test cases" when the runs ran other cases (yellow)
 
 --fail-on-regression POINTS (for CI) exits 1 when a shared combo's pass rate —
-unscored cases counted as failures — drops by more than POINTS, or when no
-combo could be compared at all (refresh the baseline).
+unscored cases counted as failures — drops by more than POINTS, when no
+combo could be compared at all, or when results/ holds runs but none of the
+baseline's benchmark (refresh the baseline).
 
 --detailed also shows per-combo case transitions and a global summary:
   regressed   pass → fail

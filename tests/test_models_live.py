@@ -29,7 +29,9 @@ _REAL_SEND = httpx.Client.send
 
 
 def _configs():
-    for path in sorted((ROOT / "benchmarks").glob("*.yaml")):
+    for path in sorted(
+        [*ROOT.glob("benchmarks/*.yaml"), *ROOT.glob("examples/*.yaml")]
+    ):
         yield path.name, yaml.safe_load(path.read_text())
     for doc in ("README.md", "PRD.md", "docs/reference.md"):
         for block in re.findall(

@@ -56,7 +56,7 @@ prompts:
       Conversation:
       {{ conversation }}
 
-quality_threshold: 80                  # `run` exits 1 if the best combo scores below 80 %
+quality_threshold: 80                  # `run` exits 1 below an 80 % pass rate (cases that hit an error count as failures)
 
 test_cases:
   file: cases/labeled_conversations.csv  # id, conversation, expected_output, tags (;-separated)

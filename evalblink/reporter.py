@@ -10,6 +10,7 @@ import json
 import os
 import re
 
+from rich.cells import cell_len
 from rich.console import Console
 from rich.table import Table
 
@@ -38,6 +39,12 @@ def make_console(stderr: bool = False) -> Console:
 
 def _combo_label(combo) -> str:
     return f"{combo['model']} / {combo['prompt_id']}"
+
+
+def _fmt_score(combo) -> str:
+    """``86.0%``, or ``—`` for a combo with nothing scored (no score, not 0)."""
+    score = analysis.combo_score(combo)
+    return "—" if score is None else f"{score:.1f}%"
 
 
 def _fmt_ci(combo) -> str:
@@ -135,7 +142,7 @@ def _write_markdown(data) -> str:
         scored = run.get("scored", run["total"])
         errors = run.get("errors", 0)
         lines.append(
-            f"| {run['model']} | {run['prompt_id']} | {run['score']:.1f}% | "
+            f"| {run['model']} | {run['prompt_id']} | {_fmt_score(run)} | "
             f"{_fmt_ci(run)} | {run['success']}/{scored} | {errors} | "
             f"{run['total_prompt_tokens']} | {run['total_completion_tokens']} | "
             f"${run['total_cost']:.6f} | "
@@ -164,7 +171,13 @@ def _write_markdown(data) -> str:
             )
 
     summary = data.get("insights")
-    if summary:
+    if summary and not summary["best_quality"]:
+        lines += ["", "## Recommendation", "", f"- {_NO_PICK}"]
+        if summary.get("errors"):
+            lines.append(
+                f"- ℹ️ **{summary['errors']} pipeline error(s)** excluded from scoring."
+            )
+    elif summary:
         top = summary["best_quality"]
         value = summary["best_value"]
         lines += [
@@ -186,7 +199,7 @@ def _write_markdown(data) -> str:
             "## Recommendation",
             "",
             (
-                f"- **Best quality:** {_combo_label(top)} ({top['score']:.1f}%,"
+                f"- **Best quality:** {_combo_label(top)} ({_fmt_score(top)},"
                 f" 95% CI {_fmt_ci(top)})"
             ),
         ]
@@ -194,7 +207,7 @@ def _write_markdown(data) -> str:
             lines.append(f"- **Within noise:** {_noise_text(summary)}")
         lines.append(
             f"- **Best value:** {_combo_label(value)} "
-            f"({value['score']:.1f}% · ${value['total_cost']:.4f})"
+            f"({_fmt_score(value)} · ${value['total_cost']:.4f})"
         )
         if summary.get("fastest"):
             lines.append(f"- **Fastest:** {_fastest_text(summary['fastest'])}")
@@ -213,37 +226,116 @@ def _write_markdown(data) -> str:
     return file_path
 
 
-def _print_table(data, console: Console) -> None:
-    table = Table(title=f"{data['benchmark']} — {data['run_id']}")
-    table.add_column("Model", overflow="fold")
-    table.add_column("Prompt", overflow="fold")
-    # Compact enough for an 80-column terminal; the Markdown report splits
-    # the interval and the token counts into their own columns.
-    table.add_column("Score (95% CI)", justify="right", overflow="fold")
-    table.add_column("Pass/Scored", justify="right", overflow="fold")
-    table.add_column("Errors", justify="right", overflow="fold")
-    table.add_column("Tokens in/out", justify="right", overflow="fold")
-    table.add_column("Cost", justify="right", overflow="fold")
-    table.add_column("p50 latency", justify="right", overflow="fold")
+# The results table's number columns: one-line headers, and the two-line ones
+# of the compact layout an 80-column terminal gets.
+_NUMBER_HEADERS = (
+    "Score (95% CI)",
+    "Pass/Scored",
+    "Errors",
+    "Tokens in/out",
+    "Cost",
+    "p50 latency",
+)
+_COMPACT_HEADERS = (
+    "Score\n(95% CI)",
+    "Pass/\nScored",
+    "Errors",
+    "Tokens\nin/out",
+    "Cost",
+    "p50\nlatency",
+)
+# A Model column narrower than this reads badly: switch to the compact layout.
+_MIN_MODEL_WIDTH = 16
+# Narrower than this, the compact layout's Model / Prompt column would be
+# unreadable: let the numbers fold too.
+_MIN_ID_WIDTH = 8
+# Left + right padding of every column.
+_PADDING = 2
+
+_NO_PICK = "No recommendation: no case could be scored."
+
+
+def _width(texts) -> int:
+    """The widest line among ``texts`` (each may hold several lines)."""
+    return max(cell_len(line) for text in texts for line in text.split("\n"))
+
+
+def _table_width(widths) -> int:
+    """A table's width for these content widths: padding and borders (one
+    more than columns) added."""
+    return sum(widths) + _PADDING * len(widths) + len(widths) + 1
+
+
+def _results_table(data, width: int) -> Table:
+    """The results table, laid out so no number is ever split across lines.
+
+    Only the id columns may fold. When the one-line layout leaves the Model
+    column too little room, model and prompt share a column and the headers and
+    the score's interval go on two lines. Numbers fold only on a terminal too
+    narrow for even that (better than ``rich`` cropping them silently).
+    """
+    numbers = []
     for run in data["results"]:
         scored = run.get("scored", run["total"])
-        errors = run.get("errors", 0)
-        table.add_row(
-            run["model"],
-            run["prompt_id"],
-            f"{run['score']:.1f}% ({_fmt_ci(run).rstrip('%')})",
-            f"{run['success']}/{scored}",
-            str(errors),
-            f"{run['total_prompt_tokens']}/{run['total_completion_tokens']}",
-            f"${run['total_cost']:.6f}",
-            _fmt_seconds(_latency(run, "latency_p50_s")),
+        score, ci = _fmt_score(run), _fmt_ci(run).rstrip("%")
+        numbers.append(
+            [
+                score if score == "—" else f"{score} ({ci})",
+                f"{run['success']}/{scored}",
+                str(run.get("errors", 0)),
+                f"{run['total_prompt_tokens']}/{run['total_completion_tokens']}",
+                f"${run['total_cost']:.6f}",
+                _fmt_seconds(_latency(run, "latency_p50_s")),
+            ]
         )
-    console.print(table)
+    columns = list(zip(*numbers)) or [()] * len(_NUMBER_HEADERS)
+    models = [run["model"] for run in data["results"]]
+    prompts = [run["prompt_id"] for run in data["results"]]
+    one_line = [_width([h, *col]) for h, col in zip(_NUMBER_HEADERS, columns)]
+    model_room = min(_width(["Model", *models]), _MIN_MODEL_WIDTH)
+    compact = (
+        _table_width([model_room, _width(["Prompt", *prompts]), *one_line]) > width
+    )
+    headers = _NUMBER_HEADERS
+    if compact:
+        headers = _COMPACT_HEADERS
+        numbers = [[row[0].replace(" (", "\n(", 1), *row[1:]] for row in numbers]
+        columns = list(zip(*numbers)) or [()] * len(headers)
+        fixed = [_width([h, *col]) for h, col in zip(headers, columns)]
+        no_wrap = _table_width([_MIN_ID_WIDTH, *fixed]) <= width
+    else:
+        no_wrap = True
+
+    table = Table(title=f"{data['benchmark']} — {data['run_id']}")
+    if compact:
+        table.add_column("Model / Prompt", overflow="fold")
+    else:
+        table.add_column("Model", overflow="fold")
+        table.add_column("Prompt", overflow="fold")
+    for header in headers:
+        table.add_column(header, justify="right", no_wrap=no_wrap, overflow="fold")
+    for run, row in zip(data["results"], numbers):
+        ids = [_combo_label(run)] if compact else [run["model"], run["prompt_id"]]
+        table.add_row(*ids, *row)
+    return table
+
+
+def _print_table(data, console: Console) -> None:
+    console.print(_results_table(data, console.width))
 
 
 def _print_insights(summary, console: Console) -> None:
     top = summary["best_quality"]
     value = summary["best_value"]
+    if top is None:  # every case a pipeline error: nothing to rank
+        console.print("\nRECOMMENDATION", style="bold")
+        console.print(_NO_PICK)
+        if summary.get("errors"):
+            console.print(
+                f"{summary['errors']} pipeline error(s) excluded from scoring.",
+                style="dim",
+            )
+        return
 
     tags = Table(title=f"QUALITY BY TAG — best combo ({_combo_label(top)})")
     tags.add_column("Tag", overflow="fold")
@@ -268,14 +360,13 @@ def _print_insights(summary, console: Console) -> None:
 
     console.print("\nRECOMMENDATION", style="bold")
     console.print(
-        f"Best quality : {_combo_label(top)} ({top['score']:.1f}%,"
-        f" 95% CI {_fmt_ci(top)})"
+        f"Best quality : {_combo_label(top)} ({_fmt_score(top)}, 95% CI {_fmt_ci(top)})"
     )
     if summary.get("within_noise"):
         console.print(f"Within noise : {_noise_text(summary)}", style="yellow")
     console.print(
         f"Best value   : {_combo_label(value)} "
-        f"({value['score']:.1f}% · ${value['total_cost']:.4f}/run)"
+        f"({_fmt_score(value)} · ${value['total_cost']:.4f}/run)"
     )
     if summary.get("fastest"):
         console.print(f"Fastest      : {_fastest_text(summary['fastest'])}")
@@ -383,19 +474,27 @@ def render_estimate(est, console: Console | None = None) -> None:
     table.add_column("Est completion tok", justify="right", overflow="fold")
     table.add_column("Est cost", justify="right", overflow="fold")
     for row in est["rows"]:
-        combo_cost = row["est_cost"] + row["est_judge_cost"]
         table.add_row(
             row["model"],
             row["prompt_id"],
             str(row["est_prompt_tokens"]),
             str(row["est_completion_tokens"]),
-            f"${combo_cost:.6f}",
+            _fmt_est_cost(row),
         )
     console.print(table)
 
-    if est["judge_cost"]:
+    unpriced = _unpriced(est)
+    if any(row["est_judge_cost"] is None for row in est["rows"]):
+        console.print("Judge cost (llm_judge cases): unknown (the judge has no price)")
+    elif est["judge_cost"]:
         console.print(f"Judge cost (llm_judge cases): ${est['judge_cost']:.6f}")
     console.print(f"Estimated total cost: ${est['total_cost']:.6f}", style="bold")
+    if unpriced:
+        console.print(
+            f"The total leaves out {', '.join(unpriced)}: no price, cost unknown.",
+            style="yellow",
+            soft_wrap=True,
+        )
     console.print(
         "Estimate only — completion tokens assume max_tokens (capped at each"
         " model's output limit); prompt tokens ≈ chars/4.",
@@ -430,13 +529,6 @@ def render_estimate(est, console: Console | None = None) -> None:
             soft_wrap=True,
         )
 
-    for model in est["missing_pricing"]:
-        console.print(
-            f"⚠️  No pricing for '{model}' — excluded from the estimate.",
-            style="yellow",
-            soft_wrap=True,
-        )
-
     budget = est["max_cost_usd"]
     if budget is not None:
         if est["over_budget"]:
@@ -445,12 +537,40 @@ def render_estimate(est, console: Console | None = None) -> None:
                 f"max_cost_usd ${budget:.6f}.",
                 style="red",
             )
+        elif unpriced:
+            # The unpriced models could cost anything: no clean bill of health.
+            console.print(
+                f"Within budget without the unpriced models: estimate"
+                f" ${est['total_cost']:.6f} ≤ max_cost_usd ${budget:.6f}.",
+                style="yellow",
+            )
         else:
             console.print(
                 f"✓ Within budget: estimate ${est['total_cost']:.6f} ≤ "
                 f"max_cost_usd ${budget:.6f}.",
                 style="green",
             )
+
+
+def _fmt_est_cost(row) -> str:
+    """A ``--dry-run`` row's cost: the known part, never an unpriced model as $0.
+
+    An unpriced candidate makes the row ``unknown`` (or ``? + judge $x`` when
+    its judge is priced, since the total counts that part); a priced candidate
+    with an unpriced judge shows its own cost + ``judge ?``.
+    """
+    cost, judge_cost = row["est_cost"], row["est_judge_cost"]
+    if cost is None:
+        return f"? + judge ${judge_cost:.6f}" if judge_cost else "unknown"
+    if judge_cost is None:
+        return f"${cost:.6f} + judge ?"
+    return f"${cost + judge_cost:.6f}"
+
+
+def _unpriced(est) -> list:
+    """The models a ``--dry-run`` estimate could not price, in order."""
+    unknown = [u["model"] for u in est.get("unknown_models", [])]
+    return unknown + [m for m in est["missing_pricing"] if m not in unknown]
 
 
 # Cost deltas within this many dollars read as "stable" rather than a ±.
@@ -496,6 +616,8 @@ def _comparison_note_and_style(row) -> tuple[str, str | None]:
     if errors_a != errors_b:
         return note, "yellow"  # scored over different cases: not like-for-like
     delta = row["score_delta"]
+    if delta is None:  # every case a pipeline error, on both sides
+        return "no score in either run", None
     if row.get("noise"):
         # Real-looking arrows, but chance alone can produce a gap this size.
         return "within noise", None

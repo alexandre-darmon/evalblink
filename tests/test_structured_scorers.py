@@ -89,6 +89,51 @@ def test_validate_rejects_a_bad_schema(schema, message):
     assert any(message in e for e in errors), errors
 
 
+@pytest.mark.parametrize(
+    "schema, message",
+    [
+        (
+            {"type": 12},
+            (
+                "inference.response_format.json_schema.schema is not a valid JSON"
+                " Schema: 12 is not valid under any of the given schemas"
+            ),
+        ),
+        (
+            {"$schema": 3},
+            (
+                "inference.response_format.json_schema.schema is not a valid JSON"
+                " Schema: $schema must be a URI string (got 3)"
+            ),
+        ),
+        (
+            "an object",
+            "inference.response_format.json_schema.schema must be a mapping",
+        ),
+    ],
+)
+def test_response_format_schema_error_says_it_once(schema, message):
+    config = _config([{"id": "c", "expected_output": "x"}])
+    config["inference"] = {
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "out", "schema": schema},
+        }
+    }
+    errors, _ = validate(config)
+    assert any(e.startswith(message) for e in errors), errors
+    assert not any(e.count("valid JSON Schema") > 1 for e in errors), errors
+
+
+def test_candidate_json_scorers_stay_strict_about_prose():
+    # Unlike the judge, a candidate told to return JSON fails when it wraps the
+    # JSON in prose: following the format is what these modes grade.
+    reply = 'Here you go:\n```json\n{"label": "billing", "confidence": 0.9}\n```'
+    assert json_match(reply, {"label": "billing"}) == 0.0
+    ok, reason = json_schema(reply, SCHEMA)
+    assert not ok and reason.startswith("reply is not JSON")
+
+
 @pytest.mark.parametrize("expected", [None, "billing", {}, [], 3])
 def test_validate_rejects_a_bad_json_match_expected(expected):
     case = {"id": "j", "evaluation": "json_match"}

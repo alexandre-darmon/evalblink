@@ -5,6 +5,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 ## Contents
 
 - [Configuration reference](#configuration-reference)
+- [Choosing models and a judge](#choosing-models-and-a-judge)
 - [Test cases from a CSV or JSONL file](#test-cases-from-a-csv-or-jsonl-file)
 - [Evaluation modes](#evaluation-modes)
 - [Local and self-hosted models](#local-and-self-hosted-models)
@@ -17,7 +18,9 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 - [Caching](#caching)
 - [Results and history](#results-and-history)
 - [CI/CD integration](#cicd-integration)
+- [Limitations](#limitations)
 - [CLI details](#cli-details)
+  - [Run filters](#run-filters)
 
 ## Configuration reference
 
@@ -26,22 +29,22 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 | `name` | ✅ | Benchmark display name |
 | `models` | ✅ | List of model IDs: OpenRouter ones (`openai/gpt-4o-mini`), or `provider:model` for a local or self-hosted server (`ollama:llama3.2`). See [Local and self-hosted models](#local-and-self-hosted-models) |
 | `providers` | — | Where local / self-hosted servers listen: `{name: {base_url, api_key_env?, api_key_header?, api_key_prefix?, headers?, ca_bundle?, check_models?, concurrency?, timeout?}}`, to move a built-in one or add your own, a company gateway included (see [Company LLM gateways](#company-llm-gateways)) |
-| `quality_threshold` | — | Top-level CI/CD gate: `evalblink run` exits 1 if the best combo score falls below this percentage (0–100) |
+| `quality_threshold` | — | Top-level CI/CD gate, a percentage (0–100): `evalblink run` exits 1 when the fail-safe pass rate — passed cases / all cases, so a case that could not be scored (a pipeline error) counts as a failure — falls below it. The best combo decides: the best of the combos `gate` names, or of every combo without a `gate`. See [Exit codes](#exit-codes) |
 | `max_cost_usd` | — | `--dry-run` exits 1 if the estimated cost exceeds this amount |
 | `gate` | — | `{model, prompt}`, either optional: the `quality_threshold` gate checks the combos it names instead of the best combo of the run |
 | `concurrency` | — | Max parallel API requests — a whole number from 1 to 100 (default: `5`) |
 | `repeats` | — | Runs of every model × prompt × test case — a whole number from 1 to 100 (default: `1`). See [Statistics](#statistics-intervals-noise-and-repeats) |
 | `inference.temperature` | — | Sampling temperature (default: `0` for reproducibility) |
-| `inference.max_tokens` | — | Max output tokens per call — a positive whole number such as `100`; `100.0` is rejected (default: `100`) |
+| `inference.max_tokens` | — | Max output tokens per call — a positive whole number such as `100`; `100.0` is rejected (default: `100`). Reasoning models need far more: see **Reasoning models** below |
 | `inference.top_p` | — | Nucleus sampling, 0–1, sent as is with each candidate call (not set by default) |
 | `inference.seed` | — | A whole number sent as is with each candidate call, for servers that honour it |
-| `inference.response_format` | — | `json_object`, or `{type: json_schema, json_schema: {name, schema, strict?}}`: asks the server for JSON (candidate calls only). The server must support it |
+| `inference.response_format` | — | `json_object`, or `{type: json_schema, json_schema: {name, schema, strict?}}`: asks the server for JSON (candidate calls only); `text` asks for plain text. A string is sent as `{type: …}`; the server must support it |
 | `inference.extra_body` | — | More request-body fields for each candidate call (`{top_k: 20}`); not `model`, `messages`, `stream`, nor a field with its own key above |
-| `evaluation.judge_model` | ✅ if `llm_judge` used | Model ID used as the judge (OpenRouter or `provider:model`) — must be a string whenever present |
-| `evaluation.judge_threshold` | — | Per-case pass threshold for `llm_judge` — normalized score 0–1 (default: `0.70`) |
+| `evaluation.judge_model` | ✅ if `llm_judge` used | Model ID used as the judge (OpenRouter or `provider:model`) — must be a string whenever present. One judge per benchmark: a test case can't name its own |
+| `evaluation.judge_threshold` | — | Per-case pass threshold for `llm_judge`, 0–1 (default: `0.70`). The judge's 1–5 score becomes (score − 1) / 4 and the case passes when that is ≥ the threshold: `0.70` and `0.75` need a 4 or 5, `0.5` a 3 or more |
 | `evaluation.judge_max_tokens` | — | Output budget of each judge call — a positive whole number (default: `4096`; reasoning judges need thousands) |
 | `evaluation.quality_threshold` | ✅ if `weighted_match` used | Per-case pass threshold for `weighted_match` — weighted score 0–1 |
-| `evaluation.variables` | ✅ if `weighted_match` used | Weighted dimension definitions (`name`, `weight`, optional `tolerance`) |
+| `evaluation.variables` | ✅ if `weighted_match` used | One entry per dimension, `use_case`, `percent` and `order`: `name`, `weight`, and for `percent` an optional `tolerance` (default `0.20`). Weights are used as given, not rescaled: make them sum to 1 (see [Weighted match](#weighted-match)) |
 | `prompts[].id` | ✅ | Unique identifier used in reports |
 | `prompts[].template` | ✅ | Jinja2 template — use `{{ variable }}` (double braces); rendered in a sandbox |
 | `prompts[].system` | — | Optional system message (also a sandboxed Jinja2 template) |
@@ -51,12 +54,15 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 | `test_cases[].evaluation` | ✅ | `exact_match` \| `contains` \| `not_contains` \| `regex` \| `json_match` \| `json_schema` \| `python` \| `llm_judge` \| `weighted_match` |
 | `test_cases[].expected_output` | ✅ except for `llm_judge` and `python` | The label (`exact_match`), the text that must (`contains`) or must not (`not_contains`) appear — a string or a list of strings — the pattern (`regex`), the JSON values to find (`json_match`), a JSON Schema (`json_schema`), or a JSON array (`weighted_match`). Optional for `python`, which receives it |
 | `test_cases[].scorer` | ✅ if `python` | `"file.py:function"`, the file relative to the YAML |
-| `test_cases[].criteria` | ✅ if `llm_judge` | Evaluation rubric shown to the judge |
+| `test_cases[].criteria` | ✅ if `llm_judge` | Evaluation rubric shown to the judge — the rules it checks (it never sees the `system` prompt) |
 | `test_cases[].reference` | — | Optional gold answer injected into the judge prompt |
 | `test_cases[].variables` | — | Per-case variables that override or extend global `variables` |
 | `test_cases[].tags` | — | Free-form strings for per-category result breakdown |
+| `test_cases[].human_score` | — | A reviewer's 1–5 score for the case, collected now for a planned command that will compare the judge's scores with yours. Not used yet: it plays no part in scoring and isn't copied into the results. In a CSV it must be a whole number |
 
-> **Threshold naming:** `quality_threshold` at the top level is the CI/CD gate (0–100 %). `evaluation.quality_threshold` is the per-case pass threshold for `weighted_match` (0–1). `evaluation.judge_threshold` is the per-case pass threshold for `llm_judge` (0–1, default 0.70). These are three distinct concepts.
+> **Threshold naming:** `quality_threshold` at the top level is the CI/CD gate (0–100 %), compared with the best fail-safe pass rate among the combos `gate` names (every combo without one). `evaluation.quality_threshold` is the per-case pass threshold for `weighted_match` (0–1). `evaluation.judge_threshold` is the per-case pass threshold for `llm_judge` (0–1, default 0.70). These are three distinct concepts.
+
+> **Reasoning models** think before they answer, and the thinking comes out of `inference.max_tokens`. Many do, on OpenRouter (the `gpt-oss`, `nemotron`, `qwen3` and `lfm-3` families, free ones included) as locally (qwen3, gemma4, deepseek-r1). When the budget runs out before the answer, the reply is empty and the case is an API error: `⚠ API error: OpenRouter returned null content. Increase max_tokens. (finish_reason: length)` (or `… returned empty/non-text ('') content. …` from a server that sends empty text). Start at 1024–2048, even for a one-word label, and raise it when you see that error. The judge has its own budget, `evaluation.judge_max_tokens`.
 
 > **Validation:** `evalblink validate` — and `evalblink run`, which validates first — reports config mistakes as errors (exit 1) instead of failing mid-run:
 >
@@ -71,6 +77,27 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 > Single-brace `{variable}` syntax, a `max_tokens` below 200 with `llm_judge`, and a long `expected_output` are warnings (exit 0).
 >
 > **Sandboxed templates:** `template` and `system` render in a Jinja2 `SandboxedEnvironment` — filters such as `{{ items | join(", ") }}` work, but unsafe attribute access is blocked: a single unsafe attribute such as `{{ x.__class__ }}` renders as empty, while calling or chaining through one (`{{ x.__class__() }}`, `{{ x.__class__.__mro__ }}`) raises `jinja2.exceptions.SecurityError` — which `evalblink validate` reports as an error.
+
+## Choosing models and a judge
+
+**OpenRouter models** are named `vendor/model`: `openai/gpt-oss-20b`, `google/gemini-2.5-flash-lite`. A `:free` suffix (`liquid/lfm-3-1.7b:free`) is the free tier: it costs $0 but is rate-limited, and it still needs `OPENROUTER_API_KEY`. Find ids in the catalog (no key needed):
+
+```bash
+evalblink models --free --text          # free text models: text in, text-only out
+evalblink models --provider anthropic   # one vendor
+evalblink models --min-context 100k     # room for long inputs
+```
+
+**Check the ids before a long run.** `evalblink run my_benchmark.yaml --dry-run` needs no key and makes no completion call, and after the estimate it flags an id that isn't in the catalog, the judge's included when a case uses `llm_judge`, then exits 1: `✗ Unknown model 'openai/gpt-4o-mni': not in the OpenRouter catalog — did you mean 'openai/gpt-4o-mini'?`.
+
+**Local models** use the name the server knows, after its prefix: `ollama list` shows them (`ollama:qwen3:4b`). `--dry-run` doesn't check local names, but `run` does before its first call, and a missing one stops it with what the server has: `… has no model 'llama3.2'. Get it: ollama pull llama3.2. Available: qwen2.5:7b`. A [company gateway](#company-llm-gateways)'s models are checked the same way when it lists them (and `check_models` isn't `false`), so its `Available:` list gives the names to use. See [Local and self-hosted models](#local-and-self-hosted-models).
+
+**The judge** (`evaluation.judge_model`, one per benchmark) scores every `llm_judge` case of every model and prompt:
+
+- **Another vendor than the candidates.** A judge tends to favour its own vendor's replies; `run` warns at start when the judge is a candidate or shares a candidate's vendor (`⚠️  Self-preference risk: judge '…' shares vendor 'openai' with candidate(s): …`).
+- **Capable enough for the criteria.** A judge weaker than the candidates can miss subtle mistakes; a small judge is fine for checks as simple as the Quickstart's.
+- **Free judges are rate-limited,** and some reason at length before their verdict: `nvidia/nemotron-3.5-lightning:free` takes 2,000–6,000 tokens, more than the default `evaluation.judge_max_tokens` of 4096 allows on its longest verdicts: give such a judge 6144 or more. The [LLM-as-judge](#llm-as-judge) examples use the more concise `nvidia/nemotron-3-ultra-550b-a55b:free`.
+- **Its cost is extra:** one judge call per `llm_judge` case, model, prompt and repeat. `--dry-run` shows it on a `Judge cost (llm_judge cases)` line unless it is $0.
 
 ## Test cases from a CSV or JSONL file
 
@@ -101,6 +128,24 @@ conv_004,"I was charged twice, and the parcel never arrived.",billing,bill;order
 - **CSV / TSV:** the first row names the columns; field headers match whatever their case (`ID`, `Tags`, `Expected Output`). `tags` are separated by `;`. An empty cell leaves a field unset, while an empty variable stays an empty string. A `json_match`, `json_schema` or `weighted_match` `expected_output` is JSON in its cell (`"{""label"": ""billing""}"` once quoted the CSV way). Every row must have one cell per column, and an unclosed quote is an error rather than a cell that swallows the next rows. Excel's exports work: "CSV UTF-8" (with a byte-order mark), and the `;`-separated CSV it writes in locales that use a decimal comma.
 - **JSONL** (or `.ndjson`): one JSON object per line, with the same keys as a YAML test case; extra keys are variables too, and `null` leaves a field unset.
 - **No `id` column?** Each row is named after the line it starts on (`line_2`, `line_3`…).
+- **Mixing modes:** an `evaluation` column picks the mode per row, and the file's `evaluation` is the default for rows that leave it empty. Fill in the columns each row's mode needs and leave the others empty:
+
+  ```yaml
+  evaluation:
+    judge_model: "google/gemini-2.5-flash-lite"   # needed as soon as one row is llm_judge
+  test_cases:
+    file: cases/tickets.csv
+    evaluation: exact_match                       # rows with an empty `evaluation` cell
+  ```
+
+  ```
+  id,ticket,evaluation,expected_output,criteria,reference
+  t1,I was charged twice this month.,,billing,,
+  t2,The app crashes when I upload a photo.,,bug,,
+  t3,How do I close my account?,llm_judge,,"Gives the steps to close the account, or says where to find them. Invents no setting.",Settings > Account > Close account
+  ```
+
+  `t1` and `t2` are `exact_match` cases with no `criteria` or `reference`; `t3` is judged, with no `expected_output`. `ticket` fills `{{ ticket }}`.
 - Mistakes stop before any API call with the file and line: `Invalid test cases in bench.yaml: cases.csv:4: 3 cells but 2 columns — quote values that contain the delimiter`. A column whose name is close to a field (`expeced_output`) gets a warning, since it would otherwise silently become a variable.
 
 The file is expanded into the usual list before validation, so `validate`, `--dry-run`, the run filters and every report treat its rows exactly like YAML test cases. [`benchmarks/csv_classification.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/csv_classification.yaml) is a complete example.
@@ -273,12 +318,14 @@ test_cases:
     tags: ["frustration", "edge_case"]
 ```
 
-The judge reasons step by step before committing to a score (chain-of-thought-first, G-Eval / MT-Bench style). The judge returns a score of 1–5, normalized to 0–1. Cases scoring below `judge_threshold` count as failures. The judge gets its own output budget, `evaluation.judge_max_tokens` (default 4096), independent of the candidate's `inference.max_tokens`: judges that reason at length before answering can use thousands of tokens (the free `nvidia/nemotron-3.5-lightning:free` takes 2,000–6,000 per verdict, which is why the examples use the more concise `nemotron-3-ultra`) and return nothing when the budget runs out — raise it if you see `judge_api_error … finish_reason: length`. A failed judge call shows `⚠ judge API error: …` on the case's progress line, and a reply with no usable score (often JSON cut off by the budget) shows `⚠ judge error: …`; either way the reason is kept in the case's `error` field. The judge's reasoning is stored in the JSON record (`results[].test_cases[].reasoning`) — not in the Markdown report — so you can check *why* a response scored poorly. If the judge call fails or its reply has no usable score, the case is a pipeline error (`status` `judge_api_error` / `judge_error`, score `null`): it counts under **Errors** and is excluded from the score, never as a 0.
+The judge reasons step by step before committing to a score (chain-of-thought-first, G-Eval / MT-Bench style). The judge returns a score of 1–5, normalized to 0–1 as (score − 1) / 4: 1 → 0, 2 → 0.25, 3 → 0.5, 4 → 0.75, 5 → 1. A case passes when that is at least `judge_threshold`: the default `0.70` and `0.75` both need a 4 or 5, `0.5` a 3 or more, and anything above `0.75` a 5. The judge gets its own output budget, `evaluation.judge_max_tokens` (default 4096), independent of the candidate's `inference.max_tokens`: judges that reason at length before answering can use thousands of tokens (see [Choosing models and a judge](#choosing-models-and-a-judge)) and return nothing when the budget runs out — raise it if you see `judge_api_error … finish_reason: length`. A failed judge call shows `⚠ judge API error: …` on the case's progress line, and a reply with no usable score shows `⚠ judge error: …` with the end of the reply, suggesting a larger `evaluation.judge_max_tokens` only when the reply looks cut off; either way the reason is kept in the case's `error` field. A reply that is JSON as a whole (a fence around it allowed) is read strictly. A judge may also write its reasoning first and its verdict last: the verdict is then the last JSON object in the reply (bare or in a ```` ```json ```` fence, within its last 32,768 characters), and it needs both `reasoning` and `score`. A last object without them (the candidate's own JSON, quoted), or a reply that goes on after it into an unfinished object or a fence opened and never closed, has no usable score: an earlier draft verdict never stands in for it. Only fence lines after the verdict count (```` ``` ```` at the start of a line, up to 3 spaces in): a ```` ``` ```` in a sentence, in the reasoning or in prose before the verdict changes nothing; the fence that opens right before the verdict is its own, closed by the next fence line even after some text; and a fenced verdict whose closing fence never came is still read. The judge's reasoning is stored in the JSON record (`results[].test_cases[].reasoning`) — not in the Markdown report — so you can check *why* a response scored poorly. If the judge call fails or its reply has no usable score, the case is a pipeline error (`status` `judge_api_error` / `judge_error`, score `null`): it counts under **Errors** and is excluded from the score, never as a 0.
+
+**What the judge sees.** A single user message, built the same way for every case: evalblink's fixed instructions (the judge prompt can't be customised), then the prompt's rendered `template` as the original task, the case's `criteria`, the candidate's reply, and the case's `reference` when it has one. It does not see the prompt's `system` message, and it is told the criteria were not shown to the model being judged. It runs at temperature 0 with its own `judge_max_tokens`; the candidate's `inference` settings (`temperature`, `top_p`, `seed`, `response_format`, `extra_body`) don't apply to it. So write every rule the judge must check into `criteria` (or into the `template`): a rule that lives only in `system` — "keep it under 100 words" in the example above — is never checked unless `criteria` says it too.
 
 **Built-in bias mitigations:**
 - Judge prompt instructs against rewarding length (verbosity bias: 10–20% magnitude)
 - Judge prompt instructs against rewarding confident tone over accuracy (style bias)
-- If `evaluation.judge_model` shares a vendor with any candidate model, evalblink warns you at run start (self-preference bias: 10–25% magnitude)
+- If `evaluation.judge_model` shares a vendor with any candidate model, evalblink warns you at run start (self-preference bias: 10–25% magnitude). A judge that is also a candidate is reported as the same model. A local or gateway id (`ollama:qwen3:8b`) has no known vendor unless its model part is `vendor/model` (`lmstudio:google/gemma-3-4b`), so two different local models don't warn.
 
 ### Weighted match
 
@@ -338,12 +385,14 @@ test_cases:
     tags: ["summarize", "translate"]
 ```
 
-Returns a weighted score 0.0–1.0. Cases scoring below `evaluation.quality_threshold` are counted as failures.
+Returns a weighted score, 0.0–1.0 when the weights sum to 1. Cases scoring below `evaluation.quality_threshold` are counted as failures.
 
 **Scoring per dimension:**
-- `use_case`: F1 score — `2 × precision × recall / (precision + recall)` — on matched labels
-- `percent`: fraction of expected items within `tolerance` of the expected value
-- `order`: fraction of expected items with an exact order match
+- `use_case`: F1 score — `2 × precision × recall / (precision + recall)` — on matched labels. Labels match exactly, case included
+- `percent`: fraction of expected items whose label the reply has, with a `percent` within `tolerance` of the expected value (bounds included). `tolerance` is read only on the `percent` entry; it defaults to `0.20`
+- `order`: fraction of expected items whose label the reply has, with the same `order`
+
+The case score is `use_case × its weight + percent × its weight + order × its weight`. Nothing checks that the weights sum to 1, and they are not rescaled, but `evaluation.quality_threshold` is on a 0–1 scale: weights summing to 3 let a perfect reply score 3.0, and weights summing to 0.6 cap every score at 0.6. Make them sum to 1. A reply that isn't JSON, or isn't a list of objects with `use_case`, `percent` (a number) and `order`, scores 0.0: a task failure, not a pipeline error.
 
 ## Local and self-hosted models
 
@@ -374,20 +423,72 @@ providers:
     base_url: "https://vllm.lab.example/v1"
     api_key_env: "LAB_API_KEY"   # sent as `Authorization: Bearer …`; no key by default
     concurrency: 2               # requests at a time (default: the run's `concurrency`; built-in servers 1)
-    timeout: 900                 # seconds per request (default 600)
+    timeout: 900                 # seconds per attempt (default 600); a timed-out call names it
 ```
+
+**`base_url` is the API root, version path included**: `/v1` for Ollama, LM Studio, llama.cpp and vLLM. evalblink adds `/models` and `/chat/completions` to it. Without the `/v1`, `validate` passes and `run` carries on after the model check gets a 404 (`·  ollama at http://gpu-box.local:11434 answers (doesn't list its models): model names not checked`), then every case is an API error: `ollama (http://gpu-box.local:11434) returned a non-JSON response (HTTP 404): …`.
+
+Every setting of a provider:
+
+| Key | Type | Default | What it does |
+|---|---|---|---|
+| `base_url` | URL | Built-in: the table above. **Required** for a provider you add | The API root, `/v1` included; `${VAR}` allowed |
+| `api_key_env` | Variable name | None: no key is sent | The environment variable (or `.env` entry) that holds the key |
+| `api_key_header` | Header name | `Authorization` | The header that carries the key |
+| `api_key_prefix` | Text | `Bearer` in `Authorization`, none in another header | Written before the key; `""` sends the bare key |
+| `headers` | Mapping of header name → text | None | Sent with every request; `${VAR}` allowed |
+| `ca_bundle` | Path to a PEM file, or `system` | The usual public CAs (or `SSL_CERT_FILE`) | The CA to trust for this server: see [Company LLM gateways](#company-llm-gateways) |
+| `check_models` | `true` / `false` | `true` | `false` skips the model-name check before the run, and makes refused credentials at `/models` a warning |
+| `concurrency` | Whole number, 1–100 | Built-in: `1`. A provider you add: none (the run's `concurrency`) | Requests at a time to this server |
+| `timeout` | Seconds, above 0 | `600` | How long one attempt waits for the server (see [Concurrency and retries](#concurrency-and-retries)) |
+
+An entry under a built-in name (`ollama`, `lmstudio`, `llamacpp`, `vllm`) changes only the keys it sets: the rest keep their built-in values, the hints included (`Start it: ollama serve`, `Get it: ollama pull llama3.2`). An entry under a new name starts from the defaults of a provider you add.
+
+**Common setups:**
+
+```yaml
+# LM Studio on another port
+providers:
+  lmstudio:
+    base_url: "http://localhost:1235/v1"
+models: ["lmstudio:qwen/qwen3-8b"]
+```
+
+```yaml
+# llama.cpp, started with: llama-server -m qwen2.5-7b-instruct-q4_k_m.gguf
+models: ["llamacpp:qwen2.5-7b-instruct-q4_k_m"]   # the name is yours: name it after the file
+```
+
+```yaml
+# Ollama on another machine, as the built-in `ollama`: 1 request at a time, its hints kept
+providers:
+  ollama:
+    base_url: "http://gpu-box.local:11434/v1"
+models: ["ollama:llama3.2"]
+```
+
+```yaml
+# Ollama on another machine under a new name, next to the local one
+providers:
+  gpu:
+    base_url: "http://gpu-box.local:11434/v1"
+    concurrency: 1     # a provider you add has no cap of its own; no start/pull hints either
+models: ["ollama:llama3.2", "gpu:llama3.2"]
+```
+
+Ollama listens on `127.0.0.1` only by default: on the other machine, start it with `OLLAMA_HOST=0.0.0.0 ollama serve` (or set `OLLAMA_HOST` for its service) so it answers on the network. It has no key, so anyone who can reach that port can use it.
 
 An OpenRouter ID always has a `vendor/` before any colon (`meta-llama/llama-3.3-70b-instruct:free`), so it is never read as a provider. The judge (`evaluation.judge_model`) can be local too.
 
-**Before the first call**, `run` asks each local server for its models (`GET {base_url}/models`). A server that doesn't answer stops the run with the cause and how to start it (`Can't reach ollama at http://localhost:11434/v1 ([Errno 61] Connection refused). Is it running? Start it: ollama serve.`); a model it doesn't list stops it with how to get it and what it has (`… has no model 'llama3.2'. Get it: ollama pull llama3.2. Available: qwen2.5:7b`). Ollama's `llama3.2` matches its `llama3.2:latest`. llama.cpp is not checked (it serves the model it loaded, whatever the name), nor is a server that doesn't list models (`run` says so: `model names not checked`). An environment variable a provider reads that is unset (`api_key_env`, or a `${VAR}`) stops the run too, as does a server that refuses the credentials. When every model and the judge are local, `OPENROUTER_API_KEY` is not needed.
+**Before the first call**, `run` asks each local server for its models (`GET {base_url}/models`). A server that doesn't answer stops the run with the cause and how to start it (`Can't reach ollama at http://localhost:11434/v1 ([Errno 61] Connection refused). Is it running? Start it: ollama serve.`); a model it doesn't list stops it with how to get it and what it has (`… has no model 'llama3.2'. Get it: ollama pull llama3.2. Available: qwen2.5:7b`). Ollama's `llama3.2` matches its `llama3.2:latest`. llama.cpp is still asked, so a server that is down stops the run, but its model name is not checked: it serves the model it loaded, whatever the name (`·  llamacpp at http://localhost:8080/v1 answers (serves the model it loaded): model names not checked`). Nor are the names on a server that doesn't list models (`run` says so: `model names not checked`). An environment variable a provider reads that is unset or empty (`api_key_env`, or a `${VAR}`) stops the run too, as does a server that refuses the credentials. When every model and the judge are local, `OPENROUTER_API_KEY` is not needed.
 
 **Cost** reads $0 (unless the server reports a cost in `usage`): it runs on your hardware. `--dry-run` prices local models at $0, says so, and makes no network call at all when every model is local. Tokens come from the server's `usage`; a server that leaves it out counts 0.
 
-**Thinking models** (qwen3, gemma4, deepseek-r1…), common locally, reason before they answer and spend `max_tokens` on it: give them headroom (`benchmarks/local_models.yaml` uses 2048), or every reply comes back empty (`… returned empty/non-text ('') content. Increase max_tokens. (finish_reason: length)`).
+**Thinking models** (qwen3, gemma4, deepseek-r1…) spend `max_tokens` on reasoning before they answer: give them headroom (`benchmarks/local_models.yaml` uses 2048), or replies come back empty (`… returned empty/non-text ('') content. Increase max_tokens. (finish_reason: length)`). Hosted reasoning models do the same: see **Reasoning models** in [Configuration reference](#configuration-reference).
 
 **Latency** is the server's: load time on a cold model included, so the first case can be slow. Each built-in server gets one request at a time by default (`concurrency` per provider), so a local server's queue never counts as latency (a provider you add shares the run's `concurrency` unless it sets its own). The run's own `concurrency` caps every server, a provider's can only lower it (`validate` warns when it is higher), and the progress header names each lower cap (`5 at a time (ollama: 1 at a time)`). Raise a provider's `concurrency` only if the server really serves requests in parallel (vLLM, or Ollama with `OLLAMA_NUM_PARALLEL`).
 
-**Cache and errors** work as with OpenRouter: the cache key uses the full ID (`ollama:qwen2.5`) and the server's address, so two servers with a model of the same name — or one provider name pointed at a test and a production server — never share replies; transient failures are retried; a failed call is an `api_error` named after the server (`ollama (http://localhost:11434/v1) error …`). Example: `benchmarks/local_models.yaml`.
+**Cache and errors** work as with OpenRouter: the cache key uses the full ID (`ollama:qwen2.5`) and the server's address, so two servers with a model of the same name — or one provider name pointed at a test and a production server — never share replies; transient failures are retried; a failed call is an `api_error` named after the server (`ollama (http://localhost:11434/v1) error …`). The key holds the name, not the model the server runs: the name after `llamacpp:` is yours, so name it after the GGUF file you loaded and change it when you load another one (or run with `--no-cache`), or the new model gets the old one's cached replies. The same goes for an Ollama tag you pull again (`ollama pull llama3.2` after an update). Example: `benchmarks/local_models.yaml`.
 
 ### Company LLM gateways
 
@@ -403,6 +504,8 @@ providers:
     headers:                           # sent with every request
       X-App-Id: "${CUSTOM_APP_ID}"
     ca_bundle: certs/company-ca.pem    # your company's CA (PEM), relative to this file; or `system`
+    timeout: 300                       # seconds per attempt (default 600)
+    # check_models: false              # if the gateway's /models list is incomplete
 concurrency: 8                         # requests at a time, the gateway included
 models: ["custom:mistral-large", "custom:llama-3.3-70b"]
 evaluation:
@@ -412,14 +515,15 @@ inference:
   response_format: json_object         # if the gateway supports it
 ```
 
-- **`${VAR}`** in `base_url`, `headers` and `ca_bundle` reads that environment variable (or `.env`) when the request is built, so the YAML holds no secret and one file serves a test and a production gateway. `$VAR` without braces is sent as is (`validate` warns). An unset variable stops `run` before any call, naming each one and the setting that reads it.
-- **The key** goes in `Authorization: Bearer <key>` unless `api_key_header` / `api_key_prefix` say otherwise (`api_key_prefix: ""` sends the bare key). Surrounding blanks are stripped (a YAML `|` block's final newline too); a key or header value with a line break or another control character inside it stops the call with the setting's name, never its value. `api_key_env` is the variable's name (`CUSTOM_API_KEY`, not `${CUSTOM_API_KEY}`): `validate` says so, and never repeats a value that looks like a pasted key. When `/models` refuses the credentials (HTTP 401 / 403), `run` stops before any call; with `check_models: false` it warns and carries on.
+- **`${VAR}`** in `base_url`, `headers` and `ca_bundle` reads that environment variable (or `.env`) when the request is built, so the YAML holds no secret and one file serves a test and a production gateway. `$VAR` without braces is sent as is (`validate` warns). An unset or empty variable stops `run` before any call, naming each one and the setting that reads it (`✗  CUSTOM_API_KEY is not set (providers.custom.api_key_env reads it). Export it, or add it to a .env file.`). `validate` can't check a `base_url` or a `ca_bundle` file whose variable is unset when it runs: it reports the config valid, and `run` checks them.
+- **The key** goes in `Authorization: Bearer <key>` unless `api_key_header` / `api_key_prefix` say otherwise (`api_key_prefix: ""` sends the bare key). Surrounding blanks are stripped (a YAML `|` block's final newline too); a key or header value with a line break or another control character inside it stops the call with the setting's name, never its value. `api_key_env` is the variable's name (`CUSTOM_API_KEY`, not `${CUSTOM_API_KEY}`): `validate` says so, and never repeats a value that looks like a pasted key. When `/models` refuses the credentials (HTTP 401 / 403), `run` stops before any call; with `check_models: false` it warns and carries on. A gateway whose `/models` answers without a key (as OpenRouter's does) can't tell `run` the key is wrong: every case is then an API error, `custom (https://…/v1) error (HTTP 401): … Check CUSTOM_API_KEY and how it is sent: …`. Try a new gateway with `run --limit 1` (one test case per model and prompt) first.
 - **TLS.** A gateway signed by your company's CA fails with `CERTIFICATE_VERIFY_FAILED` until evalblink trusts that CA: `ca_bundle: <file.pem>` (relative to the YAML, `~` and `${VAR}` allowed) for this provider, `ca_bundle: system` for the operating system's certificates (macOS keychain, Windows store; needs `pip install "evalblink[truststore]"`), or `SSL_CERT_FILE=<file.pem>` for every request. evalblink's HTTP client (httpx) doesn't read `REQUESTS_CA_BUNDLE`; the error says so when that variable is set. Other certificate failures get their own hint: a certificate for another host name (use a name it lists in `base_url`), an expired one (check the clock), one the `ca_bundle` you set doesn't sign (ask for the full CA chain).
 - **Proxy.** `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` apply, with httpx's rules; with none of them set, the operating system's proxy settings do (macOS, Windows). An internal gateway usually belongs in `NO_PROXY`: its host name (`custom.example.com`), or host and port for a non-default port (`custom.example.com:8443` — an entry with `:443` or `:80` never matches). A proxy that refuses the connection, or can't be reached, is named in the error (`http://proxy.example.com:3128`, never its user:password); a proxy URL httpx can't parse stops the command with a message that doesn't quote it (percent-encode a `/`, `?` or `#` in its password).
 - **What `run` checks first:** the variables of every provider (all the unset ones in one message), then `GET {base_url}/models`. A failure gives the cause and a fix: an untrusted certificate, a certificate for another host name, a host name that doesn't resolve (VPN?), a proxy that refuses or can't be reached, a refused connection, refused credentials. A gateway that doesn't list models runs anyway; one whose list is incomplete needs `check_models: false`, which skips the name check and says so. A model name the list lacks stops the run with the names it has: a quick way to see what the gateway serves.
 - **`base_url` is the API root**, the part before `/chat/completions`: `validate` rejects a URL that ends in `/chat/completions`, `/completions` or `/models` and gives the root, and one that isn't usable (a bad port or host, a `#fragment`) — once its `${VAR}` are expanded too. A query stays at the end of each request URL (`https://…/v1?api-version=2024-10` → `…/v1/chat/completions?api-version=2024-10`). A user:password in the URL works (as Basic auth; percent-encode a `/`, `?` or `#` in it — `validate` says so without quoting it), and `validate` refuses it next to a key sent in `Authorization`, which it would replace. Messages and records show the URL as `scheme://host:port/path`: a user:password as `***@`, a query as `?…`, and a `${VAR}` that holds part of the URL (a token in the path) as written, since any of them may hold a secret. A plain `http://` URL to another machine that sends credentials (a key, headers or a user:password) gets a warning.
 - **Request parameters** for candidate calls: `inference.response_format` (`json_object`, or a `json_schema`), `top_p`, `seed`, and any other body field in `inference.extra_body`, which must be plain JSON (quote a date). They are part of the cache key. The judge keeps its own request.
-- **Cost** reads $0 unless the gateway reports a cost in `usage` (LiteLLM does), used as is; `--dry-run` counts gateway models at $0. **Retries** are the usual ones (408, 429, 502, 503, 504, timeouts and connection failures); a 500 is not retried. A setting left empty (`base_url:` with no value) counts as absent and keeps the built-in default.
+- **Model names** are the gateway's, `/` included: `custom:openai/gpt-4o` sends `openai/gpt-4o` to the `custom` provider. The provider is the part before the first colon when no `/` comes before it; an ID with a `/` before its first colon is OpenRouter's.
+- **Cost** reads $0 unless the gateway reports a numeric `usage.cost` in its replies, used as is. `--dry-run` and `max_cost_usd` count gateway models at $0 even when the gateway bills you (`Local and self-hosted models count $0 here (no OpenRouter price): …`): budget a paid gateway another way, for example with a `--dry-run` of a copy of the config whose models are the matching OpenRouter IDs. **Retries** are the usual ones (408, 429, 502, 503, 504, timeouts and connection failures); a 500 is not retried. A setting left empty (`base_url:` with no value) counts as absent and keeps the built-in default.
 
 Example: [`benchmarks/custom_labeling.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/custom_labeling.yaml) labels support conversations on a gateway, two prompts × two models, test cases from a CSV.
 
@@ -439,7 +543,7 @@ Latency is what you get through OpenRouter (or from your local server — see [L
 A score from 20 or 50 test cases is an estimate: run it on other cases of the same kind and it would move by several points. evalblink says by how much, so a 2-point gap isn't read as a winner.
 
 - **95 % interval.** Every combo's score comes with a 95 % confidence interval (Wilson score interval): `96.0% (87–99)` in the terminal table, a `95% CI` column in the Markdown report, `score_ci` in the JSON. It is computed over the number of scored *test cases*: more cases, narrower interval.
-- **Within noise.** The recommendation lists the combos whose score can't be told apart from the best one's at 95 % (Newcombe's interval for the difference of two proportions contains 0), closest first: `Within noise : anthropic/claude-sonnet-4.6 / v1 (94.0%), … — add test cases to separate them.` Treat those as ties and decide on cost or latency. `compare` marks a quality change of the same kind `within noise` in its Notes column, and the verdict says how many gains are beyond noise.
+- **Within noise.** The recommendation lists the combos whose score can't be told apart from the best one's at 95 % (Newcombe's interval for the difference of two proportions contains 0), closest first: `Within noise : anthropic/claude-sonnet-4.6 / v1 (94.0%), … — add test cases to separate them.` Treat those as ties and decide on cost or latency. `compare` marks a quality change of the same kind `within noise` in its Notes column, and the verdict says how many of the gains or drops are beyond noise.
 - **`repeats: N`** runs every model × prompt × test case N times. Models are not fully deterministic, even at `temperature: 0`; repeats show it. Each repeat is a separate call with its own cache entry (`conv_001 #2` on the progress line and in `compare --detailed`), the score is the pass rate over every repeat, and a case that passes on some repeats and fails on others is **flaky**: the recommendation counts them and the JSON lists them per combo (`flaky`). Repeats steady each case's verdict but are not new test cases, so the interval stays as wide as the number of test cases allows. `--dry-run` multiplies the estimate by N. With repeats, the per-tag table's **Cases** column counts runs (3 repeats of one case count 3).
 
 These are statistics over your test set, not guarantees: they can't fix a test set that doesn't look like your production traffic.
@@ -470,7 +574,7 @@ Estimate only — completion tokens assume max_tokens (capped at each model's ou
 ✓ Within budget: estimate $0.037360 ≤ max_cost_usd $10.000000.
 ```
 
-Per combo, **Est completion tok** is `max_tokens` (or the model's output limit, if lower) × the number of test cases × `repeats` (a ceiling — real outputs are usually shorter), and **Est cost** includes that combo's share of judge calls. The `Judge cost` line appears only when the estimated judge cost is non-zero — so not with a free (`:free`) judge model. A model that isn't in the catalog at all is almost always a typo: `--dry-run` prints `✗ Unknown model 'openai/gpt-4o-mni': not in the OpenRouter catalog — did you mean 'openai/gpt-4o-mini'?` and exits 1. A model listed with a negative or non-numeric price (such as the `openrouter/*` routers) has unknown pricing: it is excluded from the estimate with a warning (`No pricing for '<model>' — excluded from the estimate.`). Each budget is capped at the model's own output limit from the catalog (`top_provider.max_completion_tokens`); when `inference.max_tokens` or `evaluation.judge_max_tokens` is above it, `--dry-run` warns: `inference.max_tokens (5000) is above <model>'s output limit (2048 tokens) — lower it to 2048 or less.`
+Per combo, **Est completion tok** is `max_tokens` (or the model's output limit, if lower) × the number of test cases × `repeats` (a ceiling — real outputs are usually shorter), and **Est cost** includes that combo's share of judge calls. The `Judge cost` line appears only when the estimated judge cost is non-zero or unknown — so not with a free (`:free`) judge model. A model that isn't in the catalog at all is almost always a typo: `--dry-run` prints `✗ Unknown model 'openai/gpt-4o-mni': not in the OpenRouter catalog — did you mean 'openai/gpt-4o-mini'?` and exits 1. A model listed with a negative or non-numeric price (such as the `openrouter/*` routers) has unknown pricing: its cost is never shown as $0. Its row reads `unknown` (a priced candidate with an unpriced judge shows the known part, `$0.000060 + judge ?`, and an unpriced candidate with a priced judge `? + judge $0.000022`), and the total leaves it out and says so: `The total leaves out <model>: no price, cost unknown.` With `max_cost_usd`, the budget line then reads `Within budget without the unpriced models: …` instead of a ✓. A model missing from the catalog is shown the same way before the `Unknown model` error. Each budget is capped at the model's own output limit from the catalog (`top_provider.max_completion_tokens`); when `inference.max_tokens` or `evaluation.judge_max_tokens` is above it, `--dry-run` warns: `inference.max_tokens (5000) is above <model>'s output limit (2048 tokens) — lower it to 2048 or less.`
 
 Set `max_cost_usd` in the YAML to enforce a budget: `--dry-run` exits 1 if the estimate exceeds it, which makes it safe to gate in CI before committing to a full run.
 
@@ -505,9 +609,13 @@ concurrency: 5    # max parallel requests (default: 5)
 | Sequential | ~8–12 minutes |
 | Concurrent (default: 5) | ~45–90 seconds |
 
+**Model order.** Cases are queued model by model, in the order of `models` (then prompt, then test case), and the run's workers take them in that order. A case waiting for a local server's slot holds a worker: with `ollama:llama3.2` first, `concurrency: 5` and Ollama's 1 at a time, four workers wait while one case is served, and a hosted model listed after it starts only once every local case has a worker. List hosted models first to see their results first. List the local model first when it is the slow part: the hosted cases then run alongside its last ones, and the run ends sooner.
+
 Transient API failures — HTTP 408 / 429 / 502 / 503 / 504, whether on the status line or in the JSON error body, plus local timeouts and connection errors — are retried with exponential backoff (1 s, 2 s, 4 s), up to 4 attempts. A rate limit (429) waits longer — 5 s, 10 s, 20 s plus up to 1 s of random jitter, so parallel workers don't retry in lockstep — or the server's `Retry-After` seconds when it sends them (capped at 60 s); when the retries run out, the error says it was rate-limited and suggests retrying later, lowering `concurrency` or adding a paid model. Other client-side errors (an undecodable body, a redirect loop) fail the call at once, without a retry. Any other failure of a call surfaces as a clear error (with the HTTP status when known): an error status, a non-JSON body such as an HTML 502 page, a reply with no usable `choices` / `message`, null or empty content, or missing usage data. An empty reply suggests raising `max_tokens` only when it ran out of tokens (`finish_reason: length`, or no reason given); one that stopped on its own (`finish_reason: stop`, which free judges sometimes do) suggests retrying or another model, since a bigger budget would not help.
 
-**A failed call never aborts the run.** A candidate call that still fails after its retries — or hits a non-transient error such as an unknown model or a bad key — is recorded with `status: "api_error"`, `match_score: null`, `match_result: false`, an empty `response`, the message in `error`, and zero tokens/cost; its progress line shows `⚠ API error:` and the reason, and evalblink carries on. A failed judge call is recorded the same way as a judge error (see [LLM-as-judge](#llm-as-judge)). Either kind counts in the **Errors** column and is excluded from the score; the JSON and Markdown results are still written, and the end of the run prints a prominent warning with the number of pipeline errors excluded from scores. If *nothing* could be scored, the run exits 1 (see [CI/CD integration](#cicd-integration)).
+**Timeouts.** An attempt on OpenRouter times out after 120 s. That is fixed: `openrouter` is a reserved provider name, so it takes no `providers:` entry. An attempt on a local server or gateway times out after its provider's `timeout` (default 600 s); the wait for a free slot under the provider's `concurrency` comes before that clock starts. A call makes up to 4 attempts, so one that times out every time takes 4 × the timeout plus 1 + 2 + 4 s of backoff before it becomes an API error (`… request timed out after 4 attempt(s) (600 s each, providers.ollama.timeout) — …`): about 8 minutes on OpenRouter, 40 on a provider left at the default. The model-list check `run` makes before the first call waits at most 30 s per server (less if the provider's `timeout` is lower).
+
+**A failed call never aborts the run.** A candidate call that still fails after its retries — or hits a non-transient error such as an unknown model or a bad key — is recorded with `status: "api_error"`, `match_score: null`, `match_result: false`, an empty `response`, the message in `error`, and zero tokens/cost; its progress line shows `⚠ API error:` and the reason, and evalblink carries on. A failed judge call is recorded the same way as a judge error (see [LLM-as-judge](#llm-as-judge)). Either kind counts in the **Errors** column and is excluded from the score; the JSON and Markdown results are still written, and the end of the run prints a prominent warning with the number of pipeline errors excluded from scores and their kinds (`⚠  3 of 300 case(s) hit a pipeline error (API error) and are excluded from scores.`; `API error, judge error` when both occurred). If *nothing* could be scored, the run exits 1 (see [CI/CD integration](#cicd-integration)). A combo where every case is a pipeline error has no score: `—` in the tables, `score: null` in the JSON, and it is never named best, fastest or best value; when nothing at all was scored, the output gives no recommendation.
 
 No single test case can crash a run: anything unexpected while rendering or scoring one case (for example a template that uses `random`) records that case as `status: "internal_error"`, the same way as an API error, and the run carries on.
 
@@ -515,7 +623,9 @@ No single test case can crash a run: anything unexpected while rendering or scor
 
 ## Caching
 
-Every successful API response (candidate and judge) is cached under `.evalblink_cache/` by the SHA256 of the request payload: model (the full ID, `ollama:` prefix included, and a local server's address), rendered system prompt, rendered prompt, temperature, max_tokens, and any `inference` request parameter (`top_p`, `seed`, `response_format`, `extra_body`). When you iterate on prompt v2, all v1 responses are served from cache at zero cost. Failed calls are never cached. A judge reply that arrives but can't be parsed (`judge_error`) *is* cached: `--no-cache` retries it for that run only (it neither reads nor writes the cache), so run `evalblink cache clear --yes` to drop the bad entry for good. `--no-cache` bypasses the cache for every call of the run, candidate and judge. A cache entry that can't be read or doesn't have the expected shape counts as a miss: the call is made again and the entry is overwritten. If the cache can't be written (for example the cache directory is read-only), evalblink prints `Could not write the response cache (…); continuing.` once and the run goes on uncached; a model catalog that can't be cached also gives a warning and the command goes on.
+Every successful API response (candidate and judge) is cached under `.evalblink_cache/` by the SHA256 of the request payload: model (the full ID, `ollama:` prefix included, and a local server's address), rendered system prompt, rendered prompt, temperature, max_tokens, and any `inference` request parameter (`top_p`, `seed`, `response_format`, `extra_body`). When you iterate on prompt v2, all v1 responses are served from the cache without a new call, so you don't pay for them again. Failed calls are never cached. A judge reply that arrives but can't be parsed (`judge_error`) *is* cached: `--no-cache` retries it for that run only (it neither reads nor writes the cache), so run `evalblink cache clear --yes` to drop the bad entry for good. `--no-cache` bypasses the cache for every call of the run, candidate and judge. A cache entry that can't be read or doesn't have the expected shape counts as a miss: the call is made again and the entry is overwritten. If the cache can't be written (for example the cache directory is read-only), evalblink prints `Could not write the response cache (…); continuing.` once and the run goes on uncached; a model catalog that can't be cached also gives a warning and the command goes on.
+
+A reply served from the cache keeps the cost and latency recorded when it was fetched. A rerun from the cache therefore shows the same **Cost** in the table, the record and `history`'s **Total Cost**, though it spent nothing. For what a run really costs, run it with `--no-cache`, or check your OpenRouter dashboard.
 
 ```bash
 evalblink cache stats            # cached responses, their size, and whether the model catalog is cached
@@ -561,7 +671,9 @@ evalblink compare results/2026-06-08_101500_customer-support-classification.json
 Verdict: Run B improves quality on 2/3 shared combo(s). None of these gains is beyond noise (95%).
 ```
 
-Changed combos are listed first. Scores leave out pipeline-error cases, so when a shared combo's error count differs between the runs, its quality Δ compares different sets of cases. Such a row is yellow, its Notes column reads `pipeline errors 2 → 0`, and the verdict leaves it out of the improved count and says how many were left out. Use `--detailed` to see which cases changed. `--detailed` adds per-combo test-case transitions (regressed / improved / new error / recovered) and a global summary.
+Changed combos are listed first. Scores leave out pipeline-error cases, so when a shared combo's error count differs between the runs, its quality Δ compares different sets of cases. Such a row is yellow, its Notes column reads `pipeline errors 2 → 0`, and the verdict leaves it out of its counts and says how many were left out. A shared combo with nothing scored in either run reads `no score in either run` and is left out the same way. The verdict counts gains and drops: `Run B improves quality on 2/3 shared combo(s).`, `Run B regresses quality on 1/3 shared combo(s).`, `Run B improves quality on 1/3 shared combo(s) and regresses on 1/3.` or `Run B leaves quality unchanged on all 3 shared combo(s).` When some of the changes are within noise, it adds how many are beyond it (`None of these gains is beyond noise (95%).`, `1 of these drops is beyond noise (95%).`); the unchanged verdict has no such note. Use `--detailed` to see which cases changed. `--detailed` adds per-combo test-case transitions (regressed / improved / new error / recovered) and a global summary.
+
+`evalblink history` lists the runs in `results/`, newest first, one row each: **Run ID**, **Benchmark**, **Timestamp**, **Best Score** (the highest combo score; `—` when nothing was scored), **Total Cost** and **Errors**. **Total Cost** is the only place the run total appears: the results table and the Markdown report give each combo's cost (judge calls included) with no total line, and in the JSON it is the sum of `results[].total_cost`. Cached replies count at their original cost (see [Caching](#caching)).
 
 `report` and `compare` exit with a one-line message when a results file is missing, unreadable, not JSON, or not shaped like a run record (it needs string `benchmark` and `timestamp` fields and a well-formed `results` list). `history` lists every readable run and prints `⚠  Skipping <reason>` for each file it can't use. `report` and `history` recompute the insights from `results`, so the `pipeline error(s) excluded from scoring` line and the history **Errors** column show the run total, matching the warning at the end of the run.
 
@@ -596,12 +708,27 @@ jobs:
 | `config` | the only YAML in `benchmarks/` | Benchmark YAML |
 | `args` | — | Extra `evalblink run` flags: `--tag smoke --limit 20`, `--no-cache`, `--dry-run` |
 | `openrouter-api-key` | the job's `OPENROUTER_API_KEY` | Pass a secret; not needed with `--dry-run` |
-| `baseline` | — | A kept run record; adds `compare <baseline> --fail-on-regression <max-drop>` |
+| `baseline` | — | A kept run record; adds `compare <baseline> --fail-on-regression <max-drop>`. Make it with the same `args` filters as the run, or the compare step fails |
 | `max-drop` | `2` | Pass-rate drop, in points, the baseline tolerates |
 | `package` | `evalblink` | What to `pip install`: `evalblink==0.2.0` to pin, `.` for a checkout |
 | `python-version` | `3.12` | |
 
 Outputs: `json` and `markdown`, the paths of the run record and report (empty on a dry run).
+
+**Budget check.** A live run never reads `max_cost_usd`; only `--dry-run` does. To stop the job before any paid call, put a dry-run step before the live one: it exits 1 when the estimate exceeds `max_cost_usd` or a model isn't in the OpenRouter catalog, and needs no key.
+
+```yaml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: alexandre-darmon/evalblink@v0.2.0   # estimate only
+        with:
+          config: benchmarks/my-benchmark.yaml
+          args: --dry-run
+      - uses: alexandre-darmon/evalblink@v0.2.0   # the live run
+        with:
+          config: benchmarks/my-benchmark.yaml
+          openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
+```
 
 ### Exit codes
 
@@ -615,10 +742,10 @@ Outputs: `json` and `markdown`, the paths of the run record and report (empty on
 
 - **Exit 1 before any API call** when the config fails validation, `OPENROUTER_API_KEY` is unset, empty or whitespace-only while an OpenRouter model is used, or a local server is down or lacks a model. `--dry-run` needs no API key.
 - **Exit 1 when nothing could be scored** — every case of the run is a pipeline error (`api_error`, `judge_api_error`, `judge_error`, `scorer_error`, `internal_error`). The results are still written.
-- **Otherwise the `quality_threshold` gate decides:** best combo ≥ `quality_threshold` → exit 0; below it → exit 1. With no `quality_threshold`, exit 0. The JSON record's `insights.passed` matches the exit code: it is `false` whenever nothing could be scored, even with `quality_threshold: 0` or none. The gate is fail-safe: it counts every case that could not be scored as a failure (passed / total cases), so a run where most calls failed can't pass on the few that were scored — while one timeout in a strong run still passes. The **Score** column itself still covers scored cases only (pipeline errors are counted under **Errors**), and when any occurred, the run ends with a warning giving their count.
+- **Otherwise the `quality_threshold` gate decides:** the best fail-safe pass rate among the gated combos (every combo without a `gate`) ≥ `quality_threshold` → exit 0; below it → exit 1. With no `quality_threshold`, exit 0. The JSON record's `insights.passed` matches the exit code: it is `false` whenever nothing could be scored, even with `quality_threshold: 0` or none. The gate is fail-safe: it counts every case that could not be scored as a failure (passed / total cases), so a run where most calls failed can't pass on the few that were scored — while one timeout in a strong run still passes. The **Score** column itself still covers scored cases only (pipeline errors are counted under **Errors**), and when any occurred, the run ends with a warning giving their count and kinds. A failed gate blames unscored cases (`… once the N case(s) that could not be scored count as failures.`) only when they decided it: N counts the unscored cases of the gated combos (every combo, without a `gate`) that have some score and whose scored cases alone would meet `quality_threshold`. When the gate covers several combos, the line names the ones it blames: `… once the N case(s) of <model> / <prompt>, … that could not be scored count as failures.` A gate over combos with no score at all always fails, whatever the threshold (`0` included): `FAIL: <gate> has no score: every gated case hit a pipeline error.`
 - **`gate:`** narrows the gate to one combo: `gate: {model: openai/gpt-4o-mini, prompt: v2}` makes the PASS/FAIL line read `PASS: openai/gpt-4o-mini / v2 score meets quality_threshold (80).` Either key can be left out. A `--model` / `--prompt` filter that removes the gated combo drops the gate for that run, with a note.
 - `--dry-run` exits 1 when the estimate exceeds `max_cost_usd` or a model isn't in the OpenRouter catalog (with a `did you mean` suggestion), 0 otherwise.
-- **Regression check between runs:** `evalblink compare <baseline> --fail-on-regression POINTS` compares a kept run record with the latest run of the same benchmark (and the same `run` filters), and exits 1 when a combo's pass rate drops by more than `POINTS` (`0` = any drop beyond ±0.05). The rate counts cases that couldn't be scored as failures, like the gate, so a run that breaks with new API errors fails it. Combos that ran different test cases (a `--tag` / `--limit` slice against a full run) aren't compared, and when no combo can be compared at all — the test set changed, or a model was renamed — it exits 1 and asks you to refresh the baseline. With no other run to compare with, it exits 0 with a note.
+- **Regression check between runs:** `evalblink compare <baseline> --fail-on-regression POINTS` compares a kept run record with the latest run of the same benchmark, and exits 1 when a combo's pass rate drops by more than `POINTS` (`0` = any drop beyond ±0.05). The rate counts cases that couldn't be scored as failures, like the gate, so a run that breaks with new API errors fails it. When that latest run used other `run` filters than the baseline (a `--tag` / `--limit` slice against a full-run baseline), it ran other test cases: the check names both sides' filters and exits 1 rather than fall back to an older run (`… Run the benchmark with the same filters as the baseline, or refresh the baseline.`), so make the baseline with the same filters (the Action's `args`). With the same filters, combos that ran different test cases (the test set changed) aren't compared, and when no combo can be compared at all — the test set changed, or a model was renamed — it exits 1 and asks you to refresh the baseline. It also exits 1 when the shared combos have no score in either run (`FAIL: nothing to compare — no shared combo with the same test cases has a score in either run (every case hit a pipeline error).`), and when `results/` holds runs but none of the baseline's benchmark — a renamed benchmark: `FAIL: no regression check possible. No run of '<benchmark>' in results/: the latest runs are of other benchmarks (…). Renamed the benchmark? Refresh the baseline.` Only when `results/` holds no other run at all does it exit 0 with a note.
 
 ```yaml
 # Keep a baseline record in the repo (copy one from results/ after a good run).
@@ -630,11 +757,52 @@ Outputs: `json` and `markdown`, the paths of the run record and report (empty on
 
 The regression check compares pass rates point for point; `compare` also marks the changes that are within noise (see [Statistics](#statistics-intervals-noise-and-repeats)), which tells you whether a failed check is worth a second look or a re-run with more cases.
 
+**Choosing `POINTS` (the Action's `max-drop`).** One case is worth 100 / (test cases × `repeats`) points of a combo's pass rate: 2.5 points with 40 test cases, 10 with 10. The check fails on a drop of *more than* `POINTS`, so with the Action's default `max-drop: 2` and 40 cases a single case that flips fails the job. To tolerate one flipped case, set it a little above one case's worth (`3` for 40 cases); keep it below to fail on any flip.
+
+**Flaky models.** Unscored cases count as failures in the regression check, and it looks at every shared combo. A rate-limited free model that hits more API errors than in the baseline run can therefore fail it even when nothing else changed. The `quality_threshold` gate looks only at the best combo (or the `gate` one), so another model's errors don't fail it. In CI, run only the models you rely on (`args: -m openai/gpt-4o-mini`, and make the baseline with the same filters), or use paid models there.
+
+**Keeping the baseline.** After a run you're happy with, copy its record into the repo and commit it: `cp results/<run>.json benchmarks/baseline.json`. Refresh it the same way when the test cases, models, benchmark `name` or `args` filters change: combos it doesn't share with the run aren't checked, and when none can be compared the check fails. Keep `results/` and `.evalblink_cache/` out of git (list both in `.gitignore`); only the baseline needs committing.
+
+## Limitations
+
+What evalblink doesn't do today (some of it is on the [roadmap](https://github.com/alexandre-darmon/evalblink#roadmap)):
+
+- **One turn per prompt.** Each call sends an optional `system` message and one user message rendered from `template`: no multi-turn conversations and no few-shot message lists (put examples in the template text).
+- **Text only.** Messages are plain text: no images, audio or files in a prompt.
+- **No tool or function calling, no streaming.** Only the reply's text content is scored; a reply with no text (such as a tool call) is an `api_error`. `extra_body` can't set `stream`.
+- **OpenAI-compatible chat completions APIs only.** Every call goes to `/chat/completions` on OpenRouter or a server you declare. A provider's native API (Anthropic Messages, Gemini) is reached through OpenRouter or a gateway that speaks the OpenAI format.
+- **One `inference:` block for every model.** No per-model `temperature`, `max_tokens` or other settings.
+- **One judge per benchmark, with a fixed prompt.** `evaluation.judge_model` grades every `llm_judge` case; you write each case's `criteria` (and optional `reference`), not the judge prompt. No pairwise (A vs B) judging.
+- **It calls models, not your application.** A RAG pipeline or an agent can't be the thing under test.
+
 ## CLI details
 
-**API key.** `OPENROUTER_API_KEY` comes from the environment or a `.env` file read from the directory you run `evalblink` in (or the nearest parent that has one), never from the installed package's directory. `evalblink run` exits 1 with a clear message, before any API call, if it is unset, empty or whitespace-only — unless every model it calls is local (`ollama:…`), which needs none. A key with a non-ASCII character (a pasted `…` or curly quote) can't be sent in an HTTP header: every call fails with a clear `api_error` (and `models` / `--dry-run` / `init` say so in one line). Save `.env` as UTF-8 (a BOM is fine); a file in another encoding is ignored with a warning. `evalblink validate` and `evalblink run --dry-run` need no API key and make no completion calls (`--dry-run` only fetches the public model catalog).
+**API key.** `OPENROUTER_API_KEY` comes from the environment or a `.env` file read from the directory you run `evalblink` in (or the nearest parent that has one), never from the installed package's directory. A variable already set in the environment wins over the same one in `.env`, for every variable it holds (`CUSTOM_API_KEY` too): `OPENROUTER_API_KEY=… evalblink run` overrides the file. `evalblink run` exits 1 with a clear message, before any API call, if it is unset, empty or whitespace-only — unless every model it calls is local (`ollama:…`), which needs none. A key with a non-ASCII character (a pasted `…` or curly quote) can't be sent in an HTTP header: every call fails with a clear `api_error` (and `models` / `--dry-run` / `init` say so in one line). Save `.env` as UTF-8 (a BOM is fine); a file in another encoding is ignored with a warning. `evalblink validate` and `evalblink run --dry-run` need no API key and make no completion calls (`--dry-run` only fetches the public model catalog).
 
 `evalblink run` and `evalblink validate` with no path use the only YAML in `benchmarks/` (what `init` writes) and print `Using <path>` to stderr. With several YAMLs there, they use `benchmarks/exact_match_classification.yaml` when it exists (as in this repo) and otherwise exit with the list to pick from; with none, they suggest `evalblink init`.
 
+`evalblink --version` prints the installed version, and `evalblink <command> -h` lists a command's options. Short flags: `run -v` (`--verbose`), `-m` (`--model`), `-p` (`--prompt`), `-t` (`--tag`), `-n` (`--limit`); `compare -d` (`--detailed`); `init -y` and `cache clear -y` (`--yes`).
+
 - `models --min-context` takes values like `100k`, `8K` or `131072`; anything else is an argparse usage error (exit 2). A catalog price that is negative or non-numeric (OpenRouter quotes `-1` for its `openrouter/*` routers) is unknown: `models` shows it as `?` and `--free` leaves it out.
 - `init` asks three questions: a name, the evaluation mode (`exact_match` or `llm_judge`) and the models to compare, comma-separated. Press Enter at each for the defaults. It then writes a complete, commented starter: an example prompt and example test cases, `temperature: 0`, `max_tokens: 1024` (headroom for free reasoning models), `concurrency: 2` (free models rate-limit bursts) and, for `llm_judge`, the free judge `nvidia/nemotron-3-ultra-550b-a55b:free`. The file validates and runs as-is; replace the example test cases with your own in your editor. The default model is the free `liquid/lfm-3-1.7b:free` (or the first free catalog model if OpenRouter has retired it). While you choose, it lists up to five free text models from the catalog (text in, text-only out; audio and image generators are left out) and a small paid option without free-tier rate limits, `openai/gpt-oss-20b`, with its price. That option is never preselected. Models absent from the catalog get a warning, and an empty name or model list is asked again. `init` carries on without suggestions when the catalog can't be fetched. The output file is the optional path argument, or `benchmarks/<slug>.yaml`, relative to the directory you run `init` in (never the install directory); `init` prints its absolute path when done (`benchmarks/benchmark.yaml` for a name with no letters or digits); an existing file is only overwritten after you confirm. `init --yes` asks nothing and writes the `exact_match` starter with the default model, refusing to overwrite an existing file. Before writing, `init` runs `validate` on the result and exits 1 without writing if there are errors.
+
+### Run filters
+
+`evalblink run` can run a slice of a benchmark without editing it. The whole config is validated first, so a filter never hides a mistake elsewhere.
+
+| Flag | Keeps | Repeatable |
+|---|---|---|
+| `-m`, `--model ID` | that model, written as in `models` | yes |
+| `-p`, `--prompt ID` | that prompt id | yes |
+| `-t`, `--tag TAG` | test cases with that tag; given several times, cases with any of them | yes |
+| `-n`, `--limit N` | the first N test cases, in config (or file) order, after `--tag` | no |
+
+```bash
+evalblink run my_benchmark.yaml -m openai/gpt-4o-mini -p v2
+evalblink run my_benchmark.yaml -t edge_case -t non_english -n 5
+```
+
+- A filtered run prints `Filtered: 1 model(s) × 1 prompt(s) × 4 case(s)` to stderr, and `--dry-run` estimates only the slice.
+- An unknown name exits 1 with the available ones: `No model 'openai/gpt-4o-mni' in the config. Available: openai/gpt-4o-mini, anthropic/claude-sonnet-4.6, mistralai/mistral-small-2603`. When no test case has any of the given tags, it exits 1 too (`No test case has tag 'smoke'.`; with several, `… 'smoke' or 'billing'.`), and `--limit` must be 1 or more (a usage error, exit 2).
+- A `gate` whose model or prompt is filtered out is dropped for that run, with `Note: gate ignored — its combo is filtered out.`; the `quality_threshold` gate then looks at the best combo of the slice.
+- The filters are saved in the JSON record as `filters` (for example `{"tag": ["edge_case"], "limit": 5}`; `null` without filters). `evalblink compare` with no run named pairs the latest run with the latest earlier run of the same benchmark and filters, and `compare <baseline> --fail-on-regression` fails when the latest run's filters differ from the baseline's (see [Exit codes](#exit-codes)).

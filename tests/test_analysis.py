@@ -5,9 +5,12 @@ All pure — no API, no I/O.
 
 from __future__ import annotations
 
+import pytest
+
 from evalblink.analysis import (
     best_quality,
     best_value,
+    combo_score,
     summarize,
     tag_breakdown,
 )
@@ -134,6 +137,14 @@ def test_best_value_prefers_score_per_dollar():
     assert best_value([pricey, cheap]) is cheap
 
 
+def test_best_value_breaks_ties_under_the_cost_floor_by_lower_cost():
+    # Both cost under the floor: the same score per (floored) dollar.
+    pricier = _combo("openai/gpt-oss-20b", "p", 66.7, 0.000023, [])
+    cheaper = _combo("google/gemini-flash-lite", "p", 66.7, 0.000006, [])
+    assert best_value([pricier, cheaper]) is cheaper
+    assert best_value([cheaper, pricier]) is cheaper
+
+
 def test_best_value_falls_back_to_top_score_when_all_free():
     low = _combo("low", "p", 70.0, 0.0, [])
     high = _combo("high", "p", 95.0, 0.0, [])
@@ -227,3 +238,109 @@ def test_a_gate_matching_no_combo_never_passes():
     }
     summary = summarize([combo], 50, {"model": "nope"})
     assert summary["gate_score"] == 0.0 and summary["passed"] is False
+
+
+# ── combos with nothing scored (every case a pipeline error) ─────────────────
+
+
+def _unscored(model, prompt_id, total_cost=0.0, score=None):
+    """A combo whose cases all hit a pipeline error: score ``None`` (or the
+    ``0.0`` records from before that rule stored)."""
+    combo = _combo(model, prompt_id, score, total_cost, [_error_case(["t"])] * 3)
+    return {**combo, "success": 0, "scored": 0, "errors": 3, "total": 3}
+
+
+def _scored(model, prompt_id, success, total_cost):
+    cases = [{**_case(["t"], i < success), "id": f"c{i}"} for i in range(3)]
+    combo = _combo(model, prompt_id, success / 3 * 100, total_cost, cases)
+    return {**combo, "success": success, "scored": 3, "errors": 0, "total": 3}
+
+
+def test_combo_score_is_none_with_nothing_scored_old_records_included():
+    assert combo_score(_unscored("m", "v1")) is None
+    assert combo_score(_unscored("m", "v1", score=0.0)) is None  # old record
+    # An old record without `scored`: total minus errors gives it away.
+    assert combo_score({"score": 0.0, "total": 2, "errors": 2}) is None
+    assert combo_score({"score": 0.0, "total": 2, "errors": 0}) == 0.0
+    assert combo_score(_scored("m", "v1", 0, 0.0)) == 0.0  # a real 0 %
+
+
+def test_an_unscored_combo_is_never_best_fastest_or_tied():
+    # The scored combo really is 0 % and costs more: before, the all-error
+    # combo tied it at 0.0 and won on cost.
+    for score in (None, 0.0):  # current records, and old ones
+        dead = {**_unscored("m/dead", "v1", score=score), "latency_p50_s": 0.1}
+        real = {**_scored("m/real", "v1", 0, 0.0001), "latency_p50_s": 2.0}
+        other = {**_scored("m/other", "v1", 1, 0.0002), "latency_p50_s": 3.0}
+        assert best_quality([dead, real])["model"] == "m/real"
+        assert best_value([dead, real])["model"] == "m/real"
+        summary = summarize([dead, real, other], None)
+        assert summary["best_quality"]["model"] == "m/other"
+        assert summary["fastest"]["model"] == "m/real"  # not the faster dead one
+        assert "m/dead" not in [c["model"] for c in summary["within_noise"]]
+
+
+def test_nothing_scored_names_no_best_combo():
+    results = [_unscored("m", "v1"), _unscored("m", "v2")]
+    assert best_quality(results) is None and best_value(results) is None
+    summary = summarize(results, None)
+    assert summary["best_quality"] is None and summary["best_value"] is None
+    assert summary["best_interval"] is None and summary["tag_breakdown"] == []
+    assert summary["fastest"] is None and summary["within_noise"] == []
+    assert summary["errors"] == 6 and summary["passed"] is False
+    # An old record of the same run (score 0.0) reads the same.
+    old = [_unscored("m", "v1", score=0.0), _unscored("m", "v2", score=0.0)]
+    assert summarize(old, None)["best_quality"] is None
+
+
+def test_a_gated_combo_with_no_score_fails_the_gate():
+    results = [_scored("a", "v1", 3, 0.0), _unscored("b", "v1")]
+    assert summarize(results, 0)["passed"] is True  # the best combo decides
+    gated = summarize(results, 0, {"model": "b"})
+    assert gated["passed"] is False and gated["gate_score"] == 0.0
+    # Nothing to blame: 0 % is not below 0, the gate failed on having no score.
+    assert gated["gate_scored"] is False and gated["gate_blamed"] == []
+    assert gated["gate_combos"] == 1
+
+
+def _mixed(model, success, errors, total=4):
+    """A combo with ``errors`` unscored cases, ``success`` of the rest passed."""
+    combo = _combo(model, "v1", None, 0.0, [])
+    if total > errors:
+        combo["score"] = success / (total - errors) * 100
+    return {**combo, "success": success, "total": total, "errors": errors}
+
+
+@pytest.mark.parametrize(
+    "results, threshold, gate, blamed",
+    [
+        # Passing: nothing to blame.
+        ([_mixed("a", 3, 1)], 50, None, []),
+        # Its scored cases alone clear the bar: the unscored one decided it.
+        ([_mixed("a", 3, 1)], 90, None, [("a", 1)]),
+        # It fails on its scored cases anyway.
+        ([_mixed("a", 1, 1)], 90, None, []),
+        # Only the gated combos' unscored cases count, never another's.
+        ([_mixed("a", 3, 1), _mixed("b", 1, 0)], 90, {"model": "b"}, []),
+        # A combo with nothing scored, beside one with a score: not blamed.
+        ([_mixed("a", 3, 1), _mixed("b", 0, 4)], 90, None, [("a", 1)]),
+    ],
+)
+def test_the_gate_names_the_combos_whose_errors_failed_it(
+    results, threshold, gate, blamed
+):
+    summary = summarize(results, threshold, gate)
+    assert [(c["model"], c["errors"]) for c in summary["gate_blamed"]] == blamed
+    assert summary["gate_combos"] == (1 if gate else len(results))
+    assert summary["gate_scored"] is True
+    assert summarize(results, None, gate)["gate_blamed"] == []  # no gate set
+
+
+@pytest.mark.parametrize("threshold", [0, 50, 80, 100])
+def test_a_gate_with_no_score_fails_on_that_at_any_threshold(threshold):
+    # Its unscored cases are not "below the threshold once counted as
+    # failures": there is no score at all, whatever the bar.
+    results = [_mixed("a", 4, 0), _mixed("b", 0, 4)]
+    summary = summarize(results, threshold, {"model": "b"})
+    assert summary["passed"] is False and summary["gate_scored"] is False
+    assert summary["gate_blamed"] == []

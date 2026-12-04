@@ -104,13 +104,50 @@ def test_llm_judge_adds_judge_cost():
     assert row["est_judge_cost"] >= JUDGE_MAX_TOKENS * 4.0
 
 
-def test_missing_pricing_is_recorded_and_zero_cost():
+def test_missing_pricing_is_recorded_and_left_out_of_the_total():
     config = _config(
         [{"id": "c1", "variables": {"q": "abcd"}, "evaluation": "exact_match"}],
     )
     est = estimate.estimate(config, models_meta={})  # no pricing for m/x
     assert est["missing_pricing"] == ["m/x"]
+    assert est["rows"][0]["est_cost"] is None  # unknown, not a free $0
     assert est["total_cost"] == 0.0
+
+
+def test_an_unknown_model_has_no_cost_and_stays_out_of_the_total():
+    config = _config(
+        [{"id": "c1", "variables": {"q": "abcd"}, "evaluation": "exact_match"}],
+        max_tokens=10,
+    )
+    config["models"] = ["m/x", "m/typo"]
+    est = estimate.estimate(config, {"m/x": _meta(prompt=1.0, completion=1.0)})
+    known, unknown = est["rows"]
+    assert known["est_cost"] == 11.0 and unknown["est_cost"] is None
+    assert unknown["est_prompt_tokens"] == 1  # tokens are still estimated
+    assert est["total_cost"] == 11.0
+    assert [u["model"] for u in est["unknown_models"]] == ["m/typo"]
+
+
+def test_an_unpriced_judge_leaves_the_judge_cost_unknown():
+    config = _config(
+        [
+            {
+                "id": "c1",
+                "variables": {"q": "abcd"},
+                "evaluation": "llm_judge",
+                "criteria": "x",
+            },
+            {"id": "c2", "variables": {"q": "abcd"}, "evaluation": "exact_match"},
+        ],
+        evaluation={"judge_model": "j/none"},
+        max_tokens=10,
+    )
+    meta = {"m/x": _meta(prompt=1.0, completion=1.0), "j/none": _meta(None, None)}
+    est = estimate.estimate(config, meta)
+    [row] = est["rows"]
+    assert row["est_cost"] == 22.0 and row["est_judge_cost"] is None
+    assert est["total_cost"] == 22.0 and est["judge_cost"] == 0.0
+    assert est["missing_pricing"] == ["j/none"]
 
 
 def test_over_budget_flag():
