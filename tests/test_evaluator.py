@@ -52,6 +52,32 @@ def test_extract_json_raises_on_garbage():
         _extract_json("not json at all")
 
 
+@pytest.mark.parametrize(
+    "reply, value",
+    [
+        ('```json {"a": 1}```', {"a": 1}),
+        ('```json\n{"a": 1}  \n \t```', {"a": 1}),
+        ('```\n{"a": "x  "}\n```', {"a": "x  "}),
+        ('{"a": "```"}', {"a": "```"}),
+    ],
+)
+def test_extract_json_strips_the_closing_fence(reply, value):
+    assert _extract_json(reply) == value
+
+
+def test_extract_json_is_linear_in_a_whitespace_run():
+    # re.sub(r"\s*```$", …) took 8.5 s on 100,000 spaces.
+    started = time.perf_counter()
+    for reply in (
+        '```json\n{"a": "' + " " * 100_000 + "x",
+        "```json\n" + " " * 100_000 + "x" + " " * 100_000 + "```",
+    ):
+        with pytest.raises(json.JSONDecodeError):
+            _extract_json(reply)
+    assert evaluator.json_match('```json\n{"a": "' + " " * 100_000, {"a": 1}) == 0.0
+    assert time.perf_counter() - started < 0.5
+
+
 # --- judge_vendor_warning ---------------------------------------------------
 
 
@@ -700,6 +726,37 @@ D = '{"reasoning": "draft", "score": 2}'
         # The block opened before the last 32,768 characters scanned: fence
         # lines are counted over the whole reply.
         f"Notes.\n{F}\n" + "x " * 20_000 + f"\n{V}\n{F}",
+        # A block left open further up (a quoted reply cut off mid-block): a
+        # fence line after "Fix:" opens a new block, which closes.
+        f"Reply:\n{F}\nprint(1)\n\nVerdict:\n{V}\n\nFix:\n{F}\nx\n{F}",
+        f"Reply:\n{F}python\ndef f():\nVerdict: {V}\nThat's all.\n{F}\nThanks.",
+        # Judges nest quoted fences badly: "```\n{…}\n```" is a fenced verdict
+        # whatever the fence lines before it say.
+        f"Q:\n{F}\nHere:\n{F}python\nx = 1\n{F}\n{F}\n\nVerdict:\n{F}\n{V}\n{F}\n",
+        f"The response was:\n{F}\ndef f():\n    return 1\n\nVerdict:\n{F}\n{V}\n{F}",
+        # A line that starts with inline code is no fence line (CommonMark: a
+        # backtick fence's info string has no backtick).
+        f"{F}json{F} fences were used.\n\n{F}\n{V}\n{F}\n",
+        f"Note:\n{F}js{F} is how it starts.\nVerdict:\n{F}\n{V}\n{F}",
+        # A ``` right after the object, on its line: not a fence line...
+        f"Thinking.\n{V} {F}",
+        f"Thinking.\n{V}{F}",
+        # ...but the end of the verdict's block, if any; "```python" opens one.
+        f"x\n{F}json\n{V}{F}python\nprint()\n{F}\n",
+        # Tilde fences: a ``` inside a ~~~ block is content.
+        f"Analysis.\n~~~json\n{V}\n~~~",
+        f"The candidate answered:\n~~~\n{F}\n~~~\n\n{F}json\n{V}\n{F}\n",
+        # A block left open further up, then the verdict and a code example
+        # introduced without a colon: its fences pair up.
+        (
+            f"Reply:\n{F}python\ndef f(x):\n    return 1\n\nAnalysis.\n{V}\n\n"
+            f"Example\n{F}\nx = 1\n{F}\n"
+        ),
+        # Text after the verdict that only looks like a cut: inline code ending
+        # in a colon, a fence mentioned at the end of a sentence, a nested object.
+        f"{V}\nThe key was `score:`",
+        f"{V}\nThe reply should end with {F}",
+        '{"reasoning": "fine", "detail": {"a": 1}, "score": 4}',
     ],
 )
 def test_judge_reads_a_verdict_in_a_block_opened_before_it(
@@ -721,10 +778,6 @@ def test_judge_reads_a_verdict_in_a_block_opened_before_it(
         f"Analysis.\n{F}\nVerdict:\n{V}\n{F}\nOn reflection:\n{F}\nThe score",
         # Three spaces of indent still make a fence line.
         f"Thinking.\n{V}\n   {F}\nx",
-        # An earlier block left open (a quoted reply cut off mid-block) holds
-        # the verdict, so the bare fence after it closes that block and the
-        # next one is never closed: read as above, by design.
-        f"Reply:\n{F}\nprint(1)\n\nVerdict:\n{V}\n\nFix:\n{F}\nx\n{F}",
     ],
 )
 def test_judge_still_rejects_a_reply_cut_off_after_its_verdict(
@@ -734,6 +787,68 @@ def test_judge_still_rejects_a_reply_cut_off_after_its_verdict(
     client = client_factory(completion(reply, completion_tokens=200))
     result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
     assert result["status"] == "judge_error"
+    assert "it looks cut off, so raise evaluation.judge_max_tokens" in result["error"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        # A draft, then the final verdict cut off right after its "{" (and
+        # whitespace) or its opening fence: never the draft's score.
+        f"Draft:\n{F}json\n{D}\n{F}\nWait, let me reconsider.\n\nFinal verdict:\n{{\n",
+        f"So: {D}. Hmm, actually the answer is right. Final: {{ ",
+        f"Draft: {D}\nFinal verdict: {{",
+        f"R\n{F}python\nx=1\n{F}\n{D}\nFinal:\n{F}json\n",
+        f"Draft:\n~~~json\n{D}\n~~~\nFinal verdict:\n~~~json\n",
+        f"Thinking.\n{F}json\n{D}\nFinal:\n{F}JSON\n",
+        f"Thinking.\n{F}json\n{D}{F}json\n",
+        # ...or right after a label announcing it.
+        f"Draft: {D}\n\nFinal verdict:",
+        # The draft in a block left open earlier (a quoted reply cut off
+        # mid-code, or quotes nested badly): a ```json line after it opens a
+        # new block, and so does a bare one ending the reply.
+        (
+            f"The response under review:\n{F}python\ndef add(a, b):\n    return a +"
+            f"\n\n(the candidate's reply stops mid-code)\n\nDraft: {D}\n\n"
+            f"Wait, the task only asked for a signature. Final verdict:\n{F}json\n"
+        ),
+        (
+            f"The candidate answered:\n{F}\nHere's code:\n{F}python\nx = 1\n{F}\n"
+            f"{F}\n\nDraft: {D}\n\nOn reflection, final verdict:\n{F}json\n"
+        ),
+        f"Q:\n{F}python\ndef f(\nDraft: {D}\nOn reflection\n{F}\n",
+        f"Q:\n{F}python\n" + "c\n" * 20_000 + f"Draft: {D}\nFinal:\n{F}json\n",
+        # A line starting with inline code is no fence: the ```json opens one.
+        f"{F}json{F} fences were used.\nDraft: {D}\n\nFinal verdict:\n{F}json\n",
+        # An inline fence opener, or the start of one, ending the reply.
+        f"Draft: {D}\nFinal verdict: {F}json\n",
+        f"Draft: {D}\nFinal verdict: {F}",
+        f"Draft: {D}\nSo the final is {F}json",
+        f"{F}json\n{D}\n{F}\nRevised verdict {F}json\n",
+        f"Draft: {D}\nFinal verdict:\n``",
+        f"Draft: {D}\nFinal: [",
+        # The final verdict cut off after an object nested in it.
+        'R.\n{"reasoning": "x", "items": [{"reasoning": "i", "score": 1}',
+        'R.\n{"reasoning": "x", "items": [{"reasoning": "i", "score": 1}, ',
+        f'Draft: {D}\nFinal: {{"reasoning": "x", "per": {{"reasoning": "y", "score": 5}}, "sc',
+        f'R.\n{F}json\n{{"reasoning": "x", "items": [{{"reasoning": "i", "score": 1}}',
+        # A draft in a block left open further up, then a closed example and
+        # a label with a fence ending the reply.
+        (
+            f"Q:\n{F}python\ndef f(x):\n    return 1\n\nAnalysis.\n{D}\nEx\n{F}\n"
+            f"x\n{F}\nFinal verdict:\n{F}\n"
+        ),
+    ],
+)
+def test_judge_never_scores_a_draft_when_cut_off(
+    disable_cache, client_factory, completion, reply
+):
+    with pytest.raises(json.JSONDecodeError):
+        evaluator._judge_verdict(reply)
+    assert evaluator._looks_cut_off(reply, 200, 4096)
+    client = client_factory(completion(reply, completion_tokens=200))
+    result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
+    assert result["status"] == "judge_error" and result["score_raw"] is None
     assert "it looks cut off, so raise evaluation.judge_max_tokens" in result["error"]
 
 
