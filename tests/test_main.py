@@ -834,7 +834,10 @@ def test_bad_results_file_is_a_clean_error(
     monkeypatch.chdir(tmp_path)
     assert _run_cli(["history"]) == 0
     out = capsys.readouterr().out
-    assert "Skipping" in out and reason in out
+    line = out.splitlines()[0]  # one sentence per reason, then "Skipped."
+    assert line.startswith("⚠  ") and line.endswith(". Skipped.")
+    assert os.path.join("results", "r.json") in line and reason in line
+    assert "Skipping" not in line and ".. " not in line
 
 
 def test_missing_results_file_is_a_clean_error(tmp_path):
@@ -1068,7 +1071,9 @@ def test_record_missing_case_fields_is_rejected_by_report_and_history(
     code = _run_cli(["report", str(path)])
     assert isinstance(code, str) and drop in code
     assert _run_cli(["history"]) == 0
-    assert "Skipping" in capsys.readouterr().out
+    assert capsys.readouterr().out.startswith(
+        f"⚠  {os.path.join('results', 'x.json')} is not an evalblink run record: "
+    )
 
 
 def test_deeply_nested_yaml_is_invalid_yaml(tmp_path):
@@ -1143,10 +1148,30 @@ def test_no_path_in_the_repo_keeps_the_example_default(monkeypatch, tmp_path, ca
     assert f"Using {main.DEFAULT_CONFIG}" in capsys.readouterr().err
 
 
-def test_no_path_and_no_benchmarks_suggests_init(monkeypatch, tmp_path):
+@pytest.mark.parametrize("command", ["validate", "run"])
+@pytest.mark.parametrize("folder", [False, True])
+def test_no_path_and_no_benchmarks_suggests_init(
+    monkeypatch, tmp_path, capsys, command, folder
+):
     monkeypatch.chdir(tmp_path)
-    code = _run_cli(["validate"])
-    assert isinstance(code, str) and "evalblink init" in code
+    if folder:
+        (tmp_path / "benchmarks").mkdir()  # empty
+    assert _run_cli([command]) == (
+        "No benchmark config in benchmarks/.\n"
+        "Create one with `evalblink init` or pass a path:"
+        f" evalblink {command} <config.yaml>"
+    )
+    assert "Using" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["validate", "run"])
+def test_a_missing_config_names_the_command(tmp_path, command):
+    path = str(tmp_path / "missing.yaml")
+    assert _run_cli([command, path]) == (
+        f"Config not found: {path}\n"
+        "Create one with `evalblink init` or pass another path:"
+        f" evalblink {command} <config.yaml>"
+    )
 
 
 # ── models --text ─────────────────────────────────────────────────────────────
@@ -1939,6 +1964,96 @@ def test_a_baseline_alone_in_results_still_passes_with_a_note(
     assert "No other run of 'B' in results/ to compare with. Nothing to check." in (
         capsys.readouterr().out
     )
+
+
+# ── compare: a baseline is never compared with an older run ─────────────────
+
+
+@pytest.mark.parametrize("where", ["results", "copy"])
+def test_a_baseline_that_is_the_newest_run_has_nothing_to_check(
+    monkeypatch, tmp_path, capsys, where
+):
+    monkeypatch.chdir(tmp_path)
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 10, 0),  # older and better: not run B
+        ("2026-01-02_000000_b", "B", 0, 0),
+    )
+    newest = tmp_path / "results" / "2026-01-02_000000_b.json"
+    baseline = newest
+    if where == "copy":  # `cp results/<run>.json benchmarks/baseline.json`
+        (tmp_path / "benchmarks").mkdir()
+        baseline = tmp_path / "benchmarks" / "baseline.json"
+        baseline.write_text(newest.read_text())  # a newer mtime than any run
+    message = "No run of 'B' in results/ newer than the baseline to compare with."
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 0
+    captured = capsys.readouterr()
+    assert f"{message} Nothing to check." in captured.out
+    assert "REGRESSION" not in captured.out and "Comparing" not in captured.err
+    assert _run_cli(["compare", str(baseline)]) == message
+    # Once a run is made after it, that run is checked.
+    _results_dir(tmp_path, ("2026-01-03_000000_b", "B", 9, 0))
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 0
+    captured = capsys.readouterr()
+    assert "→ results/2026-01-03_000000_b.json" in captured.err
+    assert "No regression beyond 0 point(s)." in captured.out
+
+
+def test_an_older_baseline_is_compared_with_the_latest_run(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b", "B", 9, 0),
+        ("2026-01-02_000000_b", "B", 10, 0),  # kept as the baseline
+        ("2026-01-03_000000_b", "B", 5, 0),
+        ("2026-01-04_000000_b", "B", 8, 0),
+    )
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text((tmp_path / "results" / "2026-01-02_000000_b.json").read_text())
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "1"]) == 1
+    captured = capsys.readouterr()
+    assert "baseline.json → results/2026-01-04_000000_b.json" in captured.err
+    assert "REGRESSION: a/b / v1 pass rate -20.0 points" in captured.out
+
+
+def test_same_second_reruns_are_ordered_by_their_suffix_for_a_baseline(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    # Written newest first, so the mtimes disagree with the rerun numbers.
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_000000_b-3", "B", 10, 0),
+        ("2026-01-01_000000_b-2", "B", 0, 0),
+        ("2026-01-01_000000_b", "B", 0, 0),
+    )
+    rerun = tmp_path / "results" / "2026-01-01_000000_b-3.json"
+    assert _run_cli(["compare", str(rerun), "--fail-on-regression", "0"]) == 0
+    assert "newer than the baseline" in capsys.readouterr().out
+    first = tmp_path / "results" / "2026-01-01_000000_b-2.json"
+    assert _run_cli(["compare", str(first), "--fail-on-regression", "0"]) == 0
+    captured = capsys.readouterr()
+    assert "b-2.json → results/2026-01-01_000000_b-3.json" in captured.err
+    assert "No regression beyond 0 point(s)." in captured.out
+
+
+def test_a_kept_baseline_not_in_results_is_compared_whatever_its_timestamp(
+    monkeypatch, tmp_path, capsys
+):
+    # Made on a laptop east of UTC, it reads later than the CI run after it.
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "kept").mkdir()
+    _results_dir(
+        tmp_path,
+        ("2026-01-01_140000_b", "B", 10, 0),
+        ("2026-01-01_130500_b", "B", 5, 0),  # the CI run, in UTC
+    )
+    baseline = tmp_path / "kept" / "baseline.json"
+    (tmp_path / "results" / "2026-01-01_140000_b.json").rename(baseline)
+    assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 1
+    assert "REGRESSION: a/b / v1 pass rate -50.0 points" in capsys.readouterr().out
 
 
 def test_benchmark_names_are_listed_once_newest_first_and_capped():
