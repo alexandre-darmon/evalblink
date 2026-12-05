@@ -411,11 +411,15 @@ evalblink compare <run_a> <run_b> --detailed   # which test cases changed
 <summary>Full output as text</summary>
 
 ```
- DELTA: 2026-06-08_101500_customer-support-classification → 2026-06-10_143205_customer-support-classification
- Model                          Prompt  Quality Δ    Cost Δ       p50 latency Δ   Notes
- anthropic/claude-sonnet-4.6    v1      +4.0% ↑      +0.0002 ↑    -0.08 s ↓       within noise
- openai/gpt-4o-mini             v1      +6.0% ↑      stable       stable          within noise
- anthropic/claude-sonnet-4.6    v2      stable       stable       -0.12 s ↓
+                  DELTA: 2026-06-08_101500_customer-support-classification →
+                       2026-06-10_143205_customer-support-classification
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┓
+┃ Model                       ┃ Prompt ┃ Quality Δ ┃    Cost Δ ┃ p50 latency Δ ┃ Notes        ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━┩
+│ anthropic/claude-sonnet-4.6 │ v1     │   +4.0% ↑ │ +0.0002 ↑ │     -0.08 s ↓ │ within noise │
+│ openai/gpt-4o-mini          │ v1     │   +6.0% ↑ │    stable │        stable │ within noise │
+│ anthropic/claude-sonnet-4.6 │ v2     │    stable │    stable │     -0.12 s ↓ │              │
+└─────────────────────────────┴────────┴───────────┴───────────┴───────────────┴──────────────┘
 
 Verdict: Run B improves quality on 2/3 shared combo(s). None of these gains is beyond noise (95%).
 ```

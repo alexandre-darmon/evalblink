@@ -33,6 +33,7 @@ from .evaluator import (
     weighted_match,
 )
 from .openrouter import CANCELLED, close_clients, make_client, openrouter_request
+from .reporter import fmt_usd
 from .schemas import DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE, ERROR_LABELS
 
 # Templates come from user-supplied YAML: parse (validator) and render them in a
@@ -95,6 +96,12 @@ def _print_block(lines):
     """Print one case's verbose detail in one go, followed by a blank line."""
     with _VERBOSE_LOCK:
         print("\n".join(lines) + "\n", flush=True)
+
+
+def _shown(value):
+    """A text for a detail line without trailing whitespace (a YAML ``>`` / ``|``
+    block's or a reply's final newline): a blank line would split the case's block."""
+    return value.rstrip() if isinstance(value, str) else value
 
 
 def _run_case(client, model, prompt, config, test_case, verbose, use_cache, sample):
@@ -178,7 +185,7 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
     rendered, rendered_system = render_template(
         prompt, config.get("variables"), test_case
     )
-    detail.append(f"Rendered prompt: {rendered}")
+    detail.append(f"Rendered prompt: {_shown(rendered)}")
     inference = config.get("inference") or {}
     eval_config = config.get("evaluation") or {}
     error = None
@@ -206,7 +213,7 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
             "cost": 0.0,
             "latency_s": None,
         }
-    detail.append(f"Raw response: {response['response']}")
+    detail.append(f"Raw response: {_shown(response['response'])}")
 
     match_result = False
     match_score = None
@@ -290,18 +297,18 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
     detail.append(
         f"Prompt tokens: {response['prompt_tokens']} "
         f"Completion tokens: {response['completion_tokens']} "
-        f"Cost: ${response['cost']:.6f}"
+        f"Cost: {fmt_usd(response['cost'])}"
     )
     # What the reply was checked against: a judge's criteria, a Python scorer,
     # else the expected output (those two modes have none).
     if evaluation == "llm_judge":
-        detail.append(f"Criteria: {test_case.get('criteria')}")
+        detail.append(f"Criteria: {_shown(test_case.get('criteria'))}")
         if test_case.get("reference") is not None:
-            detail.append(f"Reference: {test_case['reference']}")
+            detail.append(f"Reference: {_shown(test_case['reference'])}")
     elif evaluation == "python":
         detail.append(f"Scorer: {test_case.get('scorer')}")
     else:
-        detail.append(f"Expected: {test_case.get('expected_output')}")
+        detail.append(f"Expected: {_shown(test_case.get('expected_output'))}")
     # A pipeline error is not a fail: the case has no score at all.
     if status in ERROR_LABELS:
         detail.append(f"Match result: not scored ({ERROR_LABELS[status]})")

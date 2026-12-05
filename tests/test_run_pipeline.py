@@ -325,9 +325,7 @@ def test_candidate_api_error_is_recorded_and_run_continues(
     data = json.loads(Path(out["json"]).read_text())
     assert data["results"][0]["test_cases"][1]["status"] == "api_error"
     assert data["insights"]["errors"] == 1
-    assert (
-        "| c1 | exact_match | False | API error |" in Path(out["markdown"]).read_text()
-    )
+    assert "| c1 | exact_match | — | API error |" in Path(out["markdown"]).read_text()
 
 
 # A bare `evaluation:` line in YAML parses as None — must read as absent.
@@ -689,6 +687,78 @@ def test_verbose_shows_a_judge_case_criteria_not_expected(monkeypatch, capsys):
         "Match result: True",
     ]
     assert not any(line.startswith("Expected:") for line in lines)
+
+
+def test_verbose_keeps_a_yaml_block_value_in_the_case_block(monkeypatch, capsys):
+    # YAML `>` / `|` blocks end with "\n": no blank line may split the block.
+    case = {
+        "id": "c1",
+        "variables": {"q": "x"},
+        "evaluation": "llm_judge",
+        "criteria": "be polite\nand short\n",
+        "reference": "Thanks!\n",
+    }
+    monkeypatch.setattr(runner, "openrouter_request", lambda *a, **k: _resp("hi"))
+    verdict = _resp(json.dumps({"reasoning": "fine", "score": 5}))
+    monkeypatch.setattr(evaluator, "openrouter_request", lambda *a, **k: verdict)
+    runner.run(_config([case], evaluation={"judge_model": "j/m"}), verbose=True)
+    lines = _verbose_block(capsys)
+    assert lines[-4:] == [
+        "Criteria: be polite",
+        "and short",
+        "Reference: Thanks!",
+        "Match result: True",
+    ]
+
+
+def test_verbose_keeps_a_yaml_block_expected_output_in_the_case_block(
+    monkeypatch, capsys
+):
+    monkeypatch.setattr(runner, "openrouter_request", lambda *a, **k: _resp("x"))
+    case = {"id": "c0", "variables": {"q": "x"}, "expected_output": "billing\n"}
+    runner.run(_config([{**case, "evaluation": "contains"}]), verbose=True)
+    lines = _verbose_block(capsys)
+    assert lines[-2:] == ["Expected: billing", "Match result: False"]
+
+
+def test_verbose_keeps_a_yaml_block_variable_in_the_case_block(monkeypatch, capsys):
+    # A `|` block variable ends in "\n", and so does the rendered prompt; a
+    # blank line inside the prompt is its content and stays.
+    monkeypatch.setattr(runner, "openrouter_request", lambda *a, **k: _resp("ok"))
+    case = {
+        "id": "c0",
+        "variables": {"q": "Customer message:\n\nI was charged twice.\n"},
+        "expected_output": "ok",
+    }
+    runner.run(_config([{**case, "evaluation": "exact_match"}]), verbose=True)
+    out = capsys.readouterr().out
+    assert (
+        "Rendered prompt: Customer message:\n\nI was charged twice.\nRaw response: ok\n"
+    ) in out
+
+
+def test_verbose_keeps_a_reply_ending_in_a_newline_in_the_case_block(
+    monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        runner, "openrouter_request", lambda *a, **k: _resp("billing\n\n")
+    )
+    case = {"id": "c0", "variables": {"q": "x"}, "expected_output": "billing"}
+    runner.run(_config([{**case, "evaluation": "exact_match"}]), verbose=True)
+    lines = _verbose_block(capsys)
+    assert "Raw response: billing" in lines
+    assert lines[-1] == "Match result: True"
+
+
+def test_verbose_shows_a_tiny_cost_as_paid(monkeypatch, capsys):
+    # A gateway reporting usage.cost 1e-7: 6 decimals would read as free.
+    monkeypatch.setattr(
+        runner, "openrouter_request", lambda *a, **k: _resp("ok", cost=1e-7)
+    )
+    case = {"id": "c0", "variables": {"q": "x"}, "expected_output": "ok"}
+    runner.run(_config([{**case, "evaluation": "exact_match"}]), verbose=True)
+    lines = _verbose_block(capsys)
+    assert "Prompt tokens: 10 Completion tokens: 5 Cost: <$0.000001" in lines
 
 
 def test_verbose_shows_a_judge_error_as_not_scored(monkeypatch, capsys):

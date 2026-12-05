@@ -187,6 +187,26 @@ def test_detailed_diff_aggregates_totals_worst_and_tags():
     assert summary["tag_net"][0]["tag"] == "edge_case"
 
 
+@pytest.mark.parametrize(
+    "improved, regressed, direction",
+    [
+        (0, 5, "(net 5 case(s) regressed)"),
+        (6, 0, "(net 6 case(s) improved)"),
+        (2, 2, "(no net quality change)"),
+    ],
+)
+def test_the_case_verdict_states_the_net_without_a_sign(improved, regressed, direction):
+    totals = {
+        "improved": improved,
+        "regressed": regressed,
+        "new_error": 0,
+        "recovered": 0,
+    }
+    verdict = compare._case_verdict(totals)
+    assert verdict == f"Run B: {improved} improved, {regressed} regressed {direction}."
+    assert "-" not in verdict and "+" not in verdict
+
+
 def test_detailed_diff_only_includes_shared_combos():
     a = _record("run_a", [_combo_tc("m/x", "v1", [_case("c1", True, 1.0)])])
     b = _record(

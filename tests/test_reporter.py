@@ -97,8 +97,11 @@ def test_write_embeds_insights_in_json_and_markdown(tmp_path, monkeypatch):
 
     md = Path(out["markdown"]).read_text()
     assert "Quality by tag" in md
-    assert "- **CI gate (quality_threshold):** 80" in md
-    assert "- **Per-case threshold:** None" in md
+    assert "- **CI gate (quality_threshold):** 80\n" in md
+    # exact_match only: no judge, no per-case threshold.
+    assert "None" not in md
+    assert "threshold:**" not in md.replace("CI gate (quality_threshold):**", "")
+    assert "Judge model" not in md
     assert "Recommendation" in md
     assert "edge_case" in md
 
@@ -142,11 +145,17 @@ def test_any_name_writes_results(tmp_path, monkeypatch):
 def test_markdown_shows_pipeline_error_status(tmp_path, monkeypatch, status, label):
     monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
     results = _results()
-    results[0]["test_cases"][1].update(status=status, match_score=None)
-    out = write({"name": "E"}, results, "ts")
-    assert (
-        f"| c2 | exact_match | False | {label} |" in Path(out["markdown"]).read_text()
+    results[0]["test_cases"][1].update(
+        status=status, match_score=None, match_result=False
     )
+    out = write({"name": "E"}, results, "ts")
+    md = Path(out["markdown"]).read_text()
+    # Unscored, not a fail: Match is blank, the Score column says why.
+    assert f"| c2 | exact_match | — | {label} |" in md
+    assert "| c2 | exact_match | False |" not in md
+    # The JSON keeps the documented match_result false.
+    data = json.loads(Path(out["json"]).read_text())
+    assert data["results"][0]["test_cases"][1]["match_result"] is False
 
 
 def test_yaml_dates_in_results_are_json_serialized(tmp_path, monkeypatch):
@@ -295,6 +304,131 @@ def test_estimate_of_priced_models_is_unchanged():
     assert "✓ Within budget: estimate $0.500000 ≤ max_cost_usd $1.000000." in out
 
 
+def _tiny_estimate(total, budget):
+    return {
+        "rows": [_estimate_row("m/tiny", total)],
+        "total_cost": total,
+        "judge_cost": 0.0,
+        "missing_pricing": [],
+        "over_output_limit": [],
+        "max_cost_usd": budget,
+        "over_budget": total > budget,
+    }
+
+
+@pytest.mark.parametrize(
+    "total, budget, row, line",
+    [
+        # A paid estimate too small for 6 decimals is not shown as free, and
+        # the budget reads as written, not rounded to $0.000000; the budget
+        # line shows the estimate to as many decimals as the budget.
+        (
+            1e-7,
+            4e-7,
+            "<$0.000001",
+            "✓ Within budget: estimate $0.0000001 ≤ max_cost_usd $0.0000004.",
+        ),
+        (
+            1e-6,
+            0,
+            "$0.000001",
+            "✗ Over budget: estimate $0.000001 exceeds max_cost_usd $0.000000.",
+        ),
+        (
+            3e-10,
+            0,
+            "<$0.000001",
+            "✗ Over budget: estimate <$0.000001 exceeds max_cost_usd $0.000000.",
+        ),
+        (
+            5e-7,
+            1e-7,
+            "<$0.000001",
+            "✗ Over budget: estimate $0.0000005 exceeds max_cost_usd $0.0000001.",
+        ),
+        (
+            0.0,
+            0.123456789,
+            "$0.000000",
+            "✓ Within budget: estimate $0.000000 ≤ max_cost_usd $0.123456789.",
+        ),
+        # 6 decimals would read the other way from the verdict.
+        (
+            1.37e-6,
+            0.0000012,
+            "$0.000001",
+            "✗ Over budget: estimate $0.0000014 exceeds max_cost_usd $0.0000012.",
+        ),
+        (
+            1.7e-6,
+            0.0000018,
+            "$0.000002",
+            "✓ Within budget: estimate $0.0000017 ≤ max_cost_usd $0.0000018.",
+        ),
+        # Even the budget's decimals would show the same figure: exact.
+        (
+            1.0000001,
+            1,
+            "$1.000000",
+            "✗ Over budget: estimate $1.0000001 exceeds max_cost_usd $1.000000.",
+        ),
+        (
+            0.30000000000000004,
+            0.3,
+            "$0.300000",
+            (
+                "✗ Over budget: estimate $0.30000000000000004 exceeds max_cost_usd"
+                " $0.300000."
+            ),
+        ),
+        # No trailing zeros past 6 decimals, and an integer budget exactly.
+        (
+            0.5,
+            0.1234567,
+            "$0.500000",
+            "✗ Over budget: estimate $0.500000 exceeds max_cost_usd $0.1234567.",
+        ),
+        (
+            0.5,
+            2**53 + 1,
+            "$0.500000",
+            (
+                "✓ Within budget: estimate $0.500000 ≤ max_cost_usd"
+                " $9007199254740993.000000."
+            ),
+        ),
+    ],
+)
+def test_estimate_never_rounds_a_tiny_cost_or_budget_to_zero(total, budget, row, line):
+    out = _rendered(reporter.render_estimate, _tiny_estimate(total, budget))
+    [table_row] = [x for x in out.splitlines() if "m/tiny" in x]
+    assert row in table_row
+    assert f"Estimated total cost: {row}" in out
+    assert line in out
+
+
+def test_estimate_rows_and_judge_cost_never_round_a_paid_amount_to_zero():
+    est = {
+        "rows": [
+            _estimate_row("m/a", 1e-7, judge_cost=None),
+            _estimate_row("m/b", None, judge_cost=1e-7),
+            _estimate_row("m/c", 1e-7, judge_cost=1e-7),
+        ],
+        "total_cost": 4e-7,
+        "judge_cost": 2e-7,
+        "missing_pricing": [],
+        "over_output_limit": [],
+        "max_cost_usd": None,
+        "over_budget": False,
+    }
+    out = _rendered(reporter.render_estimate, est)
+    assert "$0.000000" not in out
+    assert "<$0.000001 + judge ?" in out and "? + judge <$0.000001" in out
+    est["rows"] = est["rows"][2:]  # every judge priced: the judge line shows
+    out = _rendered(reporter.render_estimate, est)
+    assert "Judge cost (llm_judge cases): <$0.000001" in out
+
+
 # ── combos with nothing scored, and the results table's layout ──────────────
 
 
@@ -340,6 +474,48 @@ def test_a_combo_with_nothing_scored_shows_no_score(tmp_path, monkeypatch, score
     [row] = [line for line in table.splitlines() if "m/dead" in line]
     assert "│ — │" in " ".join(row.split()) and "0.0%" not in row
     assert json.loads(Path(out["json"]).read_text())["results"][1]["score"] == score
+
+
+@pytest.mark.parametrize(
+    "cost, text, column",
+    [(1e-7, "<$0.000001", "<$0.000001"), (-0.0, "$0.0000", "$0.000000")],
+)
+def test_best_value_line_shows_a_tiny_cost_as_paid(
+    tmp_path, monkeypatch, capsys, cost, text, column
+):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    [combo] = _results()
+    cases = [{**tc, "total_cost": cost} for tc in combo["test_cases"]]
+    combo = {**combo, "total_cost": cost, "test_cases": cases}
+    out = write({"name": "Tiny"}, [combo], "ts")
+    md = Path(out["markdown"]).read_text()
+    assert f"- **Best value:** m/cheap / v1 (50.0% · {text})" in md
+    printed = capsys.readouterr().out
+    assert f"Best value   : m/cheap / v1 (50.0% · {text}/run)" in printed
+    # The results table, the Markdown summary and per-case rows agree with it.
+    [row] = [line for line in printed.splitlines() if "m/cheap" in line and "│" in line]
+    assert f" {column} " in row
+    assert f"| 10 | 5 | {column} |" in md
+    assert f"| exact_match | True | 1.0000 | {column} |" in md
+
+
+@pytest.mark.parametrize(
+    "cost, text",
+    [
+        (0, "$0.000000"),
+        (0.0, "$0.000000"),
+        (-0.0, "$0.000000"),
+        (1e-7, "<$0.000001"),
+        (4.99e-7, "<$0.000001"),
+        (5.0000001e-7, "$0.000001"),
+        (1e-6, "$0.000001"),
+        (4.9e-5, "$0.000049"),
+        (0.0012345, "$0.001234"),
+        (2.5, "$2.500000"),
+    ],
+)
+def test_fmt_usd_never_shows_a_paid_cost_as_free(cost, text):
+    assert reporter.fmt_usd(cost) == text
 
 
 def test_nothing_scored_gives_no_recommendation(tmp_path, monkeypatch, capsys):
@@ -499,3 +675,228 @@ def test_the_tag_table_only_shows_with_tags(tmp_path, monkeypatch, capsys):
         del case["tags"]
     write(config, untagged, "b")
     assert "QUALITY BY TAG" not in capsys.readouterr().out
+    md = (tmp_path / "b_tags.md").read_text()
+    assert "Quality by tag" not in md
+    assert "## Recommendation" in md
+    assert "Quality by tag" in (tmp_path / "a_tags.md").read_text()
+
+
+def _judged_results():
+    results = _results()
+    results[0]["test_cases"][1]["evaluation"] = "llm_judge"
+    return results
+
+
+def _header(md: str) -> str:
+    return md.split("## Summary")[0]
+
+
+@pytest.mark.parametrize(
+    "evaluation, expected",
+    [
+        # The default pass mark applies: shown, never None.
+        (
+            {"judge_model": "j/model"},
+            ["- **Judge model:** j/model", "- **Judge threshold:** 0.7"],
+        ),
+        (
+            {"judge_model": "j/model", "judge_threshold": 0.85},
+            ["- **Judge model:** j/model", "- **Judge threshold:** 0.85"],
+        ),
+    ],
+)
+def test_the_markdown_header_shows_the_judge_settings_in_force(
+    tmp_path, monkeypatch, evaluation, expected
+):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    config = {"name": "J", "evaluation": evaluation}
+    out = write(config, _judged_results(), "ts")
+    header = _header(Path(out["markdown"]).read_text())
+    for line in expected:
+        assert line + "\n" in header
+    assert "None" not in header
+    assert "- **CI gate:** none\n" in header
+    assert "weighted_match" not in header
+    data = json.loads(Path(out["json"]).read_text())
+    assert data["judge_threshold"] == evaluation.get("judge_threshold", 0.7)
+
+
+def test_the_markdown_header_omits_the_judge_when_no_case_is_judged(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    # A judge configured, but this run (e.g. `run --tag`) judged no case.
+    config = {"name": "J", "evaluation": {"judge_model": "j/model"}}
+    out = write(config, _results(), "ts")
+    header = _header(Path(out["markdown"]).read_text())
+    assert "Judge" not in header and "None" not in header
+    assert json.loads(Path(out["json"]).read_text())["judge_threshold"] is None
+
+
+def test_the_markdown_header_names_the_weighted_match_threshold(tmp_path, monkeypatch):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    results = _judged_results()
+    results[0]["test_cases"][0]["evaluation"] = "weighted_match"
+    config = {
+        "name": "W",
+        "evaluation": {
+            "judge_model": "j/model",
+            "judge_threshold": 0.6,
+            "quality_threshold": 0.8,
+        },
+        "quality_threshold": 75,
+    }
+    out = write(config, results, "ts")
+    header = _header(Path(out["markdown"]).read_text())
+    assert "- **Judge threshold:** 0.6\n" in header
+    assert "- **Per-case threshold (weighted_match):** 0.8\n" in header
+    assert "- **CI gate (quality_threshold):** 75\n" in header
+
+
+@pytest.mark.parametrize(
+    "gate, shown", [(99.99995, "99.99995"), (80, "80"), (80.0, "80"), (0.825, "0.825")]
+)
+def test_the_markdown_header_shows_the_gate_as_written(
+    tmp_path, monkeypatch, gate, shown
+):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    out = write({"name": "G", "quality_threshold": gate}, _results(), "ts")
+    header = _header(Path(out["markdown"]).read_text())
+    assert f"- **CI gate (quality_threshold):** {shown}\n" in header
+
+
+@pytest.mark.parametrize(
+    "record_threshold, modes, expected",
+    [
+        # Neither threshold was set: the judge's default applied.
+        (None, ("exact_match", "llm_judge"), "- **Judge threshold:** 0.7\n"),
+        # Either of the two: an older record doesn't say which.
+        (0.8, ("exact_match", "llm_judge"), "- **Per-case threshold:** 0.8\n"),
+        (0.8, ("weighted_match", "exact_match"), "(weighted_match):** 0.8\n"),
+        # Neither a judged nor a weighted_match case: no threshold applied.
+        (0.8, ("exact_match", "contains"), "- **Max tokens:** 100\n"),
+    ],
+)
+def test_the_header_of_a_record_without_judge_threshold(
+    tmp_path, monkeypatch, record_threshold, modes, expected
+):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    results = _results()
+    for case, mode in zip(results[0]["test_cases"], modes):
+        case["evaluation"] = mode
+    record = {
+        "run_id": "2025-01-01_000000_old",
+        "benchmark": "Old",
+        "timestamp": "2025-01-01_000000",
+        "judge_model": "j/model",
+        "temperature": 0,
+        "max_tokens": 100,
+        "quality_threshold": record_threshold,
+        "results": results,
+    }
+    header = _header(Path(reporter.write_from_record(record)).read_text())
+    assert expected in header
+    assert "None" not in header
+    assert "- **CI gate:** none\n" in header
+    if "llm_judge" not in modes and "weighted_match" not in modes:
+        assert "threshold" not in header.lower()
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_report_regenerates_the_markdown_of_the_run(tmp_path, monkeypatch, old):
+    from evalblink.compare import load_record
+
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    results = _judged_results()
+    results.append({**_judged_results()[0], "model": "m/other"})
+    config = {
+        "name": "Gated",
+        "inference": {"temperature": 0, "max_tokens": 50},
+        "evaluation": {"judge_model": "j/model"},
+        "quality_threshold": 40,
+        "gate": {"model": "m/other", "prompt": "v1"},
+    }
+    out = write(config, results, "2026-01-01_000000")
+    md = Path(out["markdown"])
+    original = md.read_text()
+    assert (
+        "- **CI gate (quality_threshold):** 40 (gate: model m/other, prompt v1)\n"
+        in original
+    )
+    record = load_record(out["json"])
+    if old:  # a record from before `judge_threshold` was saved
+        del record["judge_threshold"]
+    md.unlink()
+    assert reporter.write_from_record(record) == str(md)
+    assert md.read_text() == original
+
+
+def test_report_of_a_record_from_before_gates_has_no_gate(tmp_path, monkeypatch):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    record = {
+        "run_id": "2025-01-01_000000_old",
+        "benchmark": "Old",
+        "timestamp": "2025-01-01_000000",
+        "results": _results(),
+        "insights": {"best_quality": None},  # no quality_threshold, no gate
+    }
+    md = Path(reporter.write_from_record(record)).read_text()
+    assert "- **CI gate:** none\n" in md
+    assert "None" not in md
+
+
+@pytest.mark.parametrize(
+    "delta, text",
+    [
+        (0.0, "stable"),
+        (-0.0, "stable"),
+        (4.99e-7, "stable"),
+        (-4.99e-7, "stable"),
+        (9.9e-7, "stable"),
+        (-9.9e-7, "stable"),
+        (1e-6, "+0.000001 ↑"),
+        (-1e-6, "-0.000001 ↓"),
+        (4.3e-5, "+0.000043 ↑"),
+        (-4.1e-5, "-0.000041 ↓"),
+        (4.9e-5, "+0.000049 ↑"),
+        (-4.9e-5, "-0.000049 ↓"),
+        (5e-5, "+0.0001 ↑"),  # reads as 0.0001 at 4 decimals: kept
+        (-5e-5, "-0.0001 ↓"),
+        (1e-4, "+0.0001 ↑"),
+        (-1e-4, "-0.0001 ↓"),
+        (0.0002, "+0.0002 ↑"),
+        (0.12345, "+0.1235 ↑"),
+        (None, "—"),
+    ],
+)
+def test_cost_delta_never_reads_zero_with_an_arrow(delta, text):
+    assert reporter._fmt_cost_delta(delta) == text
+
+
+@pytest.mark.parametrize(
+    "cost, text",
+    [
+        (0, "$0.0000"),
+        (0.0, "$0.0000"),
+        (-0.0, "$0.0000"),  # not "$-0.0000"
+        (1e-7, "<$0.000001"),
+        (4.99e-7, "<$0.000001"),  # 6 decimals would read $0.000000: free
+        (5e-7, "<$0.000001"),  # 4.99…e-7 in binary
+        (1e-6, "$0.000001"),
+        (3.4e-5, "$0.000034"),
+        (4.9e-5, "$0.000049"),
+        (5e-5, "$0.0001"),
+        (1e-4, "$0.0001"),
+        (0.0008, "$0.0008"),
+    ],
+)
+def test_best_value_cost_never_reads_zero_for_a_paid_run(cost, text):
+    assert reporter._fmt_cost(cost) == text
+
+
+def test_comparison_title_without_run_ids():
+    out = _rendered(
+        reporter.render_comparison,
+        {"run_a": None, "run_b": None, "rows": [], "verdict": "v"},
+    )
+    assert "None" not in out and "DELTA: run A → run B" in out

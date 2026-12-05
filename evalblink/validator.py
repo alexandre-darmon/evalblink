@@ -174,7 +174,7 @@ def _provider_problem(model: str, config: dict) -> str | None:
     if name is None or name in names:
         return None
     close = difflib.get_close_matches(name, names, n=1)
-    hint = f" — did you mean '{close[0]}:'?" if close else ""
+    hint = f" — did you mean '{close[0]}:'?" if close else "."
     return (
         f"'{model}' names an unknown provider '{name}'{hint} Built in:"
         f" {', '.join(sorted(providers.BUILTIN))}; add others under `providers:`"
@@ -551,6 +551,17 @@ def _check_providers(config: dict, errors: list[str], warnings: list[str]) -> No
                 errors.append(f"models[{i}]: {problem}")
 
 
+def _ends_anchored(pattern: str) -> bool:
+    """Whether a regex, trailing whitespace aside, ends with an end anchor
+    (``$``, ``\\Z``, ``\\z``), not an escaped ``\\$``."""
+    body = pattern.rstrip()
+    for anchor in ("$", "\\Z", "\\z"):
+        if body.endswith(anchor):
+            head = body[: -len(anchor)]
+            return (len(head) - len(head.rstrip("\\"))) % 2 == 0
+    return False
+
+
 def validate(config: dict) -> tuple[list[str], list[str]]:
     """Return (errors, warnings). Errors block the run; warnings are advisory."""
 
@@ -780,13 +791,42 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
                 )
             elif eval_type == "regex":
                 try:
-                    re.compile(expected)
+                    compiled = re.compile(expected)
                 # Not only re.error: a{4294967296} overflows, deep nesting recurses.
                 except (re.error, OverflowError, RecursionError, ValueError) as exc:
                     errors.append(
                         f"test_cases[{label}]: regex expected_output is not a"
                         f" valid regular expression: {exc}"
                     )
+                else:
+                    # Used as written: a YAML `|` / `>` block's final newline
+                    # must be in the reply, whose own end is stripped — unless
+                    # (?x) makes whitespace in the pattern insignificant. A
+                    # trailing space is usually meant ("Total: "), but not
+                    # after an end anchor (`^bill$  ` from a `|-` block or a
+                    # CSV cell): nothing can follow the stripped reply's end.
+                    verbose = compiled.flags & re.VERBOSE
+                    if expected.endswith("\n") and not verbose:
+                        warnings.append(
+                            f"test_cases[{label}]: regex expected_output ends with"
+                            " a newline, such as the one a YAML | or > block"
+                            " keeps: the pattern is used as written, so the reply"
+                            " must hold that newline, but its own trailing"
+                            " whitespace is ignored — remove the final newline"
+                            " (in YAML, write |- or >- instead of | or >)"
+                        )
+                    elif (
+                        not verbose
+                        and expected != expected.rstrip()
+                        and _ends_anchored(expected)
+                    ):
+                        warnings.append(
+                            f"test_cases[{label}]: regex expected_output has"
+                            " whitespace after its end anchor ($ or \\Z): the"
+                            " reply's own trailing whitespace is ignored, so the"
+                            " pattern can never match — remove the trailing"
+                            " whitespace"
+                        )
             elif eval_type == "exact_match" and len(expected) > max_tokens * 4:
                 warnings.append(
                     f"test_cases[{label}]: expected_output is long"

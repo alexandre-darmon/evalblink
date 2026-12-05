@@ -47,9 +47,14 @@ def disable_cache(monkeypatch):
 def completion():
     """Factory for a successful OpenRouter completion body."""
 
-    def _make(content, prompt_tokens=10, completion_tokens=5, cost=0.0):
+    def _make(
+        content, prompt_tokens=10, completion_tokens=5, cost=0.0, finish_reason=None
+    ):
+        choice = {"message": {"content": content}}
+        if finish_reason is not None:
+            choice["finish_reason"] = finish_reason
         return {
-            "choices": [{"message": {"content": content}}],
+            "choices": [choice],
             "usage": {
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,

@@ -584,9 +584,9 @@ def _case_verdict(totals) -> str:
     if not any(totals.values()):
         return "No test-case changes across shared combos."
     if net > 0:
-        direction = f"net +{net} case(s) improved"
+        direction = f"net {net} case(s) improved"
     elif net < 0:
-        direction = f"net {net} case(s) regressed"
+        direction = f"net {-net} case(s) regressed"
     else:
         direction = "no net quality change"
     err = ""
