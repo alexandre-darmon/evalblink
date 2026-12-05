@@ -3,7 +3,7 @@ name: "Customer Support Classification (exact match)"
 
 inference:
   temperature: 0
-  max_tokens: 1024  # headroom in case the model spends tokens on reasoning before the label
+  max_tokens: 2048  # headroom: the reasoning model can spend 1,000+ tokens before the label
 
 prompts:
   - id: "v1"

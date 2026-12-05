@@ -1144,12 +1144,16 @@ OUTPUT COLUMNS
   Notes           "within noise" when chance alone could explain the quality Δ;
                   "only in A" / "only in B" when a combo is missing from one run;
                   "pipeline errors 2 → 0" when its error count changed (yellow);
-                  "different test cases" when the runs ran other cases (yellow)
+                  "different test cases" when the runs ran other cases (yellow);
+                  "no score in either run" when nothing was scored (left out)
 
---fail-on-regression POINTS (for CI) exits 1 when a shared combo's pass rate —
-unscored cases counted as failures — drops by more than POINTS, when no
-combo could be compared at all, or when results/ holds runs but none of the
-baseline's benchmark (refresh the baseline).
+--fail-on-regression POINTS (for CI) compares the baseline with the latest
+run of its benchmark made after it, and exits 1 when a shared combo's pass
+rate (unscored cases counted as failures) drops by more than POINTS, when
+that run used other `run` filters than the baseline, when no combo could be
+compared or none has a score in either run, or when the runs made after the
+baseline are all of other benchmarks (a renamed benchmark). It exits 0 with
+a note when no run was made after the baseline.
 
 --detailed also shows per-combo case transitions and a global summary:
   regressed   pass → fail
@@ -1158,7 +1162,7 @@ baseline's benchmark (refresh the baseline).
   recovered   None → scored
 
 EXAMPLES
-  evalblink compare                                   # two latest runs of a benchmark
+  evalblink compare                                   # latest run vs the previous one, same filters
   evalblink compare results/run_a.json results/run_b.json --detailed
   evalblink compare 2026-10-30_0814 2026-10-30_0815   # run ID prefixes
   evalblink compare baseline.json --fail-on-regression 2   # CI: latest run vs a kept baseline
@@ -1274,8 +1278,9 @@ def build_parser():
         nargs="?",
         metavar="RUN_A",
         help="baseline run: a results JSON path or a run ID (prefix). Alone, it"
-        " is compared with the latest run of its benchmark; with no runs, the"
-        " two latest runs are compared",
+        " is compared with the latest run of its benchmark made after it; with"
+        " no runs, the latest run is compared with the latest earlier run of its"
+        " benchmark with the same filters",
     )
     compare_p.add_argument(
         "file_b",
