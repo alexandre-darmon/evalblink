@@ -4,6 +4,8 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-05
+
 ### Added
 - `examples/`: one ready-to-run config per setup, all on the same ticket-labeling task: OpenRouter (`openrouter.yaml`: two prompts, a judge, repeats, a gate on one model, a cost budget), local models (`local.yaml`: Ollama, with LM Studio, llama.cpp, vLLM and a server elsewhere in comments), a company gateway (`company_gateway.yaml`: every provider setting) and local next to hosted models in one table (`mixed.yaml`), indexed by `examples/README.md`. The README gains a "Company LLM gateways" section with a complete example, and `.env.example` the gateway's variables.
 
@@ -134,7 +136,8 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 First release: `run`, `validate`, `compare` (`--detailed`), `report`, `history`, `models`, `init` and `cache`, with exact-match, weighted-match and LLM-as-judge scoring through OpenRouter.
 
-[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/alexandre-darmon/evalblink/compare/v0.1.5...v0.2.0
 [0.1.5]: https://github.com/alexandre-darmon/evalblink/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/alexandre-darmon/evalblink/compare/v0.1.3...v0.1.4
