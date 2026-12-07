@@ -713,6 +713,7 @@ def evaluate_llm_judge(
     reference=None,
     use_cache=True,
     providers_config=None,
+    request_interval=None,
 ):
     judge_model = evaluation_params.get("judge_model")
     if not judge_model:
@@ -753,6 +754,7 @@ def evaluate_llm_judge(
             max_tokens=judge_max_tokens,
             use_cache=use_cache,
             providers_config=providers_config,
+            request_interval=request_interval,
         )
     except (RuntimeError, httpx.HTTPError) as exc:
         # Judge API failed (error response, timeout, rate limit) — pipeline

@@ -62,6 +62,7 @@ KEYS = {
     "check_models",
     "concurrency",
     "timeout",
+    "request_interval",
 }
 # One request at a time to a built-in server: a local server queues the rest,
 # and the queue wait would be measured as latency. A provider of your own (a
@@ -203,6 +204,7 @@ class Endpoint:
     base_dir: str | None = None  # the YAML's directory, for a relative ca_bundle
     concurrency: int | None = None  # None: only the run's `concurrency`
     timeout: float = OPENROUTER_TIMEOUT
+    request_interval: float = 0  # seconds between two requests to this server
     check_models: bool = True  # the `check_models` setting
     any_model: bool = False  # a built-in server that serves whatever it loaded
     start: str | None = None
@@ -341,13 +343,24 @@ def known(providers=None) -> list[str]:
     return sorted(set(BUILTIN) | {str(n) for n in _entries(providers)})
 
 
-def resolve(model: str, providers=None) -> Endpoint:
+def resolve(model: str, providers=None, request_interval=None) -> Endpoint:
     """The endpoint that serves ``model``; raises :class:`ProviderError` for an
-    unknown prefix (``olama:llama3.2``)."""
+    unknown prefix (``olama:llama3.2``).
+
+    ``request_interval`` is the run's (the top-level key): the seconds between
+    two requests to one server, unless the provider sets its own."""
     name, rest = split(model)
     if name is None:
-        return Endpoint(OPENROUTER, model, "https://openrouter.ai/api/v1")
+        return Endpoint(
+            OPENROUTER,
+            model,
+            "https://openrouter.ai/api/v1",
+            request_interval=request_interval or 0,
+        )
     settings = {**BUILTIN.get(name, {}), **_entries(providers).get(name, {})}
+    interval = settings.get("request_interval")
+    if interval is None:  # absent or null: the run's
+        interval = request_interval
     base_url = settings.get("base_url")
     if not isinstance(base_url, str) or not base_url:
         raise ProviderError(f"unknown provider '{name}' in model '{model}'")
@@ -368,6 +381,7 @@ def resolve(model: str, providers=None) -> Endpoint:
         base_dir=settings.get("_base_dir"),
         concurrency=concurrency,
         timeout=settings.get("timeout") or DEFAULT_TIMEOUT,
+        request_interval=interval or 0,
         check_models=settings.get("check_models", True) is not False,
         any_model=bool(BUILTIN.get(name, {}).get("any_model")),
         start=settings.get("start"),

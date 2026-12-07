@@ -473,6 +473,31 @@ def test_local_advisor_model_not_pulled(http, tmp_path, monkeypatch):
     assert "has no model 'qwen3:8b'" in message
 
 
+def test_advisor_call_gets_the_runs_request_interval(http, tmp_path, monkeypatch):
+    # A fake clock the pacer's wait advances: no real waiting.
+    now = [0.0]
+
+    def wait(seconds):
+        now[0] += seconds
+        return False
+
+    monkeypatch.setattr(main.openrouter, "_pacers", {})
+    monkeypatch.setattr(main.openrouter.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(main.openrouter, "_wait", wait)
+    _run(http, tmp_path, _reply("no"), request_interval=2)
+    http(_reply(ADVICE))
+    seen = {}
+    real = main.openrouter.openrouter_request
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(main.openrouter, "openrouter_request", spy)
+    assert _cli(["advanced-reco", "bench.yaml"]) == 0
+    assert seen["request_interval"] == 2
+
+
 def test_configured_provider_advisor(http, tmp_path, monkeypatch):
     providers = {"gw": {"base_url": "https://gw.example/v1", "check_models": False}}
     _run(

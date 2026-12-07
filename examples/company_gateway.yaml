@@ -34,6 +34,7 @@ providers:
     # check_models: false                 # if the gateway's /models list is incomplete
     timeout: 300                          # seconds per attempt (default 600)
     concurrency: 4                        # requests at a time to the gateway (default: the run's)
+    # request_interval: 3                 # seconds between two requests to it, if it rate-limits
 
 models:                                   # names as the gateway knows them, `/` included if it uses one
   - "custom:mistral-large"

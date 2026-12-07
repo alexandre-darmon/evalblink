@@ -210,7 +210,9 @@ def _check_local_servers(config, called, console):
     servers: dict = {}
     for model in called:
         if providers.is_local(model):
-            endpoint = providers.resolve(model, config.get("providers"))
+            endpoint = providers.resolve(
+                model, config.get("providers"), config.get("request_interval")
+            )
             servers.setdefault((endpoint.provider, endpoint.base_url), []).append(
                 endpoint
             )
@@ -717,6 +719,8 @@ def _advise(record, inputs, gathered, config, settings, max_tokens, use_cache):
                 timeout=reco.TIMEOUT,
                 use_cache=use_cache,
                 providers_config=config.get("providers"),
+                # Paced like the run's own calls to that server.
+                request_interval=config.get("request_interval"),
             )
     finally:
         openrouter.close_clients()
