@@ -542,6 +542,53 @@ def _slot(endpoint: Endpoint):
         return _slots[key]
 
 
+# `request_interval`: one pacer per server. A request starts only once the
+# interval has passed since the last request to that server started and since
+# the last one ended — with one request at a time, a pause of that length
+# after each reply; with several, never two starts closer than that. Taken
+# after the server's slot and before the latency timer: the wait is not the
+# model's latency. A reply from the cache never waits.
+class _Pacer:
+    def __init__(self, seconds: float):
+        self.seconds = seconds
+        self.lock = threading.Lock()
+        self.ready = 0.0  # time.monotonic() from which the next request may start
+
+
+_pacers: dict = {}
+_pacers_lock = threading.Lock()
+
+
+def _wait(seconds: float) -> bool:
+    """Wait ``seconds``; ``True`` when Ctrl-C (``CANCELLED``) cut it short."""
+    return CANCELLED.wait(seconds)
+
+
+@contextlib.contextmanager
+def _paced(endpoint: Endpoint):
+    seconds = endpoint.request_interval
+    if not seconds:
+        yield
+        return
+    key = (endpoint.provider, endpoint.base_url, seconds)
+    with _pacers_lock:
+        pacer = _pacers.setdefault(key, _Pacer(seconds))
+    while True:
+        with pacer.lock:
+            now = time.monotonic()
+            if now >= pacer.ready:
+                pacer.ready = now + seconds
+                break
+            wait = pacer.ready - now
+        if _wait(wait):  # Ctrl-C: no new request
+            raise RuntimeError("cancelled")
+    try:
+        yield
+    finally:
+        with pacer.lock:
+            pacer.ready = max(pacer.ready, time.monotonic() + seconds)
+
+
 def json_problem(value) -> None:
     """Raise ``TypeError`` / ``ValueError`` when ``value`` can't be both the
     request's JSON body and its cache key (``cache.sha256_key``): a YAML date,
@@ -576,6 +623,7 @@ def openrouter_request(
     sample: int = 0,
     providers_config: dict | None = None,
     params: dict | None = None,
+    request_interval: float | None = None,
 ) -> dict:
     """Call the model's server (or the cache) and return ``{response, *_tokens, cost, latency_s, finish_reason}``.
 
@@ -592,6 +640,9 @@ def openrouter_request(
     recorded). ``sample`` (``repeats``) gives the n-th repeat of an identical
     request its own cache entry; sample 0 keeps the plain request key.
 
+    ``request_interval`` is the run's (the top-level key): seconds between two
+    requests to one server, unless its provider sets its own (see ``_paced``).
+
     ``params`` are more request-body fields (``top_p``, ``seed``,
     ``response_format``, ``inference.extra_body``); they are part of the cache
     key, and leave it unchanged when empty.
@@ -604,7 +655,7 @@ def openrouter_request(
         messages.append({"role": "system", "content": clean_text(system)})
     messages.append({"role": "user", "content": clean_text(prompt)})
     try:
-        endpoint = providers.resolve(model, providers_config)
+        endpoint = providers.resolve(model, providers_config, request_interval)
     except (
         ProviderError
     ) as exc:  # `validate` catches it first; callers handle RuntimeError
@@ -668,9 +719,9 @@ def openrouter_request(
             raise RuntimeError("cancelled")
         last = attempt == MAX_RETRIES - 1
         try:
-            # A local server's slot is taken before the timer starts: waiting
-            # for it is not the model's latency.
-            with _slot(endpoint):
+            # A local server's slot, then the server's request interval, come
+            # before the timer starts: waiting for them is not the model's latency.
+            with _slot(endpoint), _paced(endpoint):
                 started = time.perf_counter()
                 response = client.post(
                     url=url,
@@ -946,11 +997,15 @@ def fetch_local_models(client: httpx.Client, endpoint: Endpoint) -> list[str] | 
     unusable ``ca_bundle`` ``RuntimeError``. Used by ``run`` to check, before
     any completion call, that each local server is up and has its models.
     """
-    response = client_for(client, endpoint).get(
-        url=_endpoint_url(endpoint, "models"),
-        headers=_endpoint_headers(endpoint),
-        timeout=min(MODELS_CHECK_TIMEOUT, endpoint.timeout),
-    )
+    server = client_for(client, endpoint)
+    url = _endpoint_url(endpoint, "models")
+    headers = _endpoint_headers(endpoint)
+    with _paced(endpoint):  # the first completion call waits its interval too
+        response = server.get(
+            url=url,
+            headers=headers,
+            timeout=min(MODELS_CHECK_TIMEOUT, endpoint.timeout),
+        )
     if response.status_code in (401, 403, 407):
         what = (
             "the proxy wants credentials"

@@ -101,6 +101,7 @@ class ProviderConfig(TypedDict, total=False):
     check_models: bool  # default true: `run` checks GET /models lists each model
     concurrency: int  # default 1 for a built-in server, the run's for others
     timeout: float  # seconds per request (default 600)
+    request_interval: float  # seconds between two requests (default: the run's)
 
 
 class BenchmarkConfig(TypedDict, total=False):
@@ -113,6 +114,7 @@ class BenchmarkConfig(TypedDict, total=False):
     variables: dict[str, Any]
     test_cases: list[TestCase]
     repeats: int  # runs of each model × prompt × test case (default 1)
+    request_interval: float  # seconds between two requests to a server (default 0)
 
 
 # ----------------------------------------------------------------------------

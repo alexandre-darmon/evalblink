@@ -207,7 +207,9 @@ def _check_local_servers(config, called, console):
     servers: dict = {}
     for model in called:
         if providers.is_local(model):
-            endpoint = providers.resolve(model, config.get("providers"))
+            endpoint = providers.resolve(
+                model, config.get("providers"), config.get("request_interval")
+            )
             servers.setdefault((endpoint.provider, endpoint.base_url), []).append(
                 endpoint
             )
