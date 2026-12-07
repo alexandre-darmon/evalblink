@@ -4,6 +4,9 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+- `request_interval: 3` (top-level, seconds from 0 to 3600) puts 3 s between two requests to a server: with `concurrency: 1`, a pause after each reply; with several at a time, never two starts less than 3 s apart. It covers every request that reaches a server — OpenRouter, a local one, a company gateway or Open WebUI as a provider — candidate and judge calls, retries and the model-list check before the run; a reply from the cache doesn't wait, and the wait is never counted as latency. Each server keeps its own interval, and a provider's `request_interval` replaces the run's for that server (`0` turns it off there). The progress header shows it (`1 at a time, 3 s between requests`), Ctrl-C stops a wait at once, and `validate` rejects a value outside 0–3600 and warns above 60 (seconds, not milliseconds). The reference also shows Open WebUI as a provider.
+
 ## [0.2.1] — 2026-12-05
 
 ### Added

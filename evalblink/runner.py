@@ -201,6 +201,7 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
             sample=sample or 0,
             providers_config=config.get("providers"),
             params=request_params(inference),
+            request_interval=config.get("request_interval"),
         )
     except (RuntimeError, httpx.HTTPError) as exc:
         # Candidate API failed after retries — a pipeline failure, not a real
@@ -270,6 +271,7 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
             test_case.get("reference"),
             use_cache=use_cache,
             providers_config=config.get("providers"),
+            request_interval=config.get("request_interval"),
         )
         match_result = judge_result["match_result"]
         match_score = judge_result["score_normalized"]
@@ -359,6 +361,27 @@ def _local_limits(config, run_limit: int = 5) -> str:
     return " (" + ", ".join(f"{p}: {n} at a time" for p, n in limits.items()) + ")"
 
 
+def _intervals(config) -> str:
+    """``, 3 s between requests`` when ``request_interval`` paces every server
+    the run calls; the paced servers by name when some aren't
+    (``, custom: 3 s between requests``) or the intervals differ
+    (``, ollama: 10 s, openrouter: 3 s between requests``)."""
+    servers = {}
+    for model in providers.called_models(config):
+        endpoint = providers.resolve(
+            model, config.get("providers"), config.get("request_interval")
+        )
+        servers.setdefault(endpoint.provider, endpoint.request_interval)
+    paced = {name: seconds for name, seconds in servers.items() if seconds}
+    if not paced:
+        return ""
+    if len(paced) == len(servers) and len(set(paced.values())) == 1:
+        each = " to each server" if len(paced) > 1 else ""
+        return f", {next(iter(paced.values())):g} s between requests{each}"
+    pairs = ", ".join(f"{name}: {seconds:g} s" for name, seconds in paced.items())
+    return f", {pairs} between requests"
+
+
 def run(config, verbose=False, use_cache=True):
     """Run every model × prompt × test case concurrently and return ``(results, timestamp)``.
 
@@ -406,6 +429,7 @@ def run(config, verbose=False, use_cache=True):
     _diag(
         f"Running {_plural(len(tasks), 'case')} ({' × '.join(shape)}),"
         f" {concurrency} at a time{_local_limits(config, concurrency)}"
+        f"{_intervals(config)}"
     )
 
     lock = threading.Lock()

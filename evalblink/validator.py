@@ -39,6 +39,10 @@ WEIGHTED_DIMENSIONS = ("use_case", "percent", "order")
 MAX_CONCURRENCY = 100
 # Each repeat is a paid call per model × prompt × test case.
 MAX_REPEATS = 100
+# `request_interval`, in seconds: above a minute it is likely meant in
+# milliseconds (warning); above an hour it is refused.
+MAX_REQUEST_INTERVAL = 3600
+LONG_REQUEST_INTERVAL = 60
 
 _SINGLE_BRACE_RE = re.compile(r"(?<!\{)\{(\w+)\}(?!\})")
 
@@ -58,6 +62,7 @@ KNOWN_KEYS = {
         "concurrency",
         "max_cost_usd",
         "repeats",
+        "request_interval",
         "providers",
     },
     "providers.*": providers.KEYS,
@@ -542,6 +547,12 @@ def _check_providers(config: dict, errors: list[str], warnings: list[str]) -> No
             errors.append(
                 f"{where}.timeout must be a number of seconds above 0 (got {timeout!r})"
             )
+        _check_interval(
+            f"{where}.request_interval",
+            settings.get("request_interval"),
+            errors,
+            warnings,
+        )
         _check_gateway(where, settings, config, errors, warnings)
     models = config.get("models")
     for i, model in enumerate(models if isinstance(models, list) else []):
@@ -549,6 +560,23 @@ def _check_providers(config: dict, errors: list[str], warnings: list[str]) -> No
             problem = _provider_problem(model, config)
             if problem:
                 errors.append(f"models[{i}]: {problem}")
+
+
+def _check_interval(where: str, value, errors: list, warnings: list) -> None:
+    """``request_interval`` (top-level or a provider's): seconds from 0 to
+    ``MAX_REQUEST_INTERVAL``; a value above a minute is likely milliseconds."""
+    if value is None:
+        return
+    if not (_is_number(value) and 0 <= value <= MAX_REQUEST_INTERVAL):
+        errors.append(
+            f"{where} must be a number of seconds from 0 to {MAX_REQUEST_INTERVAL}"
+            f" (got {value!r})"
+        )
+    elif value > LONG_REQUEST_INTERVAL:
+        warnings.append(
+            f"{where} is in seconds: {value:g} waits {value / 60:.3g} minutes"
+            " between two requests to a server (3 for 3 seconds)"
+        )
 
 
 def _ends_anchored(pattern: str) -> bool:
@@ -630,6 +658,9 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
             f"concurrency must be a whole number from 1 to {MAX_CONCURRENCY}"
             f" (got {concurrency!r})"
         )
+    _check_interval(
+        "request_interval", config.get("request_interval"), errors, warnings
+    )
     repeats = config.get("repeats")
     if repeats is not None and not (
         _is_number(repeats)
