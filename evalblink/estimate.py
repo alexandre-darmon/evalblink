@@ -21,7 +21,7 @@ from __future__ import annotations
 import difflib
 import math
 
-from . import providers
+from . import providers, reco
 from .runner import render_template
 from .schemas import DEFAULT_JUDGE_MAX_TOKENS, DEFAULT_MAX_TOKENS
 
@@ -141,6 +141,27 @@ def estimate(config, models_meta) -> dict:
             total_cost += est_cost + est_judge_cost
             total_judge_cost += est_judge_cost
 
+    # `advanced_reco.auto`: one advisor call after the run, at its worst.
+    advisor = None
+    model = reco.advisor(config)
+    if model is not None:
+        settings = reco.settings(config)
+        prompt_tok, completion_tok = reco.estimate_tokens(config, settings)
+        completion_tok = _capped(
+            models_meta, model, completion_tok, "advanced_reco.max_tokens", over
+        )
+        price = _price(models_meta, model, missing)
+        cost = None
+        if price is not None:
+            cost = prompt_tok * price[0] + completion_tok * price[1]
+            total_cost += cost
+        advisor = {
+            "model": model,
+            "est_prompt_tokens": prompt_tok,
+            "est_completion_tokens": completion_tok,
+            "est_cost": cost,
+        }
+
     # Absent from a non-empty catalog: almost always a typo, and every call to
     # it would fail — unlike a listed model whose price is just unknown.
     unknown = [m for m in missing if models_meta and m not in models_meta]
@@ -160,6 +181,8 @@ def estimate(config, models_meta) -> dict:
         "rows": rows,
         "total_cost": total_cost,
         "judge_cost": total_judge_cost,
+        # The `advanced_reco` advisor call (`auto: true`), else None.
+        "advisor": advisor,
         "missing_pricing": [m for m in missing if m not in unknown],
         "unknown_models": unknown_models,
         "over_output_limit": over,

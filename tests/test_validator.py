@@ -755,6 +755,7 @@ def test_every_key_in_the_reference_config_table_is_known():
             ("prompts",): "prompts[]",
             ("test_cases",): "test_cases[]",
             ("gate",): "gate",
+            ("advanced_reco",): "advanced_reco",
         }[tuple(parents)]
         assert leaf in KNOWN_KEYS[section], key
 

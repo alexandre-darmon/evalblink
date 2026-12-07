@@ -29,7 +29,9 @@ ERROR_LABELS = {
 # written before this field existed are treated as version 0.
 # v2 (additive): per-case `latency_s` and `sample`; per-combo `score_ci`,
 # `latency_p50_s` / `latency_p95_s` / `latency_mean_s`, `repeats`, `flaky`.
-SCHEMA_VERSION = 2
+# v3 (additive): top-level `prompts`, `variables` and `test_cases` — the
+# templates and test-case inputs that ran, read by `advanced-reco`.
+SCHEMA_VERSION = 3
 
 # Applied when a config omits ``inference:`` or one of its keys. Shared by the
 # runner, reporter, estimator and validator so they can never disagree.
@@ -168,6 +170,16 @@ class RunResult(TypedDict, total=False):
     test_cases: list[TestCaseResult]
 
 
+class TestCaseInput(TypedDict, total=False):
+    """A test case's inputs as stored in a v3 record (``reporter.run_inputs``)."""
+
+    id: str
+    variables: dict[str, Any]
+    criteria: str
+    reference: str
+    scorer: str
+
+
 class RunRecord(TypedDict, total=False):
     """The full record persisted to ``results/<run_id>.json`` by the reporter.
 
@@ -186,5 +198,12 @@ class RunRecord(TypedDict, total=False):
     # when no case was judged. Absent from records written before 0.2.1.
     judge_threshold: float | None
     timestamp: str
+    filters: dict[str, Any] | None  # `run --model/--prompt/--tag/--limit`
+    # v3: what ran — the prompts (id, template, system), the global variables,
+    # and each test case's id plus its own variables / criteria / reference /
+    # scorer (its expected output is in each result). Absent before v3.
+    prompts: list[Prompt]
+    variables: dict[str, Any]
+    test_cases: list[TestCaseInput]
     results: list[RunResult]
     insights: dict[str, Any] | None

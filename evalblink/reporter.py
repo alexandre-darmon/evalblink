@@ -199,7 +199,32 @@ def _build_data(config, results, timestamp) -> dict:
         "timestamp": timestamp,
         # `run --model/--prompt/--tag/--limit`, so `compare` pairs like with like.
         "filters": config.get("_filters"),
+        **run_inputs(config),
         "results": results,
+    }
+
+
+# A test case's inputs kept in the record (its expected output is in each result).
+CASE_INPUTS = ("variables", "criteria", "reference", "scorer")
+
+
+def run_inputs(config) -> dict:
+    """What a run sent and checked against, for ``advanced-reco``: the prompts
+    that ran (``id``, ``template``, ``system``), the global ``variables``, and
+    each test case's own inputs (``id`` plus its ``CASE_INPUTS``)."""
+    return {
+        "prompts": [
+            {k: p[k] for k in ("id", "template", "system") if p.get(k) is not None}
+            for p in config.get("prompts") or []
+        ],
+        "variables": config.get("variables") or {},
+        "test_cases": [
+            {
+                "id": tc["id"],
+                **{k: tc[k] for k in CASE_INPUTS if tc.get(k) is not None},
+            }
+            for tc in config.get("test_cases") or []
+        ],
     }
 
 
@@ -596,6 +621,16 @@ def render_estimate(est, console: Console | None = None) -> None:
         console.print("Judge cost (llm_judge cases): unknown (the judge has no price)")
     elif est["judge_cost"]:
         console.print(f"Judge cost (llm_judge cases): {fmt_usd(est['judge_cost'])}")
+    advisor = est.get("advisor")
+    if advisor:
+        cost = advisor["est_cost"]
+        console.print(
+            f"Advisor (advanced_reco, at most one call after the run):"
+            f" {advisor['model']}, ~{advisor['est_prompt_tokens']} prompt +"
+            f" {advisor['est_completion_tokens']} completion tokens,"
+            f" {'unknown' if cost is None else fmt_usd(cost)}",
+            soft_wrap=True,
+        )
     console.print(f"Estimated total cost: {fmt_usd(est['total_cost'])}", style="bold")
     if unpriced:
         console.print(

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import datetime
+import difflib
 import math
 import os
 import sys
@@ -24,6 +26,7 @@ from evalblink import (
     estimate,
     openrouter,
     providers,
+    reco,
     reporter,
     runner,
     schemas,
@@ -313,6 +316,9 @@ def cmd_run(args):
         )
         sys.exit(1)
     _check_local_servers(config, called, console)
+    # `advanced_reco.auto`: its key and server are checked above (called_models).
+    advisor = reco.advisor(config)
+    advisor_limit = _advisor_limit(advisor, console) if advisor else None
 
     # Check before paying for any call: results are written at the very end.
     try:
@@ -339,6 +345,8 @@ def cmd_run(args):
             f" ({_error_kinds(results)}) and are excluded from scores.",
             style="bold red",
         )
+    if advisor:  # never changes the exit code below
+        _auto_reco(result["json"], config, advisor_limit, use_cache, console)
     if errors and errors == total:
         print("\nFAIL: no case could be scored — every call hit a pipeline error.")
         sys.exit(1)
@@ -647,6 +655,285 @@ def cmd_report(args):
         reporter.write_from_record(record)
     except (OSError, ValueError) as exc:  # read-only .md, NUL / too-long run_id
         sys.exit(f"Could not write the report: {exc}")
+    sys.exit(0)
+
+
+def _advisor_limit(model, console):
+    """Exit when the OpenRouter ``model`` isn't in the catalog; return its output
+    limit (``None``: unknown, a local model, or no catalog to check against)."""
+    if providers.is_local(model):
+        return None
+    try:
+        with openrouter.make_client() as client:
+            catalog = openrouter.fetch_models(client)
+    except (RuntimeError, httpx.HTTPError):
+        console.print(
+            "·  OpenRouter model catalog unavailable: advisor model not checked",
+            style="dim",
+        )
+        return None
+    if catalog and model not in catalog:
+        close = difflib.get_close_matches(model, catalog, n=1)
+        hint = f" Did you mean '{close[0]}'?" if close else ""
+        sys.exit(
+            f"✗  Unknown advisor model '{model}': not in the OpenRouter catalog.{hint}"
+            " List them with `evalblink models`."
+        )
+    return (catalog.get(model) or {}).get("max_output")
+
+
+def _reco_scope(record, settings):
+    """The prompt ids to analyse: ``advanced_reco.prompts`` among those that ran
+    (``None``: every prompt)."""
+    wanted = settings["prompts"]
+    if wanted is None:
+        return None
+    ran = {c["prompt_id"] for c in record["results"]}
+    return [p for p in wanted if p in ran]
+
+
+def _advise(record, inputs, gathered, config, settings, max_tokens, use_cache):
+    """Ask the advisor and write ``results/<run>.reco-<model>.md``.
+
+    Returns ``(path, result, info)``. The call's ``RuntimeError`` /
+    ``httpx.HTTPError`` and the write's ``OSError`` / ``ValueError`` propagate:
+    ``advanced-reco`` exits on them, ``run`` only warns.
+    """
+    model = settings["model"]
+    system, prompt, info = reco.build_request(
+        record, inputs, gathered, settings["max_failures"], settings["instructions"]
+    )
+    try:
+        with openrouter.make_client() as client:
+            result = openrouter.openrouter_request(
+                client,
+                prompt,
+                model,
+                temperature=0,
+                max_tokens=max_tokens,
+                system=system,
+                # OpenRouter's 120 s is short for a long answer from a reasoning
+                # model; a local server keeps its provider timeout.
+                timeout=reco.TIMEOUT,
+                use_cache=use_cache,
+                providers_config=config.get("providers"),
+            )
+    finally:
+        openrouter.close_clients()
+    run_id = record.get("run_id")
+    if not isinstance(run_id, str) or not os.path.basename(run_id):
+        run_id = f"{record['timestamp']}_{reporter._slugify(record['benchmark'])}"
+    path = os.path.join(RESULTS_DIR, reco.file_name(os.path.basename(run_id), model))
+    text = reco.markdown(
+        record,
+        model,
+        info,
+        result,
+        max_tokens,
+        datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    )
+    with open(path, "w", encoding="utf-8", errors="replace") as f:
+        f.write(text)
+    return path, result, info
+
+
+def _asking(console, model, info, errors) -> None:
+    """``Asking <model> about 12 failed cases of 2 prompts (1 pipeline error left out)…``."""
+    sent = _plural(info["failures"], "failed case")
+    if info["included"] < info["failures"]:
+        sent = f"{info['included']} of {sent} (advanced_reco.max_failures)"
+    left_out = f" ({_plural(errors, 'pipeline error')} left out)" if errors else ""
+    console.print(
+        f"Asking {model} about {sent} of {_plural(len(info['prompts']), 'prompt')}"
+        f"{left_out}…"
+    )
+
+
+def _cut_off(console, result, max_tokens) -> None:
+    if result.get("finish_reason") == "length":
+        console.print(
+            f"⚠  The advisor's reply was cut off at {max_tokens} tokens: raise"
+            " advanced_reco.max_tokens.",
+            style="yellow",
+        )
+
+
+def _auto_reco(json_path, config, limit, use_cache, console) -> None:
+    """``advanced_reco.auto``: the advisor's recommendations after ``run``.
+
+    Never changes the run's exit code: a failure is a warning, the run's
+    results are already saved and ``advanced-reco`` can retry.
+    """
+    settings = reco.settings(config)
+    model = settings["model"]
+    max_tokens = min(settings["max_tokens"], limit or settings["max_tokens"])
+    try:
+        record = compare.load_record(json_path)
+        inputs = reco.stored_inputs(record, json_path)
+        gathered = reco.gather(record, _reco_scope(record, settings))
+        if not gathered["failures"]:
+            if any(
+                tc["match_score"] is not None
+                for c in gathered["combos"]
+                for tc in c["test_cases"]
+            ):
+                console.print(
+                    "advanced_reco: nothing to improve — every scored case passed.",
+                    style="dim",
+                )
+            return
+        _, _, info = reco.build_request(
+            record, inputs, gathered, settings["max_failures"]
+        )
+        sys.stdout.flush()  # the run's results first, even through a pipe
+        _asking(console, model, info, gathered["errors"])
+        path, result, _ = _advise(
+            record, inputs, gathered, config, settings, max_tokens, use_cache
+        )
+    except (RuntimeError, httpx.HTTPError, OSError, ValueError) as exc:
+        reason = openrouter.error_text(exc).rstrip(".")
+        console.print(
+            f"⚠  advanced_reco ({model}): {reason}. The run's results are saved;"
+            " retry with `evalblink advanced-reco`.",
+            style="yellow",
+            soft_wrap=True,
+        )
+        return
+    _cut_off(console, result, max_tokens)
+    print(f"Recommendations saved to {path} ({reco.call_summary(result)})")
+
+
+def cmd_advanced_reco(args):
+    """Ask a model how to improve a run's prompts from its failed cases."""
+    config_path = _config_path(args.config, "advanced-reco")
+    config = load_config(config_path, "advanced-reco")
+    console = reporter.make_console(stderr=True)
+    errors, _ = _validate_config(config)
+    _print_findings(console, errors, [])
+    if errors:
+        sys.exit(1)
+    settings = reco.settings(config, args.model)
+    model = settings["model"]
+    if not model:
+        sys.exit(
+            f"No advisor model: add an advanced_reco block with a model to"
+            f" {config_path}, or pass -m MODEL."
+        )
+    if args.model:  # the block's model is checked by validate
+        try:
+            providers.resolve(model, config.get("providers"))
+        except providers.ProviderError as exc:
+            known = ", ".join(providers.known(config.get("providers")))
+            sys.exit(
+                f"✗  {str(exc)[:1].upper()}{str(exc)[1:]}. Known providers: {known}"
+                f" (add others under providers: in {config_path})."
+            )
+
+    if args.run is None:
+        runs = [
+            (path, record)
+            for path, record in _run_records()
+            if record["benchmark"] == config["name"]
+        ]
+        if not runs:
+            sys.exit(
+                f"No run of '{config['name']}' in {RESULTS_DIR}/ — run it first:"
+                f" evalblink run {config_path}"
+            )
+        path, record = runs[0]
+        print(f"Using {path}", file=sys.stderr)
+    else:
+        path = _record_path(args.run)
+        record = _load(path)
+        if record["benchmark"] != config["name"]:
+            console.print(
+                f"Note: {path} is a run of '{record['benchmark']}', not of"
+                f" '{config['name']}' ({config_path}).",
+                style="yellow",
+            )
+    try:
+        inputs = reco.stored_inputs(record, path)
+    except reco.RecoError as exc:
+        sys.exit(str(exc))
+    source = path
+    if inputs is None:  # written before records stored their prompts (v3)
+        console.print(
+            f"Note: {path} stores no prompts (an older evalblink): using the"
+            f" prompts and test cases of {config_path}, as they are now.",
+            style="yellow",
+        )
+        inputs = reco.config_inputs(config)
+        source = config_path
+
+    scope = _reco_scope(record, settings)
+    if scope == []:
+        sys.exit(
+            "None of advanced_reco.prompts"
+            f" ({', '.join(settings['prompts'])}) ran in {path}."
+        )
+    gathered = reco.gather(record, scope)
+    missing = reco.missing_prompts(gathered, inputs)
+    if missing:
+        sys.exit(
+            f"No template for prompt {', '.join(map(repr, missing))} of this run"
+            f" in {source}."
+        )
+    errors = gathered["errors"]
+    if not gathered["failures"]:
+        if all(
+            tc["match_score"] is None
+            for c in gathered["combos"]
+            for tc in c["test_cases"]
+        ):
+            sys.exit(
+                "No case of this run was scored — every case hit a pipeline error;"
+                " nothing to analyse."
+            )
+        left_out = f" ({_plural(errors, 'pipeline error')} left out)" if errors else ""
+        print(f"Nothing to improve: every scored case passed{left_out}.")
+        sys.exit(0)
+
+    # Before paying for the call, as `run` does.
+    if providers.is_local(model):
+        _check_local_servers(config, [model], console)
+    elif not (os.getenv("OPENROUTER_API_KEY") or "").strip():
+        console.print(
+            "✗  OPENROUTER_API_KEY is not set — export it or add it to"
+            " a .env file in this directory.",
+            style="red",
+        )
+        sys.exit(1)
+    max_tokens = settings["max_tokens"]
+    limit = _advisor_limit(model, console)
+    if limit and max_tokens > limit:
+        console.print(
+            f"·  {model} writes at most {limit} tokens: max_tokens lowered"
+            f" from {max_tokens}",
+            style="dim",
+        )
+        max_tokens = limit
+    try:
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+    except OSError as exc:
+        sys.exit(f"Cannot create {RESULTS_DIR}/: {exc.strerror or exc}")
+    if not os.access(RESULTS_DIR, os.W_OK | os.X_OK):
+        sys.exit(f"Cannot write to {RESULTS_DIR}/ — the recommendations would be lost.")
+
+    _, _, info = reco.build_request(record, inputs, gathered, settings["max_failures"])
+    _asking(console, model, info, errors)
+    try:
+        md_path, result, _ = _advise(
+            record, inputs, gathered, config, settings, max_tokens, not args.no_cache
+        )
+    except (RuntimeError, httpx.HTTPError) as exc:
+        sys.exit(f"✗  {model}: {openrouter.error_text(exc)}")
+    except (OSError, ValueError) as exc:
+        sys.exit(f"Could not write the recommendations: {exc}")
+
+    print(result["response"].strip())
+    _cut_off(console, result, max_tokens)
+    print(f"\nAdvisor call: {reco.call_summary(result)}")
+    print(f"Recommendations saved to {md_path}")
     sys.exit(0)
 
 
@@ -1169,6 +1456,36 @@ EXAMPLES
 """
 
 
+_RECO_DESCRIPTION = (
+    "Send a finished run's failed cases — with the prompts, the inputs, the"
+    " expected outputs, the replies and the judge's reasoning — to the advisor"
+    " model of the benchmark's advanced_reco block, and get back failure"
+    " patterns, general edits and a revised template per prompt."
+)
+
+_RECO_EPILOG = """\
+CONFIG KEYS (advanced_reco: block of the benchmark YAML)
+  model         the advisor: an OpenRouter ID, or provider:model (ollama:…, a
+                provider of the config's providers: block); required with auto
+  auto          true: `run` asks the advisor after each run (default: false)
+  instructions  context for the advisor (your users, constraints to keep)
+  max_failures  failed cases sent at most, in turn from each model × prompt
+                (default: 30)
+  max_tokens    the advisor's output budget (default: 8192)
+  prompts       only these prompt ids
+
+The advice is kept general: the test cases are a sample, and a prompt tuned to
+them would overfit. Pipeline errors (API, judge or scorer failures) are not
+prompt failures: they are counted, never sent. The recommendations are printed
+and saved as results/<run>.reco-<model>.md, with the call's tokens and cost.
+
+EXAMPLES
+  evalblink advanced-reco                         # the only YAML in benchmarks/, its latest run
+  evalblink advanced-reco benchmarks/my.yaml --run 2026-10-30_0814
+  evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b   # another advisor
+"""
+
+
 EXAMPLES_INIT = """\
 EXAMPLES
   evalblink init                         # 3 questions, Enter = defaults
@@ -1324,6 +1641,41 @@ def build_parser():
         help="a results JSON path or a run ID (prefix); default: the latest run",
     )
     report_p.set_defaults(func=cmd_report)
+
+    # --- advanced-reco ---
+    reco_p = subparsers.add_parser(
+        "advanced-reco",
+        help="ask a model how to improve a run's prompts from its failed cases",
+        description=_RECO_DESCRIPTION,
+        epilog=_RECO_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    reco_p.add_argument(
+        "config",
+        nargs="?",
+        help="the benchmark YAML, with its advanced_reco block (default: the only"
+        f" YAML in benchmarks/, else {DEFAULT_CONFIG})",
+    )
+    reco_p.add_argument(
+        "-r",
+        "--run",
+        metavar="RUN",
+        help="a results JSON path or a run ID (prefix); default: the latest run"
+        " of the benchmark",
+    )
+    reco_p.add_argument(
+        "-m",
+        "--model",
+        metavar="ID",
+        help="another advisor than advanced_reco.model: an OpenRouter ID, or"
+        " provider:model",
+    )
+    reco_p.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="bypass the local cache and force a fresh call",
+    )
+    reco_p.set_defaults(func=cmd_advanced_reco)
 
     # --- history ---
     history_p = subparsers.add_parser(

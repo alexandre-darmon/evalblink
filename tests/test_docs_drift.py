@@ -139,6 +139,7 @@ REFERENCE = (ROOT / "docs" / "reference.md").read_text(encoding="utf-8")
 # Sections whose keys the reference names in full (`inference.seed`).
 _QUALIFIED = {"": "{}", "inference": "inference.{}", "evaluation": "evaluation.{}"}
 _QUALIFIED |= {"prompts[]": "prompts[].{}", "test_cases[]": "test_cases[].{}"}
+_QUALIFIED["advanced_reco"] = "advanced_reco.{}"
 
 
 def _config_keys():
