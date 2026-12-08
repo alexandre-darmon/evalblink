@@ -4,6 +4,8 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.2.2] — 2026-12-08
+
 ### Added
 - **Prompt recommendations.** `evalblink advanced-reco [CONFIG] [--run RUN] [-m MODEL]` sends a run's failed cases to an advisor model set in the benchmark's new `advanced_reco:` block (`model`, `instructions`, `max_failures`, `max_tokens`, `prompts`): each prompt's template and system message, its pass rates, and per failed case its variables, expected output (or judge criteria and reference, or Python scorer), reply and judge reasoning. Pipeline errors are counted, never sent. The advisor answers with failure patterns, concrete edits and a revised template per prompt, told to keep its advice general so the prompts don't overfit the test cases. The reply is printed and saved as `results/<run>.reco-<model>.md`, with the call's tokens and cost. With `auto: true` (default `false`), `run` checks the advisor before the run and asks it after the run; a failed advisor call is only a warning, never a change of exit code, and `--dry-run` adds its estimated cost at its worst. When the advisor runs out of tokens, the error names `advanced_reco.max_tokens`, or says the model is at its own output limit; `run -h` lists `advanced_reco` and `request_interval`.
 - Run records store the prompts that ran, the global `variables` and each test case's own inputs (`prompts`, `variables`, `test_cases`; `schema_version` 3, additive). `compare` between a new record and an older one notes the version difference, as before.
@@ -143,7 +145,8 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 First release: `run`, `validate`, `compare` (`--detailed`), `report`, `history`, `models`, `init` and `cache`, with exact-match, weighted-match and LLM-as-judge scoring through OpenRouter.
 
-[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/alexandre-darmon/evalblink/compare/v0.1.5...v0.2.0
 [0.1.5]: https://github.com/alexandre-darmon/evalblink/compare/v0.1.4...v0.1.5
