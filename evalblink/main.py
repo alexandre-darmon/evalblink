@@ -694,12 +694,15 @@ def _reco_scope(record, settings):
     return [p for p in wanted if p in ran]
 
 
-def _advise(record, inputs, gathered, config, settings, max_tokens, use_cache):
+def _advise(
+    record, inputs, gathered, config, settings, max_tokens, use_cache, limit=None
+):
     """Ask the advisor and write ``results/<run>.reco-<model>.md``.
 
     Returns ``(path, result, info)``. The call's ``RuntimeError`` /
     ``httpx.HTTPError`` and the write's ``OSError`` / ``ValueError`` propagate:
-    ``advanced-reco`` exits on them, ``run`` only warns.
+    ``advanced-reco`` exits on them, ``run`` only warns. ``limit`` is the
+    advisor's catalog output limit, for the out-of-tokens hint.
     """
     model = settings["model"]
     system, prompt, info = reco.build_request(
@@ -721,7 +724,18 @@ def _advise(record, inputs, gathered, config, settings, max_tokens, use_cache):
                 providers_config=config.get("providers"),
                 # Paced like the run's own calls to that server.
                 request_interval=config.get("request_interval"),
+                timeout_setting="the advisor's for OpenRouter",
             )
+    except RuntimeError as exc:
+        # The advisor's budget is advanced_reco.max_tokens, not inference's.
+        message = str(exc)
+        if "Increase max_tokens." in message:
+            hint = reco.budget_hint(model, max_tokens, limit)
+            if hint.startswith("raise "):  # a sentence; a model id keeps its case
+                hint = f"R{hint[1:]}"
+            message = message.replace("Increase max_tokens.", f"{hint}.")
+            raise RuntimeError(message) from exc
+        raise
     finally:
         openrouter.close_clients()
     run_id = record.get("run_id")
@@ -735,6 +749,7 @@ def _advise(record, inputs, gathered, config, settings, max_tokens, use_cache):
         result,
         max_tokens,
         datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        limit,
     )
     with open(path, "w", encoding="utf-8", errors="replace") as f:
         f.write(text)
@@ -753,12 +768,13 @@ def _asking(console, model, info, errors) -> None:
     )
 
 
-def _cut_off(console, result, max_tokens) -> None:
+def _cut_off(console, result, model, max_tokens, limit) -> None:
     if result.get("finish_reason") == "length":
         console.print(
-            f"⚠  The advisor's reply was cut off at {max_tokens} tokens: raise"
-            " advanced_reco.max_tokens.",
+            f"⚠  The advisor's reply was cut off at {max_tokens} tokens:"
+            f" {reco.budget_hint(model, max_tokens, limit)}.",
             style="yellow",
+            soft_wrap=True,
         )
 
 
@@ -769,12 +785,37 @@ def _auto_reco(json_path, config, limit, use_cache, console) -> None:
     results are already saved and ``advanced-reco`` can retry.
     """
     settings = reco.settings(config)
-    model = settings["model"]
     max_tokens = min(settings["max_tokens"], limit or settings["max_tokens"])
+    try:
+        _ask_after_run(
+            json_path, config, settings, max_tokens, limit, use_cache, console
+        )
+    except KeyboardInterrupt:
+        sys.stdout.flush()
+        print(
+            "\nInterrupted — the run's results are saved; ask the advisor again"
+            " with `evalblink advanced-reco`.",
+            file=sys.stderr,
+        )
+        sys.stderr.flush()
+        os._exit(130)
+
+
+def _ask_after_run(json_path, config, settings, max_tokens, limit, use_cache, console):
+    """:func:`_auto_reco`'s work, once its Ctrl-C is handled."""
+    model = settings["model"]
     try:
         record = compare.load_record(json_path)
         inputs = reco.stored_inputs(record, json_path)
-        gathered = reco.gather(record, _reco_scope(record, settings))
+        scope = _reco_scope(record, settings)
+        if scope == []:
+            console.print(
+                "advanced_reco: none of advanced_reco.prompts"
+                f" ({', '.join(settings['prompts'])}) ran — no recommendations.",
+                style="dim",
+            )
+            return
+        gathered = reco.gather(record, scope)
         if not gathered["failures"]:
             if any(
                 tc["match_score"] is not None
@@ -792,7 +833,7 @@ def _auto_reco(json_path, config, limit, use_cache, console) -> None:
         sys.stdout.flush()  # the run's results first, even through a pipe
         _asking(console, model, info, gathered["errors"])
         path, result, _ = _advise(
-            record, inputs, gathered, config, settings, max_tokens, use_cache
+            record, inputs, gathered, config, settings, max_tokens, use_cache, limit
         )
     except (RuntimeError, httpx.HTTPError, OSError, ValueError) as exc:
         reason = openrouter.error_text(exc).rstrip(".")
@@ -803,7 +844,7 @@ def _auto_reco(json_path, config, limit, use_cache, console) -> None:
             soft_wrap=True,
         )
         return
-    _cut_off(console, result, max_tokens)
+    _cut_off(console, result, model, max_tokens, limit)
     print(f"Recommendations saved to {path} ({reco.call_summary(result)})")
 
 
@@ -927,7 +968,14 @@ def cmd_advanced_reco(args):
     _asking(console, model, info, errors)
     try:
         md_path, result, _ = _advise(
-            record, inputs, gathered, config, settings, max_tokens, not args.no_cache
+            record,
+            inputs,
+            gathered,
+            config,
+            settings,
+            max_tokens,
+            not args.no_cache,
+            limit,
         )
     except (RuntimeError, httpx.HTTPError) as exc:
         sys.exit(f"✗  {model}: {openrouter.error_text(exc)}")
@@ -935,7 +983,7 @@ def cmd_advanced_reco(args):
         sys.exit(f"Could not write the recommendations: {exc}")
 
     print(result["response"].strip())
-    _cut_off(console, result, max_tokens)
+    _cut_off(console, result, model, max_tokens, limit)
     print(f"\nAdvisor call: {reco.call_summary(result)}")
     print(f"Recommendations saved to {md_path}")
     sys.exit(0)
@@ -1373,9 +1421,9 @@ YAML CONFIG KEYS
                                 lmstudio:…, llamacpp:…, vllm:…
   providers                     {name: {base_url, api_key_env, api_key_header,
                                 api_key_prefix, headers, ca_bundle, check_models,
-                                concurrency, timeout}}: move a built-in server or add
-                                an OpenAI-compatible one (a company gateway); ${VAR}
-                                reads the environment
+                                concurrency, timeout, request_interval}}: move a
+                                built-in server or add an OpenAI-compatible one (a
+                                company gateway); ${VAR} reads the environment
   prompts[].id                  prompt identifier             (required)
   prompts[].template            Jinja2 — use {{ var }}        (required)
   prompts[].system              optional system message
@@ -1389,6 +1437,8 @@ YAML CONFIG KEYS
                                 cases counted as failures) is below
   concurrency                   parallel requests, 1–100 (default: 5)
   repeats                       runs of each case, 1–100 (default: 1); flags flaky cases
+  request_interval              seconds between two requests to a server, 0–3600
+                                (default: 0); a provider's own value replaces it
   evaluation.judge_model        required for llm_judge
   evaluation.judge_threshold    default: 0.70
   evaluation.judge_max_tokens   judge output budget (default: 4096)
@@ -1410,6 +1460,9 @@ YAML CONFIG KEYS
   test_cases[].variables        per-case variables
   test_cases[].tags             list of strings for per-category breakdown
   max_cost_usd                  --dry-run exits 1 if the estimate exceeds this
+  advanced_reco                 {model, auto, instructions, max_failures, max_tokens,
+                                prompts}: the advisor of `evalblink advanced-reco`;
+                                auto: true asks it after each run with a failure
 
 EXAMPLES
   evalblink run                                  # the only YAML in benchmarks/

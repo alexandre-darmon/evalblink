@@ -20,6 +20,7 @@ import json
 import math
 
 from . import analysis, reporter
+from .schemas import DEFAULT_JUDGE_MAX_TOKENS
 from .schemas import DEFAULT_MAX_TOKENS as DEFAULT_CANDIDATE_MAX_TOKENS
 
 DEFAULT_MAX_FAILURES = 30
@@ -278,7 +279,12 @@ def build_request(
     known = inputs.get("test_cases") is not None
     combos = gathered["combos"]
     prompt_ids = list(dict.fromkeys(c["prompt_id"] for c in combos))
-    modes = sorted({tc.get("evaluation") for _, tc in chosen} & MODES.keys())
+    # A record is only shape-checked where report/compare read it: an
+    # `evaluation` that isn't text names no scorer.
+    modes = sorted(
+        {e for _, tc in chosen if isinstance(e := tc.get("evaluation"), str)}
+        & MODES.keys()
+    )
 
     lines = [f"Benchmark: {record['benchmark']}"]
     if record.get("run_id"):
@@ -325,7 +331,18 @@ def build_request(
         ]
         lines.append("")
         if not failed:
-            lines.append("No failed case: this prompt passed every scored case.")
+            scored = any(
+                tc["match_score"] is not None
+                for c in combos
+                if c["prompt_id"] == pid
+                for tc in c["test_cases"]
+            )
+            lines.append(
+                "No failed case: this prompt passed every scored case."
+                if scored
+                else "Nothing was scored for this prompt: every case hit a pipeline"
+                " error, so its quality is unknown. Say nothing about it."
+            )
             continue
         shown = f"{len(own)} of {failed} shown" if len(own) < failed else "all shown"
         lines.append(f"Failed cases ({shown}):")
@@ -359,9 +376,11 @@ def file_name(run_id, model) -> str:
 
 def estimate_tokens(config, s) -> tuple[int, int]:
     """``--dry-run``'s ``(prompt, completion)`` tokens for the advisor call of
-    ``config`` (with :func:`settings` ``s``), at its worst: ``max_failures``
-    failed cases (or every case run), each with a reply of the full
-    ``inference.max_tokens``, and an answer of the full ``max_tokens``."""
+    ``config`` (with :func:`settings` ``s``), at its worst: the
+    ``max_failures`` largest case runs fail, each value as :func:`build_request`
+    sends it (a reply of the full ``inference.max_tokens``, the judge's
+    reasoning of the full ``judge_max_tokens``, each cut at ``CLIP``
+    characters), and an answer of the full ``max_tokens``."""
 
     def tokens(value) -> int:
         if value is None:
@@ -369,27 +388,50 @@ def estimate_tokens(config, s) -> tuple[int, int]:
         text = value if isinstance(value, str) else json.dumps(value, default=str)
         return max(1, math.ceil(len(text) / 4))  # estimate's 4-chars rule
 
+    # A value cut by `_clip`: CLIP characters and the "… [N more characters]" note.
+    clipped = math.ceil((CLIP + 30) / 4)
+
+    def sent(value) -> int:
+        return min(tokens(value), clipped)
+
     inference = config.get("inference") or {}
-    reply = inference.get("max_tokens", DEFAULT_CANDIDATE_MAX_TOKENS)
+    evaluation = config.get("evaluation") or {}
+    reply = min(inference.get("max_tokens", DEFAULT_CANDIDATE_MAX_TOKENS), clipped)
+    judge = evaluation.get("judge_max_tokens") or DEFAULT_JUDGE_MAX_TOKENS
     prompts = [
         p for p in config["prompts"] if s["prompts"] is None or p["id"] in s["prompts"]
     ]
-    cases = config["test_cases"]
-    per_case = sum(
-        tokens(tc.get("variables"))
-        + tokens(tc.get("expected_output") or tc.get("criteria"))
-        + tokens(tc.get("reference"))
-        + reply
-        + 30  # the <case …> tags
-        for tc in cases
-    ) / max(1, len(cases))
-    runs = (
-        len(config["models"]) * len(prompts) * len(cases) * (config.get("repeats") or 1)
-    )
-    fixed = tokens(SYSTEM) + tokens(s["instructions"]) + tokens(config.get("variables"))
+
+    def case_tokens(tc) -> int:
+        mode = tc.get("evaluation")
+        size = sent(tc.get("variables")) + reply + 40  # the <case …> tags
+        if mode == "llm_judge":
+            size += sent(tc.get("criteria")) + sent(tc.get("reference"))
+            size += min(judge, clipped)  # the judge's reasoning
+        elif mode == "python":
+            size += tokens(tc.get("scorer")) + clipped  # the scorer's note
+        else:
+            size += sent(tc.get("expected_output"))
+            if mode == "json_schema":
+                size += clipped  # the validation error
+        return size
+
+    # Every case run, largest first: the worst failures are the largest ones.
+    each = len(config["models"]) * len(prompts) * (config.get("repeats") or 1)
+    sizes = sorted((case_tokens(tc) for tc in config["test_cases"]), reverse=True)
+    failures, budget = 0, s["max_failures"]
+    for size in sizes:
+        take = min(each, budget)
+        failures += take * size
+        budget -= take
+        if not budget:
+            break
+    modes = {tc.get("evaluation") for tc in config["test_cases"]}
+    fixed = tokens(SYSTEM) + tokens(s["instructions"]) + sent(config.get("variables"))
+    fixed += sum(tokens(MODES[m]) + 5 for m in modes if m in MODES)
     fixed += sum(tokens(p["template"]) + tokens(p.get("system")) + 50 for p in prompts)
-    sent = math.ceil(fixed + min(s["max_failures"], runs) * per_case)
-    return sent, s["max_tokens"]
+    fixed += 20 * len(config["models"]) * len(prompts)  # the pass-rate lines
+    return math.ceil(fixed + failures), s["max_tokens"]
 
 
 def call_summary(result) -> str:
@@ -404,7 +446,19 @@ def call_summary(result) -> str:
     )
 
 
-def markdown(record, model, info, result, max_tokens, generated) -> str:
+def budget_hint(model, max_tokens, limit) -> str:
+    """What to do when the advisor ran out of tokens: raise
+    ``advanced_reco.max_tokens``, unless it already is the model's own output
+    limit (``limit``, from the catalog)."""
+    if limit and max_tokens >= limit:
+        return (
+            f"{model} writes at most {limit} tokens: lower advanced_reco.max_failures"
+            " or advanced_reco.prompts, or use another advisor"
+        )
+    return "raise advanced_reco.max_tokens"
+
+
+def markdown(record, model, info, result, max_tokens, generated, limit=None) -> str:
     """The saved report: the run, the advisor call, the pass rates, the reply."""
     tokens = call_summary(result)
     shown = (
@@ -427,13 +481,10 @@ def markdown(record, model, info, result, max_tokens, generated) -> str:
         )
     lines += [f"- **Advisor call:** {tokens}", ""]
     if result.get("finish_reason") == "length":
-        lines += [
-            (
-                f"> ⚠ The reply was cut off at {max_tokens} tokens: raise"
-                " `advanced_reco.max_tokens`."
-            ),
-            "",
-        ]
+        hint = budget_hint(model, max_tokens, limit).replace(
+            "advanced_reco.max_tokens", "`advanced_reco.max_tokens`"
+        )
+        lines += [f"> ⚠ The reply was cut off at {max_tokens} tokens: {hint}.", ""]
     lines += [
         "## Pass rates",
         "",

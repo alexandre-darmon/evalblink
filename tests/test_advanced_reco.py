@@ -680,3 +680,145 @@ def test_long_values_are_clipped():
     inputs = {"prompts": [{"id": "v1", "template": "t"}], "test_cases": None}
     _, user, _ = reco.build_request(record, inputs, reco.gather(record), 10)
     assert "… [10 more characters]</response>" in user
+
+
+# ── fixes from the 0.2.2 extended tests ──────────────────────────────────────
+
+
+def test_dry_run_estimate_bounds_the_real_request_from_above():
+    """The estimate is the request's worst case, as build_request sends it:
+    long replies clipped, the judge's reasoning counted."""
+    config = _cfg(
+        inference={"max_tokens": 8000},
+        evaluation={"judge_model": "m/a", "judge_max_tokens": 4000},
+        test_cases=[
+            {"id": "e1", "evaluation": "exact_match", "expected_output": "yes"},
+            {"id": "j1", "evaluation": "llm_judge", "criteria": "Be warm."},
+        ],
+        advanced_reco={**ADVISOR, "auto": True},
+    )
+    est, _ = reco.estimate_tokens(config, reco.settings(config))
+    record = {
+        "benchmark": "Reco",
+        "results": [
+            _combo(
+                "m/a",
+                "v1",
+                [
+                    _case("e1", response="x" * 32000),
+                    _case(
+                        "j1",
+                        "llm_judge",
+                        0.0,
+                        response="x" * 32000,
+                        reasoning="r" * 16000,
+                        expected=None,
+                    ),
+                ],
+            )
+        ],
+    }
+    inputs = reco.config_inputs(config)
+    system, user, _ = reco.build_request(record, inputs, reco.gather(record), 30)
+    actual = (len(system) + len(user)) / 4
+    assert actual <= est <= 2 * actual
+
+
+def test_advisor_out_of_tokens_names_its_own_setting(http, tmp_path):
+    _run(http, tmp_path, _reply("no"), advanced_reco={**ADVISOR, "max_tokens": 50})
+    http(_reply(None, finish="length"))
+    message = _exit_message(["advanced-reco", "bench.yaml"])
+    assert "Raise advanced_reco.max_tokens." in message
+    assert "Increase max_tokens" not in message
+
+
+def test_advisor_at_its_model_limit_is_not_told_to_raise_it(http, tmp_path, capsys):
+    # The default 8192 is lowered to the catalog's 4000.
+    _run(http, tmp_path, _reply("no"))
+    http(_reply(None, finish="length"))
+    message = _exit_message(["advanced-reco", "bench.yaml"])
+    assert "m/advisor writes at most 4000 tokens: lower advanced_reco.max_failures" in (
+        message
+    )
+    http(_reply(ADVICE, finish="length"))
+    assert _cli(["advanced-reco", "bench.yaml"]) == 0
+    err = capsys.readouterr().err
+    assert "cut off at 4000 tokens: m/advisor writes at most 4000 tokens" in err
+    [md] = (tmp_path / "results").glob("*.reco-*.md")
+    assert "raise `advanced_reco.max_tokens`" not in md.read_text()
+
+
+def test_advisor_timeout_names_the_advisors_timeout(http, tmp_path):
+    _run(http, tmp_path, _reply("no"))
+    http(httpx.ReadTimeout("timed out"))
+    message = _exit_message(["advanced-reco", "bench.yaml"])
+    assert "(600 s each, the advisor's for OpenRouter)" in message
+    assert "the default for OpenRouter" not in message
+
+
+def test_auto_says_when_none_of_its_prompts_ran(http, tmp_path, capsys):
+    prompts = [
+        {"id": "v1", "template": "Q: {{ q }}"},
+        {"id": "v2", "template": "Question: {{ q }}"},
+    ]
+    calls = http(_reply("no"))
+    cfg = _config(
+        tmp_path,
+        prompts=prompts,
+        advanced_reco={**ADVISOR, "auto": True, "prompts": ["v2"]},
+    )
+    assert _cli(["run", str(cfg), "-p", "v1"]) == 0
+    assert len(calls) == 3  # no advisor call
+    err = capsys.readouterr().err
+    assert "advanced_reco: none of advanced_reco.prompts (v2) ran" in err
+
+
+def test_a_record_case_whose_evaluation_is_not_text(http, tmp_path, capsys):
+    path = _run(http, tmp_path, _reply("no"))
+    record = json.loads(path.read_text())
+    record["results"][0]["test_cases"][0]["evaluation"] = ["exact_match"]
+    path.write_text(json.dumps(record))
+    calls = http(_reply(ADVICE))
+    assert _cli(["advanced-reco", "bench.yaml"]) == 0
+    _, user = _sent(calls[0])
+    assert "exact_match: the whole reply" in user  # from the other cases
+
+
+def test_a_prompt_with_nothing_scored_is_not_called_passing():
+    record = {
+        "benchmark": "B",
+        "results": [
+            _combo("m", "v1", [_case("c1")]),
+            _combo("m", "v2", [_case("c1", score=None)]),
+        ],
+    }
+    inputs = {
+        "prompts": [{"id": "v1", "template": "a"}, {"id": "v2", "template": "b"}],
+        "test_cases": None,
+    }
+    _, user, _ = reco.build_request(record, inputs, reco.gather(record), 10)
+    assert "passed every scored case" not in user
+    assert "Nothing was scored for this prompt" in user
+
+
+def test_ctrl_c_during_the_auto_advice_says_the_results_are_saved(
+    http, tmp_path, capsys, monkeypatch
+):
+    def exit_(code):
+        raise SystemExit(code)
+
+    monkeypatch.setattr(main.os, "_exit", exit_)
+    http(_reply("no"), _reply("no"), _reply("no"), KeyboardInterrupt())
+    cfg = _config(tmp_path, advanced_reco={**ADVISOR, "auto": True})
+    assert _cli(["run", str(cfg)]) == 130
+    err = capsys.readouterr().err
+    assert "Interrupted — the run's results are saved" in err
+    assert "no results written" not in err
+    assert list((tmp_path / "results").glob("*.json"))
+
+
+def test_run_help_lists_request_interval_and_advanced_reco(capsys):
+    assert _cli(["run", "-h"]) == 0
+    out = capsys.readouterr().out
+    assert "request_interval" in out and "concurrency, timeout, request_interval" in out
+    assert "advanced_reco" in out
