@@ -17,6 +17,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 - [Concurrency and retries](#concurrency-and-retries)
 - [Caching](#caching)
 - [Results and history](#results-and-history)
+- [Prompt recommendations](#prompt-recommendations)
 - [CI/CD integration](#cicd-integration)
 - [Limitations](#limitations)
 - [CLI details](#cli-details)
@@ -59,6 +60,13 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 | `test_cases[].reference` | — | Optional gold answer injected into the judge prompt |
 | `test_cases[].variables` | — | Per-case variables that override or extend global `variables` |
 | `test_cases[].tags` | — | Free-form strings for per-category result breakdown |
+| `advanced_reco` | — | The advisor model that proposes prompt improvements from a run's failed cases: `evalblink advanced-reco`, or after every `run` with `auto: true`. See [Prompt recommendations](#prompt-recommendations) |
+| `advanced_reco.model` | ✅ if `auto: true` | The advisor: an OpenRouter ID or `provider:model` (`ollama:qwen3:8b`, a provider of `providers:`). `advanced-reco -m` replaces it |
+| `advanced_reco.auto` | — | `true`: `run` asks the advisor after each run that has a failed case (default: `false`) |
+| `advanced_reco.instructions` | — | Context for the advisor: who uses the prompt, constraints to keep (the output format, the language) |
+| `advanced_reco.max_failures` | — | Failed cases sent at most, a positive whole number, taken in turn from each model × prompt (default: `30`) |
+| `advanced_reco.max_tokens` | — | The advisor's output budget, a positive whole number (default: `8192`), lowered to the model's output limit when the catalog gives one |
+| `advanced_reco.prompts` | — | Only these prompt ids (default: every prompt of the run) |
 | `test_cases[].human_score` | — | A reviewer's 1–5 score for the case, collected now for a planned command that will compare the judge's scores with yours. Not used yet: it plays no part in scoring and isn't copied into the results. In a CSV it must be a whole number |
 
 > **Threshold naming:** `quality_threshold` at the top level is the CI/CD gate (0–100 %), compared with the best fail-safe pass rate among the combos `gate` names (every combo without one). `evaluation.quality_threshold` is the per-case pass threshold for `weighted_match` (0–1). `evaluation.judge_threshold` is the per-case pass threshold for `llm_judge` (0–1, default 0.70). These are three distinct concepts.
@@ -703,6 +711,41 @@ Changed combos are listed first. Scores leave out pipeline-error cases, so when 
 
 `report` and `compare` exit with a one-line message when a results file is missing, unreadable, not JSON, or not shaped like a run record (it needs string `benchmark` and `timestamp` fields and a well-formed `results` list). `history` lists every readable run and prints `⚠  <reason>. Skipped.` for each file it can't use (`⚠  results/bad.json is not an evalblink run record: 'benchmark' is missing or not a string. Skipped.`). `report` and `history` recompute the insights from `results`, so the `pipeline error(s) excluded from scoring` line and the history **Errors** column show the run total, matching the warning at the end of the run.
 
+## Prompt recommendations
+
+`evalblink advanced-reco` sends a finished run's failed cases to an advisor model and asks how to improve the prompts. Configure the advisor in the benchmark's `advanced_reco:` block:
+
+```yaml
+advanced_reco:
+  model: openai/gpt-oss-20b     # the advisor (OpenRouter or provider:model)
+  auto: false                   # true: ask it after every `evalblink run`
+  instructions: |               # optional context for the advisor
+    Users are French-speaking support agents; keep the bare-label output.
+  max_failures: 30              # optional
+  max_tokens: 8192              # optional
+  prompts: [v2]                 # optional: only these prompts
+```
+
+```bash
+evalblink advanced-reco                          # the only YAML in benchmarks/, its latest run
+evalblink advanced-reco benchmarks/my.yaml --run 2026-10-30_0814   # a run ID (prefix) or a results path
+evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b       # another advisor than the block's
+```
+
+**What it sends.** For each prompt of the run: its template and system message, and its pass rate on each model. For each failed case (a scored case that didn't pass): its variables, what it was checked against (the expected output, the judge's criteria and reference, or the Python scorer), the reply, the judge's reasoning or the scorer's note, and the score in a graded mode. It also sends the global `variables`, `instructions`, and what each scoring mode used checks. Pipeline errors (API, judge, scorer or internal errors) are not prompt failures: they are counted, never sent. At most `max_failures` cases go out, taken in turn from each model × prompt so one weak model doesn't crowd out the others, and each value is cut at 2,000 characters. A prompt with no failed case is still sent, so the advisor can borrow from it.
+
+**General advice, not overfitting.** The test cases are a sample of what the prompt will see. The advisor is told to fix the general causes behind several failures (an unclear instruction, a missing format rule, an ambiguous definition), to cite case ids as evidence only, never to copy a test case's input, expected output or wording into a prompt, and to say when a failure is a one-off, the model's limit, or a doubtful expected output rather than change the prompt.
+
+**What you get.** Per prompt with failed cases: **Failure patterns**, **Concrete edits** and a **Revised template** (and a **Revised system message** when it should change), then **Other observations** when the test data or the scoring looks wrong. The reply is written by the advisor in that structure, so a small model may drift from it. `advanced-reco` prints it, then the call's tokens and cost, and saves it as `results/<run_id>.reco-<model>.md` with a header (run, advisor, failed cases sent, pipeline errors left out, tokens and cost) and the pass-rate table. Nothing is applied for you: paste the revised template into the config, rerun, and check with `evalblink compare`.
+
+**The call** goes through the same client as the rest of a run: `temperature: 0`, the response cache (`--no-cache` bypasses it), retries, and the config's `providers:` block. An OpenRouter advisor gets 600 s per attempt instead of 120 s, since a long answer from a large reasoning model takes minutes; a local one keeps its provider's `timeout`. Before it, the advisor is checked as `run` checks its models: an OpenRouter ID needs `OPENROUTER_API_KEY` and must be in the catalog (`Unknown advisor model …  Did you mean …?`), a local one's server must answer and list it.
+
+**`auto: true`.** `run` checks the advisor before the run (key, server, catalog), then asks it after the run when a case failed. Only the path of the saved recommendations and the call's cost are printed, under the results. The advice never changes `run`'s exit code: a failed advisor call is a warning (`⚠  advanced_reco (<model>): …`), and the run's results are already saved. `--dry-run` adds the advisor's estimated cost at its worst (`max_failures` cases, every reply at `inference.max_tokens`, an answer of `max_tokens`) to the total. Each run then pays for one more call, so in CI prefer `auto: false` and run `advanced-reco` when you want an analysis.
+
+**Which run.** Without `--run`, the latest run of the config's benchmark (by `name`). With `--run`, any record; a run of another benchmark gets a note. Run records store their prompts, global variables and each test case's own inputs (`prompts`, `variables`, `test_cases`; schema version 3), so the analysis sees the templates that produced the replies even after you edit the config. A record written before that is read with the config's prompts and test cases as they are now, with a note.
+
+**Exits.** `Nothing to improve: every scored case passed.` exits 0 with no call; a run where nothing was scored exits 1. Exit 1 with a one-line message for an invalid config, no advisor model (no block and no `-m`), no run of the benchmark, a bad results file, an unknown model or provider, a missing key, a local server that is down, or a failed call.
+
 ## CI/CD integration
 
 ### GitHub Action
@@ -807,7 +850,7 @@ What evalblink doesn't do today (some of it is on the [roadmap](https://github.c
 
 `evalblink run` and `evalblink validate` with no path use the only YAML in `benchmarks/` (what `init` writes) and print `Using <path>` to stderr. With several YAMLs there, they use `benchmarks/exact_match_classification.yaml` when it exists (as in this repo) and otherwise exit with the list to pick from; with none, they print `No benchmark config in benchmarks/.` and suggest `evalblink init` or passing a path (`evalblink validate <config.yaml>` under `validate`). A path that doesn't exist names the command the same way.
 
-`evalblink --version` prints the installed version, and `evalblink <command> -h` lists a command's options. Short flags: `run -v` (`--verbose`), `-m` (`--model`), `-p` (`--prompt`), `-t` (`--tag`), `-n` (`--limit`); `compare -d` (`--detailed`); `init -y` and `cache clear -y` (`--yes`).
+`evalblink --version` prints the installed version, and `evalblink <command> -h` lists a command's options. Short flags: `run -v` (`--verbose`), `-m` (`--model`), `-p` (`--prompt`), `-t` (`--tag`), `-n` (`--limit`); `compare -d` (`--detailed`); `advanced-reco -r` (`--run`) and `-m` (`--model`); `init -y` and `cache clear -y` (`--yes`).
 
 - `models --min-context` takes values like `100k`, `8K` or `131072`; anything else is an argparse usage error (exit 2). A catalog price that is negative or non-numeric (OpenRouter quotes `-1` for its `openrouter/*` routers) is unknown: `models` shows it as `?` and `--free` leaves it out.
 - `init` asks three questions: a name, the evaluation mode (`exact_match` or `llm_judge`) and the models to compare, comma-separated. Press Enter at each for the defaults. It then writes a complete, commented starter: an example prompt and example test cases, `temperature: 0`, `max_tokens: 1024` (headroom for free reasoning models), `concurrency: 2` (free models rate-limit bursts) and, for `llm_judge`, the free judge `nvidia/nemotron-3-ultra-550b-a55b:free`. The file validates and runs as-is; replace the example test cases with your own in your editor. The default model is the free `liquid/lfm-3-1.7b:free` (or the first free catalog model if OpenRouter has retired it). While you choose, it lists up to five free text models from the catalog (text in, text-only out; audio and image generators are left out) and a small paid option without free-tier rate limits, `openai/gpt-oss-20b`, with its price. That option is never preselected. Models absent from the catalog get a warning, and an empty name or model list is asked again. `init` carries on without suggestions when the catalog can't be fetched. The output file is the optional path argument, or `benchmarks/<slug>.yaml`, relative to the directory you run `init` in (never the install directory); `init` prints its absolute path when done (`benchmarks/benchmark.yaml` for a name with no letters or digits); an existing file is only overwritten after you confirm. `init --yes` asks nothing and writes the `exact_match` starter with the default model, refusing to overwrite an existing file. Before writing, `init` runs `validate` on the result and exits 1 without writing if there are errors.

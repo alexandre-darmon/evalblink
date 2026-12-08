@@ -38,6 +38,7 @@ Ready-made configs, one per setup, in [`examples/`](https://github.com/alexandre
 | Latency | p50 / p95 per combo, and its change in `compare` |
 | Per-category breakdown | Tags, with automatic warnings |
 | Run comparison | `compare`, per-case transitions with `--detailed`, a CI regression gate |
+| Prompt advice | `advanced-reco`: a model of your choice reads the failed cases and proposes general prompt edits and a revised template |
 | CI | Exit codes, a quality gate, a GitHub Action |
 | Reports | Terminal, JSON, Markdown |
 | Cache | Every reply cached locally: a rerun is reproducible and makes no new paid call |
@@ -429,6 +430,26 @@ Verdict: Run B improves quality on 2/3 shared combo(s). None of these gains is b
 
 ---
 
+## Prompt recommendations
+
+Add an `advanced_reco:` block to the benchmark and ask a model how to improve the prompts from the run's failed cases:
+
+```yaml
+advanced_reco:
+  model: openai/gpt-oss-20b     # the advisor: OpenRouter or provider:model
+  auto: false                   # true: ask it after every run
+  instructions: |               # optional context
+    Users are French-speaking support agents; keep the bare-label output.
+```
+
+```bash
+evalblink advanced-reco                 # the latest run of the benchmark
+```
+
+It sends each prompt's template, its pass rates and the failed cases (inputs, expected output or criteria, reply, judge reasoning), never the pipeline errors, and gets back, per prompt, the failure patterns, concrete edits and a revised template, saved as `results/<run>.reco-<model>.md` with the call's cost. The advice is kept general on purpose: the test cases are a sample, and a prompt tuned to them would overfit. You stay in the loop: paste the revised template, rerun, and `compare`. Details in the [reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#prompt-recommendations).
+
+---
+
 ## CI/CD
 
 Use the GitHub Action: it runs the benchmark, puts the report in the job summary, and fails the job when the best combo is below `quality_threshold`, when nothing could be scored, when a combo drops against a kept baseline, or when the run can't be compared with it (other `args` filters, a renamed benchmark, no shared combo with a score).
@@ -479,6 +500,11 @@ evalblink compare baseline.json --fail-on-regression 2   # CI: the latest run vs
 evalblink report                                         # the latest run
 evalblink report results/<run>.json
 
+# Prompt recommendations from a run's failed cases (the config's advanced_reco block)
+evalblink advanced-reco                                  # the only YAML in benchmarks/, its latest run
+evalblink advanced-reco benchmarks/my.yaml --run <run>   # a run ID (prefix) or a results path
+evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b --no-cache   # another advisor, a fresh call
+
 # List past runs
 evalblink history
 
@@ -517,9 +543,6 @@ evalblink cache clear --yes                              # without --yes it only
 **V2**
 - Web dashboard
 - Multi-turn conversation test cases
-
-**V3**
-- `evalblink suggest` — diagnose subgroup failures and propose targeted prompt changes (a human stays in the loop)
 
 ---
 

@@ -16,7 +16,7 @@ from urllib.parse import urlsplit, urlunsplit
 import jinja2
 import jinja2.meta
 
-from . import providers
+from . import providers, reco
 from .evaluator import TEXT_CHECKS, ScorerError, load_scorer, plain_text, schema_problem
 from .openrouter import is_number as _is_number
 from .openrouter import json_problem
@@ -64,8 +64,10 @@ KNOWN_KEYS = {
         "repeats",
         "request_interval",
         "providers",
+        "advanced_reco",
     },
     "providers.*": providers.KEYS,
+    "advanced_reco": reco.KEYS,
     "inference": {
         "temperature",
         "max_tokens",
@@ -129,6 +131,8 @@ def _unknown_keys(config: dict) -> tuple[list[str], list[str]]:
                 var, "evaluation.variables[]", f"evaluation.variables[{i}]: ", warnings
             )
     check(config.get("gate"), "gate", "gate: ", errors)
+    # A misspelled `auto` would silently turn the advisor off: an error.
+    check(config.get("advanced_reco"), "advanced_reco", "advanced_reco: ", errors)
     block = config.get("providers")
     for name, settings in block.items() if isinstance(block, dict) else []:
         check(settings, "providers.*", f"providers.{name}: ", warnings)
@@ -560,6 +564,49 @@ def _check_providers(config: dict, errors: list[str], warnings: list[str]) -> No
             problem = _provider_problem(model, config)
             if problem:
                 errors.append(f"models[{i}]: {problem}")
+
+
+def _check_advanced_reco(config: dict, prompt_ids: set, errors: list[str]) -> None:
+    """The ``advanced_reco:`` block: the advisor ``advanced-reco`` (and, with
+    ``auto: true``, ``run``) asks for prompt recommendations."""
+    block = _mapping(config.get("advanced_reco"), "advanced_reco", errors)
+    if not block:
+        return
+    model = block.get("model")
+    if model is None:
+        if block.get("auto") is True:
+            errors.append("advanced_reco.model is required with auto: true")
+    elif not isinstance(model, str) or not model:
+        errors.append(f"advanced_reco.model must be a model ID string (got {model!r})")
+    else:
+        problem = _provider_problem(model, config)
+        if problem:
+            errors.append(f"advanced_reco.model: {problem}")
+    auto = block.get("auto")
+    if auto is not None and not isinstance(auto, bool):
+        errors.append(f"advanced_reco.auto must be true or false (got {auto!r})")
+    instructions = block.get("instructions")
+    if instructions is not None and not isinstance(instructions, str):
+        errors.append("advanced_reco.instructions must be a text")
+    for key in ("max_failures", "max_tokens"):
+        value = block.get(key)
+        if value is not None and not (
+            _is_number(value) and isinstance(value, int) and value > 0
+        ):
+            errors.append(
+                f"advanced_reco.{key} must be a positive whole number (got {value!r})"
+            )
+    wanted = block.get("prompts")
+    if wanted is not None:
+        if not isinstance(wanted, list) or not wanted:
+            errors.append("advanced_reco.prompts must be a list of prompt ids")
+        else:
+            for pid in wanted:
+                if not (isinstance(pid, str) and pid in prompt_ids):
+                    errors.append(
+                        f"advanced_reco.prompts: {pid!r} is not one of the config's"
+                        " prompts"
+                    )
 
 
 def _check_interval(where: str, value, errors: list, warnings: list) -> None:
@@ -1029,6 +1076,8 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
             errors.append(f"gate.{key} {value!r} is not one of the config's {key}s")
     if gate and config.get("quality_threshold") is None:
         warnings.append("gate has no effect without a top-level quality_threshold")
+
+    _check_advanced_reco(config, prompt_ids, errors)
 
     # Heuristic warnings
     if has_llm_judge and max_tokens < 200:

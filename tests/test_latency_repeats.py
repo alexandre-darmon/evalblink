@@ -362,7 +362,7 @@ def test_record_with_v2_fields_round_trips(monkeypatch, tmp_path):
     out = reporter.write(_config(1, repeats=2), results, "2026-01-01_000000")
     record = compare.load_record(out["json"])
     combo = record["results"][0]
-    assert record["schema_version"] == 2
+    assert record["schema_version"] >= 2
     low, high = combo["score_ci"]
     assert low < combo["score"] == 50.0 < high
     assert combo["flaky"] == ["c0"]

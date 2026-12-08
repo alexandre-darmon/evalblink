@@ -391,7 +391,8 @@ def resolve(model: str, providers=None, request_interval=None) -> Endpoint:
 
 def called_models(config: dict) -> list[str]:
     """The model ids a run of ``config`` calls: the candidates, plus the judge
-    when an ``llm_judge`` case needs it."""
+    when an ``llm_judge`` case needs it, plus the ``advanced_reco`` advisor
+    when ``auto`` is on."""
     models = [m for m in config.get("models") or [] if isinstance(m, str)]
     judge = (config.get("evaluation") or {}).get("judge_model")
     judged = any(
@@ -400,6 +401,11 @@ def called_models(config: dict) -> list[str]:
     )
     if judged and isinstance(judge, str) and judge not in models:
         models.append(judge)
+    reco = config.get("advanced_reco")
+    if isinstance(reco, dict) and reco.get("auto") is True:
+        advisor = reco.get("model")
+        if isinstance(advisor, str) and advisor and advisor not in models:
+            models.append(advisor)
     return models
 
 
