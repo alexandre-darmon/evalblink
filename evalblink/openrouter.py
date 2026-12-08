@@ -624,6 +624,7 @@ def openrouter_request(
     providers_config: dict | None = None,
     params: dict | None = None,
     request_interval: float | None = None,
+    timeout_setting: str | None = None,
 ) -> dict:
     """Call the model's server (or the cache) and return ``{response, *_tokens, cost, latency_s, finish_reason}``.
 
@@ -642,6 +643,8 @@ def openrouter_request(
 
     ``request_interval`` is the run's (the top-level key): seconds between two
     requests to one server, unless its provider sets its own (see ``_paced``).
+    ``timeout_setting`` names where an OpenRouter ``timeout`` other than the
+    default comes from, for the timeout message (the advisor's).
 
     ``params`` are more request-body fields (``top_p``, ``seed``,
     ``response_format``, ``inference.extra_body``); they are part of the cache
@@ -741,11 +744,10 @@ def openrouter_request(
                 tries = f"after {attempt + 1} attempt(s)"
                 if isinstance(exc, httpx.TimeoutException):
                     seconds = _seconds(_timeout_seconds(exc) or timeout)
-                    setting = (
-                        f"providers.{endpoint.provider}.timeout"
-                        if endpoint.local
-                        else "the default for OpenRouter"
-                    )
+                    if endpoint.local:
+                        setting = f"providers.{endpoint.provider}.timeout"
+                    else:
+                        setting = timeout_setting or "the default for OpenRouter"
                     what = f"timed out {tries} ({seconds} s each, {setting})"
                 elif isinstance(exc, httpx.TransportError):
                     what = f"failed to connect ({error_text(exc)}) {tries}"
