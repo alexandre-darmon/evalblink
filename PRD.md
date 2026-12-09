@@ -6,7 +6,7 @@
 **Status:** Living document  
 **Last updated:** November 2026
 
-> **Reading this document:** sections tagged `[V1 — shipped]` describe the current implementation. Sections tagged `[V1.1]`, `[V2]`, and `[V3]` describe planned future work. Nothing in future sections is implemented today.
+> **Reading this document:** sections tagged `[V1 — shipped]` describe the current implementation. Sections tagged `[V1.1]` and `[V2]` describe planned future work. Nothing in future sections is implemented today.
 
 ---
 
@@ -71,15 +71,12 @@ Tools like PromptFoo pioneered structured LLM evaluation but were built for Java
 - **Evaluate your own application** — an HTTP endpoint or a command as the "model", so a RAG pipeline or an agent is tested end to end, not only a prompt
 - `evalblink calibrate` — validate judge scores against human-labelled cases (Pearson + Cohen's Kappa)
 - Pairwise judge mode with double-pass order-swap tie detection
+- **Subgroup diagnosis in `advanced-reco`** — evalblink first works out where the failures concentrate (per-tag failure rates, cases every model fails, replies cut off at `max_tokens`), then the advisor proposes changes aimed at each group, each with the `run -t` command that tests it; you decide what to apply (replaces the `evalblink suggest` vision: see §25)
 
 ### `[V2 — planned]`
 
 - Streamlit dashboard
 - Multi-turn conversation test cases
-
-### `[V3 — vision]`
-
-- `evalblink suggest` — hypothesis engine that diagnoses subgroup failures and proposes targeted prompt changes (human stays in the decision loop)
 
 ---
 
@@ -968,31 +965,39 @@ test_cases:
 
 ---
 
-## 25. `[V3 — vision]`  Assisted Optimisation
+## 25. `[V1.1 — planned]` Subgroup diagnosis in `advanced-reco`
 
-> **Vision, not a commitment.** Nothing here ships before V2 is validated.
+> This section replaces the V3 `evalblink suggest` vision (a command that diagnoses subgroup failures and proposes hypotheses). `evalblink advanced-reco` (§3, shipped) already does most of it: it reads a run's failed cases, has an advisor model name failure patterns and propose general, concrete edits, and leaves the decision to the user. A separate command would duplicate it; what's missing is the *subgroup* part, planned as an extension of `advanced-reco`.
 
-`evalblink suggest` reads a benchmark result and proposes hypotheses — not a rewritten prompt, but diagnostic observations grounded in the data:
+**What `advanced-reco` lacks today:**
+
+- **Tags.** Each case's `tags` are in the run record but never sent to the advisor, and nothing tells it where failures concentrate: it sees up to `max_failures` cases, not that `non_english` fails at 50 % while `billing` passes at 100 %.
+- **Signals evalblink can compute itself.** A case that every model × prompt fails is more likely a wrong expected output or an ambiguous case than a prompt problem; a reply whose `completion_tokens` reached `max_tokens` was cut off, so its failure says nothing about the prompt. The advisor can only guess these from a sample.
+- **Case selection by group.** `select` balances failures across models × prompts, not across tags, so a large failing group can crowd out a small one.
+- **A next step to run.** Recommendations don't say how to check them.
+
+**Planned behaviour (still one command, still one advisor call):**
+
+1. **Diagnose, deterministically, before the call.** Per analysed combo: each tag's failure rate with its number of cases (only tags with enough cases, the 70 % warning rule of the per-tag table), the cases failed by every combo, the replies cut off at `max_tokens`. Pure logic in `reco.py` over the record; no model involved, so the numbers are exact.
+2. **Send it with the cases.** The diagnosis goes into the request as its own block; each `<case>` carries its tags; `select` takes failures in turn from each failing tag as well as each combo.
+3. **Ask for targeted, general advice.** The advisor groups its failure patterns by subgroup, says which edit targets which group, and keeps the rule against quoting test cases. Suspected test-case problems and cut-off replies are reported as such, not turned into prompt edits.
+4. **Print the diagnosis and the next step.** The saved Markdown opens with the diagnosis table; each recommendation ends with the command that tests it (`evalblink run <config> -t non_english`), and the report reminds to compare with `evalblink compare --detailed`.
 
 ```
-evalblink suggest results/<run>.json
+evalblink advanced-reco benchmarks/classification.yaml
 
-DIAGNOSIS — anthropic/claude-sonnet-4.6 / v2
-Overall quality: 96%
+DIAGNOSIS — anthropic/claude-sonnet-4.6 / v2 (96.0%, 48/50)
+  non_english   2/4 passed   ⚠ below 70%
+  edge_case     3/5 passed   ⚠ below 70%
+  Failed by every combo: conv_017 (check its expected output)
+  Cut off at max_tokens: none
 
-⚠️  Subgroup failures detected:
-    edge_case   60% — model struggles with ambiguous phrasing
-    non_english 50% — model defaults to English label names
-
-Hypotheses to test:
-  1. Add explicit handling for ambiguous cases in the system prompt
-  2. Add a non-English example to the few-shot block
-  3. Increase max_tokens — truncated outputs may explain the parse error rate on edge_case
-
-→ Run: evalblink run benchmarks/classification_v3.yaml to validate hypothesis 1
+Advice saved to results/<run>.reco-<advisor>.md
+  non_english → state that conversations may be in any language and labels stay in English
+                test: evalblink run benchmarks/classification.yaml -t non_english
 ```
 
-**The human stays in the decision loop.** evalblink diagnoses and hypothesises. The human decides what to test next and writes the new prompt. This preserves the core value proposition: understanding *why* one prompt is better, not just optimising a metric.
+**The human stays in the decision loop.** evalblink diagnoses, the advisor hypothesises, the human decides what to test next and writes the new prompt version. `advanced-reco` never edits the config or starts a run on its own. This preserves the core value proposition: understanding *why* one prompt is better, not just optimising a metric.
 
 **Why not a fully autonomous agent:** a fully autonomous agent that generates test cases and optimises against them in the same loop produces overfitting by design — a system that scores well on its own benchmark and fails in production. The human checkpoint between hypothesis and validation is not a limitation; it is the architecture.
 

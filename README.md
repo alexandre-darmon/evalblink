@@ -811,6 +811,7 @@ evalblink cache clear --yes                              # without --yes it only
 - **Evaluate your own application** — an HTTP endpoint or a command as the "model", to test a RAG pipeline or an agent end to end, not just a prompt
 - `evalblink calibrate` — check judge scores against human labels (Pearson, Cohen's kappa)
 - Pairwise judge mode with order-swap tie detection
+- **Subgroup diagnosis in `advanced-reco`** — evalblink first works out where the failures concentrate (per-tag failure rates, cases every model fails, replies cut off at `max_tokens`), then the advisor proposes changes aimed at each group, each with the `run -t` command that tests it; you decide what to apply
 
 **V2**
 - Web dashboard
