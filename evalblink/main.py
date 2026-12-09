@@ -7,6 +7,7 @@ import datetime
 import difflib
 import math
 import os
+import re
 import sys
 import tempfile
 
@@ -1216,26 +1217,11 @@ def _free_suggestions(models_meta, first=None):
 
 
 def cmd_init(args):
-    """Write a commented starter benchmark: three questions, then edit the file."""
+    """Write a commented starter benchmark: a few questions, then edit the file."""
     console = reporter.make_console()
 
-    try:
-        with openrouter.make_client() as client:
-            models_meta = openrouter.fetch_models(client, use_cache=True)
-    except (RuntimeError, httpx.HTTPError) as exc:
-        console.print(
-            f"Could not fetch the OpenRouter model catalog ({exc});"
-            " continuing without suggestions.",
-            style="yellow",
-        )
-        models_meta = {}
-    default_model = starter.DEFAULT_MODEL
-    suggestions = _free_suggestions(models_meta, first=default_model)
-    if models_meta and default_model not in models_meta and suggestions:
-        default_model = suggestions[0][0]  # the shipped default was retired
-
     if args.yes:
-        name, mode, models = "My benchmark", "exact_match", [default_model]
+        name, mode = "My benchmark", "exact_match"
     else:
         console.print("\nevalblink init — write a starter benchmark\n", style="bold")
         name = _ask(
@@ -1252,38 +1238,34 @@ def cmd_init(args):
         mode = Prompt.ask(
             "Evaluation mode", choices=list(starter.MODES), default="exact_match"
         )
-        if suggestions:
-            console.print("\nSome free OpenRouter text models:")
-            table = Table(show_header=True, header_style="bold", box=None)
-            table.add_column("Model ID", style="cyan", overflow="fold")
-            table.add_column("Context", justify="right", overflow="fold")
-            for mid, meta in suggestions:
-                table.add_row(mid, _fmt_ctx(meta.get("context_length")))
-            console.print(table)
-            console.print("`evalblink models --free` lists them all.")
-        paid = models_meta.get(starter.PAID_MODEL)
-        if paid:
-            console.print(
-                "Small paid option, no free-tier rate limits:\n"
-                f"  {starter.PAID_MODEL}"
-                f" (${_fmt_price(paid['prompt'])} in / ${_fmt_price(paid['completion'])}"
-                " out per 1M tokens)"
-            )
-        models = _ask(
-            console,
-            "Models to compare (comma-separated)",
-            _model_ids,
-            "Enter one or more model IDs separated by commas, e.g. a/b, c/d",
-            default=default_model,
+    backend = args.backend
+    if backend is None and not args.yes:
+        console.print(
+            "\nopenrouter: hosted models with one key. "
+            "ollama, lmstudio, llamacpp, vllm: a server on this machine, no key. "
+            "gateway: your company's OpenAI-compatible API."
         )
+        backend = Prompt.ask(
+            "Where do the models run?",
+            choices=list(starter.BACKENDS),
+            default="openrouter",
+        )
+    backend = backend or "openrouter"
 
-    written = models + ([starter.JUDGE_MODEL] if mode == "llm_judge" else [])
-    for m in written if models_meta else []:
-        if m not in models_meta:
-            console.print(
-                f"⚠  {m} is not in the OpenRouter catalog — check the ID.",
-                style="yellow",
-            )
+    gateway = None
+    if backend == "openrouter":
+        models, judge = _openrouter_models(console, args.yes, mode)
+    else:
+        if backend == "gateway":
+            gateway = _gateway_settings(console, args.yes)
+            prefix = gateway["name"]
+        else:
+            prefix = backend
+        endpoint = providers.resolve(
+            f"{prefix}:x", {prefix: _gateway_entry(gateway)} if gateway else None
+        )
+        listed = _server_models(console, endpoint, gateway)
+        models, judge = _pick_server_models(console, args.yes, mode, endpoint, listed)
 
     out_path = args.path or f"benchmarks/{reporter._slugify(name)}.yaml"
     # --csv: the test cases go next to the YAML, as <name>.csv.
@@ -1299,12 +1281,13 @@ def cmd_init(args):
     for path in filter(None, (out_path, csv_path)):
         _check_writable(path, args.yes)
 
-    text = starter.render(name, models, mode)
-    files = [(out_path, text)]
+    where = {"judge": judge, "backend": backend, "gateway": gateway}
+    files = [(out_path, starter.render(name, models, mode, **where))]
     if csv_path:
+        csv_name = os.path.basename(csv_path)
         files = [
             (csv_path, starter.cases_csv(mode)),
-            (out_path, starter.render(name, models, mode, os.path.basename(csv_path))),
+            (out_path, starter.render(name, models, mode, csv_name, **where)),
         ]
     # Last line of defence: never write files `validate` would reject.
     try:
@@ -1346,11 +1329,309 @@ def cmd_init(args):
         console.print(
             "  the prompt is under `prompts:`, the examples under `test_cases:`."
         )
+    _setup_note(console, backend, gateway)
     console.print("Then:")
     console.print(f"  evalblink validate {out_path}")
     console.print(f"  evalblink run {out_path} --dry-run")
     console.print(f"  evalblink run {out_path}")
     sys.exit(0)
+
+
+def _openrouter_models(console, yes, mode):
+    """``(models, judge)`` for OpenRouter: free suggestions from the catalog."""
+    try:
+        with openrouter.make_client() as client:
+            models_meta = openrouter.fetch_models(client, use_cache=True)
+    except (RuntimeError, httpx.HTTPError) as exc:
+        console.print(
+            f"Could not fetch the OpenRouter model catalog ({exc});"
+            " continuing without suggestions.",
+            style="yellow",
+        )
+        models_meta = {}
+    default_model = starter.DEFAULT_MODEL
+    suggestions = _free_suggestions(models_meta, first=default_model)
+    if models_meta and default_model not in models_meta and suggestions:
+        default_model = suggestions[0][0]  # the shipped default was retired
+
+    if yes:
+        models = [default_model]
+    else:
+        if suggestions:
+            console.print("\nSome free OpenRouter text models:")
+            table = Table(show_header=True, header_style="bold", box=None)
+            table.add_column("Model ID", style="cyan", overflow="fold")
+            table.add_column("Context", justify="right", overflow="fold")
+            for mid, meta in suggestions:
+                table.add_row(mid, _fmt_ctx(meta.get("context_length")))
+            console.print(table)
+            console.print("`evalblink models --free` lists them all.")
+        paid = models_meta.get(starter.PAID_MODEL)
+        if paid:
+            console.print(
+                "Small paid option, no free-tier rate limits:\n"
+                f"  {starter.PAID_MODEL}"
+                f" (${_fmt_price(paid['prompt'])} in / ${_fmt_price(paid['completion'])}"
+                " out per 1M tokens)"
+            )
+        models = _ask(
+            console,
+            "Models to compare (comma-separated)",
+            _model_ids,
+            "Enter one or more model IDs separated by commas, e.g. a/b, c/d",
+            default=default_model,
+        )
+
+    judge = starter.JUDGE_MODEL if mode == "llm_judge" else None
+    for m in [*models, *([judge] if judge else [])] if models_meta else []:
+        if m not in models_meta:
+            console.print(
+                f"⚠  {m} is not in the OpenRouter catalog — check the ID.",
+                style="yellow",
+            )
+    return models, judge
+
+
+def _gateway_settings(console, yes) -> dict:
+    """A gateway's ``name``, ``base_url`` and ``api_key_env`` (or ``None``)."""
+    name = starter.GATEWAY_NAME
+    if not yes:
+        console.print(
+            "\nThe provider name is the model prefix: custom:<model name on the gateway>."
+        )
+        name = _ask(
+            console,
+            "Provider name",
+            _provider_name,
+            "Lowercase letters, digits, '-' or '_', and not openrouter or a"
+            f" built-in server ({', '.join(starter.LOCAL)}).",
+            default=name,
+        )
+    var = name.upper().replace("-", "_")
+    base_url, key_env = f"${{{var}_URL}}", f"{var}_API_KEY"
+    if not yes:
+        console.print(
+            "Its URL is the API root, before /chat/completions"
+            " (https://llm.example.com/v1). Keep the default to read it from"
+            f" {var}_URL in .env, out of the YAML."
+        )
+        base_url = _ask(
+            console,
+            "Gateway URL",
+            _gateway_url,
+            "An http(s) URL like https://llm.example.com/v1, without"
+            " /chat/completions, or ${VAR}.",
+            default=base_url,
+        )
+        key_env = _ask(
+            console,
+            "Environment variable holding its API key (none: no key)",
+            _key_env,
+            "A variable name like CUSTOM_API_KEY (letters, digits, _), or none.",
+            default=key_env,
+        )
+    return {"name": name, "base_url": base_url, "api_key_env": key_env}
+
+
+def _gateway_entry(gateway) -> dict:
+    """The ``providers:`` entry :func:`starter.render` writes for ``gateway``."""
+    entry = {"base_url": gateway["base_url"]}
+    if gateway["api_key_env"]:
+        entry["api_key_env"] = gateway["api_key_env"]
+    return entry
+
+
+def _provider_name(raw):
+    name = raw.strip()
+    if (
+        not providers.NAME.match(name)
+        or name == providers.OPENROUTER
+        or name in providers.BUILTIN
+    ):
+        raise ValueError(raw)
+    return name
+
+
+_API_PATH = re.compile(r"/(chat/completions|completions|models)/?$")
+
+
+def _gateway_url(raw):
+    url = raw.strip()
+    if not url or any(c.isspace() for c in url):
+        raise ValueError(raw)
+    if _API_PATH.search(url):
+        raise ValueError(raw)
+    # Only the run can check a ${VAR} URL: the variable may not be set yet.
+    if not providers.VAR.search(url) and providers.url_problem(url.rstrip("/")):
+        raise ValueError(raw)
+    return url
+
+
+def _key_env(raw):
+    name = raw.strip()
+    if name.lower() == "none":
+        return None
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+        raise ValueError(raw)
+    return name
+
+
+def _server_models(console, endpoint, gateway) -> list[str] | None:
+    """The names the server lists at GET /models, or ``None`` (with a note) when
+    it can't be asked: init goes on without suggestions."""
+    where = endpoint.label()
+    unset = providers.unset(_gateway_vars(gateway)) if gateway else []
+    if unset:
+        console.print(
+            f"Set {' and '.join(unset)} (in .env or the environment) to see the"
+            " gateway's models; continuing without them.",
+            style="dim",
+        )
+        return None
+    why = None
+    try:
+        with openrouter.make_client() as client:
+            listed = openrouter.fetch_local_models(client, endpoint)
+    except openrouter.Rejected as exc:
+        why = openrouter.error_text(exc)
+    except httpx.TransportError as exc:
+        why = openrouter.with_hint(
+            f"not answering ({openrouter.error_text(exc)})",
+            f"Start it: {endpoint.start}." if endpoint.start else "",
+        )
+    except (RuntimeError, httpx.HTTPError, providers.ProviderError) as exc:
+        why = openrouter.error_text(exc)
+    finally:
+        openrouter.close_clients()
+    if why:
+        why = why.rstrip()
+        console.print(
+            f"⚠  {endpoint.provider} ({where}): {why}{'' if why.endswith('.') else '.'}"
+            " Continuing without its model list.",
+            style="yellow",
+            soft_wrap=True,
+        )
+        return None
+    if not listed:
+        return None
+    console.print(f"\nModels on {endpoint.provider} ({where}):")
+    for model in listed[:10]:
+        console.print(f"  {model}", style="cyan")
+    if len(listed) > 10:
+        console.print(f"  … and {len(listed) - 10} more")
+    return listed
+
+
+def _pick_server_models(console, yes, mode, endpoint, listed):
+    """``(models, judge)`` on a local server or a gateway, as ``<prefix>:<name>``."""
+    prefix = endpoint.provider
+    default = (listed or [None])[0] or starter.LOCAL_DEFAULTS.get(prefix)
+    names = _server_names(prefix)
+    if yes:
+        if default is None:
+            sys.exit(
+                f"--yes needs a model name, and {prefix} listed none: run"
+                " `evalblink init` without --yes, or set the gateway's variables"
+                " in .env first."
+            )
+        models = [f"{prefix}:{default}"]
+    else:
+        models = _ask(
+            console,
+            f"Models to compare (names on {prefix}, comma-separated)",
+            names,
+            "Enter one or more model names separated by commas, e.g. a, b",
+            **({"default": default} if default else {}),
+        )
+    judge = None
+    if mode == "llm_judge":
+        chosen = {m.split(":", 1)[1] for m in models}
+        spare = [
+            m
+            for m in listed or []
+            if not any(_is_listed(c, [m], prefix) for c in chosen)
+        ]
+        judge_default = spare[0] if spare else models[0].split(":", 1)[1]
+        if yes:
+            judge = f"{prefix}:{judge_default}"
+        else:
+            console.print(
+                f"The judge runs on {prefix} too: best a model you don't benchmark,"
+                " at least as capable as them."
+            )
+            judge = _ask(
+                console,
+                "Judge model",
+                lambda raw: _one(names(raw), raw),
+                "Enter one model name.",
+                default=judge_default,
+            )[0]
+    if listed and not endpoint.any_model:
+        for model in [*models, *([judge] if judge else [])]:
+            if not _is_listed(model.split(":", 1)[1], listed, prefix):
+                hint = (
+                    f" Get it: {endpoint.pull.format(model=model.split(':', 1)[1])}."
+                    if endpoint.pull
+                    else ""
+                )
+                console.print(
+                    f"⚠  {model}: {prefix} doesn't list it — check the name.{hint}",
+                    style="yellow",
+                    soft_wrap=True,
+                )
+    return models, judge
+
+
+def _server_names(prefix):
+    """A parser of comma-separated names on ``prefix``, with or without it."""
+
+    def parse(raw):
+        names = _model_ids(raw)
+        return list(
+            dict.fromkeys(
+                n if n.startswith(f"{prefix}:") else f"{prefix}:{n}" for n in names
+            )
+        )
+
+    return parse
+
+
+def _one(names, raw):
+    if len(names) != 1:
+        raise ValueError(raw)
+    return names
+
+
+def _is_listed(name, listed, prefix) -> bool:
+    """Whether the server lists ``name`` (Ollama resolves ``x`` to ``x:latest``,
+    in any case)."""
+    if name in listed:
+        return True
+    if prefix == "ollama":
+        wanted = {name.lower(), f"{name.lower()}:latest"}
+        return any(m.lower() in wanted for m in listed)
+    return False
+
+
+def _gateway_vars(gateway) -> list[str]:
+    """The environment variables a gateway's starter reads."""
+    key = [gateway["api_key_env"]] if gateway["api_key_env"] else []
+    return providers.variables(gateway["base_url"]) + key
+
+
+def _setup_note(console, backend, gateway) -> None:
+    """What to set up before the first run, for a local server or a gateway."""
+    if backend in starter.LOCAL:
+        start = providers.BUILTIN[backend].get("start")
+        if start:
+            console.print(f"Start {backend} if it isn't running: {start}")
+    elif gateway:
+        unset = providers.unset(_gateway_vars(gateway))
+        if unset:
+            console.print(
+                f"Set {' and '.join(unset)} in .env (in this folder or a parent)"
+                " or export them; the YAML never holds the key."
+            )
 
 
 def _starter_config(files):
@@ -1545,7 +1826,8 @@ EXAMPLES
 
 EXAMPLES_INIT = """\
 EXAMPLES
-  evalblink init                         # 3 questions, Enter = defaults
+  evalblink init                         # a few questions, Enter = defaults
+  evalblink init --backend ollama        # models on a local server (or lmstudio, llamacpp, vllm, gateway)
   evalblink init evals/support.yaml      # choose the file
   evalblink init --yes                   # no questions
   evalblink init --csv                   # test cases in a spreadsheet, next to the YAML
@@ -1554,7 +1836,7 @@ EXAMPLES
 
 _ROOT_EPILOG = """\
 QUICKSTART
-  evalblink init              write a starter benchmark (3 questions, Enter = defaults)
+  evalblink init              write a starter benchmark (a few questions, Enter = defaults)
                               --csv: with its test cases in a CSV file next to it
   evalblink run --dry-run     estimate its cost (no API key needed)
   evalblink run               run it, then open results/<run>.md
@@ -1749,8 +2031,9 @@ def build_parser():
     # --- init ---
     init_p = subparsers.add_parser(
         "init",
-        help="write a commented starter benchmark YAML (3 questions)",
-        description="Ask a name, an evaluation mode and the models, then write a "
+        help="write a commented starter benchmark YAML (a few questions)",
+        description="Ask a name, an evaluation mode, where the models run and which "
+        "ones, then write a "
         "complete, commented benchmark that validates and runs as-is. Edit its "
         "example test cases in your editor.",
         epilog=EXAMPLES_INIT,
@@ -1766,6 +2049,13 @@ def build_parser():
         "--yes",
         action="store_true",
         help="no questions: write the exact_match starter with the default model",
+    )
+    init_p.add_argument(
+        "--backend",
+        choices=starter.BACKENDS,
+        help="where the models run, without asking: openrouter (the default with"
+        " --yes), a local server (ollama, lmstudio, llamacpp, vllm) or gateway"
+        " (an OpenAI-compatible API, its URL read from CUSTOM_URL)",
     )
     init_p.add_argument(
         "--csv",

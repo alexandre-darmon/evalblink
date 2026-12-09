@@ -4,11 +4,11 @@ Vendor-neutral Python CLI to benchmark LLM prompts and models on your own data: 
 
 ```bash
 pipx install evalblink        # or: uv tool install evalblink
-evalblink init                # 3 questions (Enter = defaults) → a starter benchmark that runs as-is
+evalblink init                # a few questions (Enter = defaults) → a starter benchmark that runs as-is
 evalblink run benchmarks/my-benchmark.yaml
 ```
 
-Rather keep your test cases in a spreadsheet? `evalblink init --csv` writes them as `benchmarks/my-benchmark.csv`, next to the YAML.
+`init` asks where the models run: OpenRouter, a local server (Ollama, LM Studio, llama.cpp, vLLM) or your company's gateway, and lists the models the server has. Rather keep your test cases in a spreadsheet? `evalblink init --csv` writes them as `benchmarks/my-benchmark.csv`, next to the YAML.
 
 Ready-made configs, one per setup, in [`examples/`](https://github.com/alexandre-darmon/evalblink/tree/main/examples): [OpenRouter](https://github.com/alexandre-darmon/evalblink/blob/main/examples/openrouter.yaml), [local models](https://github.com/alexandre-darmon/evalblink/blob/main/examples/local.yaml), a [company gateway](https://github.com/alexandre-darmon/evalblink/blob/main/examples/company_gateway.yaml), [local and hosted in one table](https://github.com/alexandre-darmon/evalblink/blob/main/examples/mixed.yaml), and [prompt recommendations](https://github.com/alexandre-darmon/evalblink/blob/main/examples/advanced_reco.yaml).
 
@@ -408,6 +408,7 @@ models:
 ```bash
 ollama pull llama3.2
 evalblink run benchmarks/local_models.yaml
+evalblink init --backend ollama     # or a starter of your own, with the models Ollama has
 ```
 
 Details: [Local and self-hosted models](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#local-and-self-hosted-models). A company gateway: see the next section.
@@ -417,6 +418,8 @@ Details: [Local and self-hosted models](https://github.com/alexandre-darmon/eval
 ## Company LLM gateways
 
 A company gateway that speaks the OpenAI chat completions API (an internal "LLM as a service", LiteLLM, a proxy in front of Azure OpenAI or vLLM) is a provider you declare under `providers:`. When every model and the judge use its prefix, nothing goes to openrouter.ai and no OpenRouter key is needed.
+
+`evalblink init --backend gateway` writes a starter for it: it asks the provider name, the URL (default: read from `CUSTOM_URL`) and the key's variable, then lists the gateway's models once those variables are set. By hand:
 
 **1. Put the address and the key in the environment.** The YAML holds no secret, so one file serves a test and a production gateway:
 
@@ -789,9 +792,10 @@ evalblink models --free --text     # text in, text-only out (drops audio/image g
 evalblink models --min-context 100k
 evalblink models --no-cache          # refetch instead of using the 24h catalog cache
 
-# Write a commented starter benchmark (3 questions; --yes for none)
+# Write a commented starter benchmark (a few questions; --yes for none)
 evalblink init
 evalblink init my-eval.yaml --yes
+evalblink init --backend gateway     # where the models run: openrouter, ollama, lmstudio, llamacpp, vllm, gateway
 evalblink init --csv                 # its test cases in a CSV next to it (my-benchmark.csv)
 
 # Cache management
