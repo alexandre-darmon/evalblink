@@ -62,6 +62,7 @@ Tools like PromptFoo pioneered structured LLM evaluation but were built for Java
 - Run in GitHub Actions with the repository's own composite action (`action.yml`): gate, regression check, report in the job summary
 - Benchmark local and self-hosted models next to OpenRouter ones: `provider:model` ids (`ollama:llama3.2`) for Ollama, LM Studio, llama.cpp, vLLM or any OpenAI-compatible server (`providers:` block), so test data never leaves the machine and no OpenRouter key is needed. Cost reads $0; latency is the local inference time, one request at a time per server by default; `run` checks each server and model before the first call
 - Benchmark on a company LLM gateway (an internal "LLM as a service", LiteLLM, Azure OpenAI behind a proxy) as a provider: its own key header, extra headers, a company CA bundle, `${VAR}` settings read from the environment
+- Keep the computer awake during a long run (`keep_awake: true` / `run --keep-awake`: macOS `caffeinate`, Windows `SetThreadExecutionState`, Linux `systemd-inhibit`)
 - Pace requests to rate-limited servers with `request_interval` (seconds between two requests to a server, per provider or for the run)
 - Recommend prompt improvements with `evalblink advanced-reco`: an advisor model of the user's choice (hosted, gateway or local) reads a run's failed cases and returns failure patterns, concrete edits and a revised template per prompt, kept general to avoid overfitting; the user applies, reruns and compares (`auto: true` asks after every run)
 

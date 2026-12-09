@@ -17,6 +17,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 - [Concurrency and retries](#concurrency-and-retries)
 - [Caching](#caching)
 - [Results and history](#results-and-history)
+- [Long runs and sleep](#long-runs-and-sleep)
 - [Prompt recommendations](#prompt-recommendations)
 - [Environment variables and files](#environment-variables-and-files)
 - [CI/CD integration](#cicd-integration)
@@ -36,6 +37,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 | `gate` | — | `{model, prompt}`, either optional: the `quality_threshold` gate checks the combos it names instead of the best combo of the run |
 | `concurrency` | — | Max parallel API requests — a whole number from 1 to 100 (default: `5`) |
 | `request_interval` | — | Seconds between two requests to a server, from 0 to 3600 (default: `0`, no pause): with `concurrency: 1`, a pause after each reply. A provider's own `request_interval` replaces it for that server. See [Concurrency and retries](#concurrency-and-retries) |
+| `keep_awake` | — | `true`: keep the computer from going to sleep from the first call until the run ends (default: `false`). `run --keep-awake` / `--no-keep-awake` override it for one run. See [Long runs and sleep](#long-runs-and-sleep) |
 | `repeats` | — | Runs of every model × prompt × test case — a whole number from 1 to 100 (default: `1`). See [Statistics](#statistics-intervals-noise-and-repeats) |
 | `inference.temperature` | — | Sampling temperature (default: `0` for reproducibility) |
 | `inference.max_tokens` | — | Max output tokens per call — a positive whole number such as `100`; `100.0` is rejected (default: `100`). Reasoning models need far more: see **Reasoning models** below |
@@ -76,7 +78,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 
 > **Validation:** `evalblink validate` — and `evalblink run`, which validates first — reports config mistakes as errors (exit 1) instead of failing mid-run:
 >
-> - **Structure:** an empty or non-mapping file; missing `name` / `models` / `prompts` / `test_cases`; a non-string `name`, model ID, `prompts[].id` or `test_cases[].id`; duplicate entries in `models`; duplicate prompt or test-case ids; an `inference` / `evaluation` block that isn't a mapping (a bare `inference:` with no value counts as absent); an unknown `evaluation` type; a `repeats` that isn't a whole number from 1 to 100; a self-referencing YAML alias (`&a [*a]`), which could not be written to the results JSON.
+> - **Structure:** an empty or non-mapping file; missing `name` / `models` / `prompts` / `test_cases`; a non-string `name`, model ID, `prompts[].id` or `test_cases[].id`; duplicate entries in `models`; duplicate prompt or test-case ids; an `inference` / `evaluation` block that isn't a mapping (a bare `inference:` with no value counts as absent); an unknown `evaluation` type; a `repeats` that isn't a whole number from 1 to 100; a `keep_awake` that isn't `true` / `false`; a self-referencing YAML alias (`&a [*a]`), which could not be written to the results JSON.
 > - **Unknown keys:** a top-level key the code doesn't read is an error, with a suggestion when one is close (`unknown key 'qualty_threshold' — did you mean 'quality_threshold'?`): a misspelled `quality_threshold` would otherwise switch the CI gate off without a word. An unknown key inside `inference`, `evaluation`, a prompt or a test case is a warning naming where it is; one inside `advanced_reco` is an error (`advanced_reco: unknown key 'autp' — did you mean 'auto'?`), since a misspelled `auto` would silently turn the advice off. Keys starting with `_` or `x-` are yours (YAML anchors, notes) and never flagged.
 > - **Numbers:** a top-level `quality_threshold` that isn't a number in 0–100; a `concurrency` that isn't a whole number from 1 to 100; a `request_interval` (top-level or a provider's) that isn't a number of seconds from 0 to 3600; a negative `max_cost_usd`; a non-numeric `inference.temperature`; an `inference.max_tokens` that isn't a positive whole number (`50.5`, `100.0` and `true` are rejected); and, anywhere a number is checked (`concurrency` included), a non-finite value (`.inf`, `.nan`) or one too large for a float (e.g. a 400-digit integer). An integer of more than 4300 digits, or YAML nested thousands of levels deep, makes the whole file `Invalid YAML`.
 > - **Per mode:** an `exact_match`, `contains`, `not_contains` or `regex` case without `expected_output`, or with one that isn't a string (YAML reads unquoted `yes`, `true` or `3` as a boolean or number — quote it; `contains` / `not_contains` also take a non-empty list of non-empty strings); an empty `contains` / `not_contains` text, which would match every reply; a `regex` that doesn't compile; a `json_match` `expected_output` that isn't a non-empty mapping or list; a `json_schema` `expected_output` that isn't a valid JSON Schema; a `python` case without `scorer`, or whose scorer file is missing, fails to import or has no such function (`validate` imports the file, so its module-level code runs); `llm_judge` cases without `criteria` or without `evaluation.judge_model`, or a `judge_threshold` outside 0–1, or a `judge_max_tokens` that isn't a positive whole number; an `evaluation.judge_model` that isn't a string (checked whenever it is present, even with no `llm_judge` cases); for `weighted_match`, a missing `evaluation.quality_threshold` (0–1), an `evaluation.variables` list missing any of `use_case` / `percent` / `order` or with non-numeric weights / tolerances, and an `expected_output` that is empty, not a list, or has items without a scalar `use_case` (not a list, map or set), a numeric `percent`, and an `order`.
@@ -818,6 +820,34 @@ evalblink reads every secret from the environment, never from the YAML. It loads
 
 The records hold your test cases' inputs and the models' replies: keep `results/` and `.evalblink_cache/` out of a public repository (`results/*` and `.evalblink_cache/` in `.gitignore`), and commit a record by hand when you keep it as a `compare` baseline. No key, header or provider URL is written to them; messages that name a provider show its URL as `scheme://host:port/path`, with a user:password, a query or a `${VAR}` value masked.
 
+## Long runs and sleep
+
+A computer that goes to sleep suspends every program, evalblink included: nothing runs while it sleeps. A run of a few hundred calls, or of a slow local model, can take longer than the computer's idle delay, so ask evalblink to keep it awake:
+
+```bash
+evalblink run bench.yaml --keep-awake
+```
+
+or once for all in the benchmark (`--no-keep-awake` turns it off for one run):
+
+```yaml
+keep_awake: true
+```
+
+From the first call until the run ends (after the advisor's answer when `advanced_reco.auto` is on), evalblink asks the operating system not to go to idle sleep, and prints `Keeping the computer awake until the run ends (<mechanism>)` on stderr:
+
+| System | Mechanism | Notes |
+|---|---|---|
+| macOS | `caffeinate -i -s -w <pid>` | Idle sleep is blocked, and system sleep too while on AC power. Closing the lid still puts a MacBook to sleep unless it runs in clamshell mode (power and an external display) |
+| Windows | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` | What closing the lid does is set in Windows' power options |
+| Linux | `systemd-inhibit --what=idle:sleep --mode=block` | Needs systemd-logind; without it (a container, some minimal systems) the inhibitor is refused |
+
+The display may still turn off: only the system stays awake. The hold ends by itself if evalblink exits early (an error, Ctrl-C, a killed process): macOS and Linux tie it to evalblink's process id, and Windows releases it with the process. When the mechanism is missing or refused, `run` warns (`⚠  keep_awake: systemd-inhibit refused (exit code 1: Failed to connect to bus: …). The run goes on, but it pauses while the computer sleeps.`) and runs as usual. `--dry-run` makes no calls and never holds it.
+
+**If the computer sleeps anyway** (the lid, a battery running low, `keep_awake` off), the run pauses with it and resumes on wake. A request that was in flight usually fails once the network comes back (a timeout or a reset connection) and is retried like any transient failure; a case whose retries all fail before the network is back is an `api_error`, excluded from the score and counted in the `Errors` column. Rerun the benchmark: every reply already received comes from the cache, so only the failed calls are made again.
+
+**To run while your own computer is off or closed,** run evalblink somewhere else: a server or a VM (`keep_awake` is not needed there), or CI with the [GitHub Action](#github-action), for models it can reach (OpenRouter, or a gateway open to it; not a model on your laptop or a gateway behind your company's network).
+
 ## CI/CD integration
 
 ### GitHub Action
@@ -922,7 +952,7 @@ What evalblink doesn't do today (some of it is on the [roadmap](https://github.c
 
 `evalblink run` and `evalblink validate` with no path use the only YAML in `benchmarks/` (what `init` writes) and print `Using <path>` to stderr. With several YAMLs there, they use `benchmarks/exact_match_classification.yaml` when it exists (as in this repo) and otherwise exit with the list to pick from; with none, they print `No benchmark config in benchmarks/.` and suggest `evalblink init` or passing a path (`evalblink validate <config.yaml>` under `validate`). A path that doesn't exist names the command the same way.
 
-`evalblink --version` prints the installed version, and `evalblink <command> -h` lists a command's options. Short flags: `run -v` (`--verbose`), `-m` (`--model`), `-p` (`--prompt`), `-t` (`--tag`), `-n` (`--limit`); `compare -d` (`--detailed`); `advanced-reco -r` (`--run`) and `-m` (`--model`); `init -y` and `cache clear -y` (`--yes`).
+`evalblink --version` prints the installed version, and `evalblink <command> -h` lists a command's options. Short flags: `run -v` (`--verbose`), `-m` (`--model`), `-p` (`--prompt`), `-t` (`--tag`), `-n` (`--limit`); `compare -d` (`--detailed`); `advanced-reco -r` (`--run`) and `-m` (`--model`); `init -y` and `cache clear -y` (`--yes`). `run --keep-awake` keeps the computer from sleeping until the run ends, and `--no-keep-awake` doesn't, whatever the config's `keep_awake` says (see [Long runs and sleep](#long-runs-and-sleep)).
 
 - `models --min-context` takes values like `100k`, `8K` or `131072`; anything else is an argparse usage error (exit 2). A catalog price that is negative or non-numeric (OpenRouter quotes `-1` for its `openrouter/*` routers) is unknown: `models` shows it as `?` and `--free` leaves it out.
 - `init` asks three questions: a name, the evaluation mode (`exact_match` or `llm_judge`) and the models to compare, comma-separated. Press Enter at each for the defaults. It then writes a complete, commented starter: an example prompt and example test cases, `temperature: 0`, `max_tokens: 1024` (headroom for free reasoning models), `concurrency: 2` (free models rate-limit bursts) and, for `llm_judge`, the free judge `nvidia/nemotron-3-ultra-550b-a55b:free`. The file validates and runs as-is; replace the example test cases with your own in your editor. The default model is the free `liquid/lfm-3-1.7b:free` (or the first free catalog model if OpenRouter has retired it). While you choose, it lists up to five free text models from the catalog (text in, text-only out; audio and image generators are left out) and a small paid option without free-tier rate limits, `openai/gpt-oss-20b`, with its price. That option is never preselected. Models absent from the catalog get a warning, and an empty name or model list is asked again. `init` carries on without suggestions when the catalog can't be fetched. The output file is the optional path argument, or `benchmarks/<slug>.yaml`, relative to the directory you run `init` in (never the install directory); `init` prints its absolute path when done (`benchmarks/benchmark.yaml` for a name with no letters or digits); an existing file is only overwritten after you confirm. `init --yes` asks nothing and writes the `exact_match` starter with the default model, refusing to overwrite an existing file. Before writing, `init` runs `validate` on the result and exits 1 without writing if there are errors.

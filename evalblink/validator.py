@@ -65,6 +65,7 @@ KNOWN_KEYS = {
         "request_interval",
         "providers",
         "advanced_reco",
+        "keep_awake",
     },
     "providers.*": providers.KEYS,
     "advanced_reco": reco.KEYS,
@@ -708,6 +709,9 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
     _check_interval(
         "request_interval", config.get("request_interval"), errors, warnings
     )
+    keep_awake = config.get("keep_awake")
+    if keep_awake is not None and not isinstance(keep_awake, bool):
+        errors.append(f"keep_awake must be true or false (got {keep_awake!r})")
     repeats = config.get("repeats")
     if repeats is not None and not (
         _is_number(repeats)
