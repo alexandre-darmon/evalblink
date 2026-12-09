@@ -63,6 +63,7 @@ Tools like PromptFoo pioneered structured LLM evaluation but were built for Java
 - Benchmark local and self-hosted models next to OpenRouter ones: `provider:model` ids (`ollama:llama3.2`) for Ollama, LM Studio, llama.cpp, vLLM or any OpenAI-compatible server (`providers:` block), so test data never leaves the machine and no OpenRouter key is needed. Cost reads $0; latency is the local inference time, one request at a time per server by default; `run` checks each server and model before the first call
 - Benchmark on a company LLM gateway (an internal "LLM as a service", LiteLLM, Azure OpenAI behind a proxy) as a provider: its own key header, extra headers, a company CA bundle, `${VAR}` settings read from the environment
 - Pace requests to rate-limited servers with `request_interval` (seconds between two requests to a server, per provider or for the run)
+- Teach the evaluation workflow in four methodology guides (`docs/guides/`): test-set design, testable prompts, reading results, iterating
 - Recommend prompt improvements with `evalblink advanced-reco`: an advisor model of the user's choice (hosted, gateway or local) reads a run's failed cases and returns failure patterns, concrete edits and a revised template per prompt, kept general to avoid overfitting; the user applies, reruns and compares (`auto: true` asks after every run)
 
 ### `[V1.1 — planned]`
@@ -863,6 +864,7 @@ evalblink/
 ├── results/                 # git-ignored
 ├── .evalblink_cache/        # git-ignored
 ├── docs/reference.md        # full reference (the README is the overview)
+├── docs/guides/             # methodology guides: test set, testable prompt, reading results, iterating
 ├── action.yml               # the GitHub Action
 ├── pyproject.toml
 ├── README.md
@@ -899,22 +901,22 @@ Checked against promptfoo's documentation in November 2026.
 
 ---
 
-## 22. `[V1.1 — planned]` Evaluation Methodology — `/docs/skills/`
+## 22. `[V1 — shipped]` Evaluation Methodology — [`docs/guides/`](docs/guides/README.md)
 
-Four practitioner guides covering the full evaluation workflow. **Planned for V1.1 — not written yet.**
+Four practitioner guides covering the full evaluation workflow, on one running example (labeling customer conversations). Their complete YAML configs are validated by `tests/test_docs_drift.py`.
 
-| Guide | What it will cover |
+| Guide | What it covers |
 |---|---|
-| `01_design_your_test_set.md` | Golden set design, 50/30/20 distribution, contamination risk, tag taxonomy |
-| `02_write_a_testable_prompt.md` | Deterministic output formats, variable isolation, common anti-patterns |
-| `03_read_your_results.md` | Interpreting the results matrix, parse errors, aggregate vs subgroup scores |
-| `04_refine_your_prompt.md` | Using `evalblink compare`, one-variable iteration, when to expand the test set |
+| [`01_design_your_test_set.md`](docs/guides/01_design_your_test_set.md) | Real inputs, unambiguous expected outputs, scoring mode per case, test-set size from the precision needed (a table computed with evalblink's own intervals), 50/30/20 distribution, tag taxonomy, holdout split, contamination risk, stable ids |
+| [`02_write_a_testable_prompt.md`](docs/guides/02_write_a_testable_prompt.md) | Checkable output formats, variable isolation, noise-reducing settings, one change per version, judge criteria, common anti-patterns |
+| [`03_read_your_results.md`](docs/guides/03_read_your_results.md) | Pipeline errors first, scores with their intervals and ties within noise, aggregate vs subgroup scores, sorting failures (wrong answer, format, wrong expected output, ambiguous), parse errors |
+| [`04_refine_your_prompt.md`](docs/guides/04_refine_your_prompt.md) | The run → read → change → compare loop, `advanced-reco` as hypotheses, `compare --detailed`, deciding, when to expand the test set, locking it in CI |
 
 ---
 
 ## 23. `[V1 — shipped]` Interactive Scaffolding — `evalblink init` (`[V1.1 — planned]` extension)
 
-> **Status:** `evalblink init` shipped in V1. It asks three questions and writes a commented starter instead of collecting every field at the prompt. V1.1 will extend the starter with pre-structured test case distributions (50/30/20 easy/medium/edge_case) and inline references to the `/docs/skills/` guides.
+> **Status:** `evalblink init` shipped in V1. It asks three questions and writes a commented starter instead of collecting every field at the prompt. V1.1 will extend the starter with pre-structured test case distributions (50/30/20 easy/medium/edge_case) and inline references to the [`docs/guides/`](docs/guides/README.md) guides.
 
 Shipped behavior:
 - Three questions, each with a default (Enter accepts it): the benchmark name (`My benchmark`), the evaluation mode (`exact_match` or `llm_judge`), and the models to compare, comma-separated (trimmed and deduplicated; an empty list or an ID with spaces is asked again). The default model is the free `liquid/lfm-3-1.7b:free` (chosen on 2026-12-02, when OpenRouter retired `particle-ai/particle-1:free`, by running the example benchmarks on every free text model outside the judge's vendor, then rerunning the three usable ones: they scored within noise of each other, 43–48 of 58 case runs (29 cases × 2); it is the fastest of the three (median 2.6 s per call) and a full release, its only errors were rate limits, while the preview that scored 48 ran out of tokens twice), or the first free catalog model if OpenRouter has retired it. A model absent from the catalog gets a warning.

@@ -26,6 +26,8 @@ _HEADER = """\
 #   evalblink validate <this file>
 #   evalblink run <this file> --dry-run    # cost estimate, no API calls
 #   evalblink run <this file>
+# Building a test set and iterating on a prompt, step by step:
+#   https://github.com/alexandre-darmon/evalblink/tree/main/docs/guides
 {name}
 # CI gate: exit 1 when the best model × prompt pass rate (%) is below this.
 # quality_threshold: 80
