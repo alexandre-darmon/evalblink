@@ -18,6 +18,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 - [Caching](#caching)
 - [Results and history](#results-and-history)
 - [Prompt recommendations](#prompt-recommendations)
+- [Environment variables and files](#environment-variables-and-files)
 - [CI/CD integration](#cicd-integration)
 - [Limitations](#limitations)
 - [CLI details](#cli-details)
@@ -733,11 +734,57 @@ evalblink advanced-reco benchmarks/my.yaml --run 2026-10-30_0814   # a run ID (p
 evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b       # another advisor than the block's
 ```
 
+**Where the advisor runs.** The advisor reads your test cases' inputs and the replies, so choose it like a candidate model:
+
+| Advisor | `model:` | The failed cases go to | Needs |
+|---|---|---|---|
+| Hosted | an OpenRouter ID (`openai/gpt-oss-20b`) | OpenRouter and the model's vendor | `OPENROUTER_API_KEY` |
+| Company gateway | `<provider>:<model>` of a provider under `providers:` (`custom:gpt-4.1`) | the gateway only | its variables (`api_key_env`, `${VAR}`) |
+| Local | `ollama:qwen3:8b`, `lmstudio:…`, `llamacpp:…`, `vllm:…` | nowhere: the machine running it | the server running, the model pulled |
+
+It can be any model, one you benchmark or not; a strong one gives better advice, and a small local one may drift from the expected structure. With confidential test cases, keep it with the candidates: on the gateway or local.
+
+**A typical loop:**
+
+```bash
+evalblink run bench.yaml                  # a run with failed cases
+evalblink advanced-reco bench.yaml        # advice on its latest run → results/<run>.reco-<advisor>.md
+# add the revised template you agree with as a new prompt (v2), keep v1 to compare
+evalblink run bench.yaml                  # v1's calls come from the cache; only v2's are new
+evalblink compare                         # the change, and whether it is beyond noise
+```
+
+Keep the previous prompt next to the new one rather than replacing it: the same run then scores both on the same cases, and the 95 % intervals tell you whether the gain is real. A complete example: [`examples/advanced_reco.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/advanced_reco.yaml).
+
 **What it sends.** For each prompt of the run: its template and system message, and its pass rate on each model. For each failed case (a scored case that didn't pass): its variables, what it was checked against (the expected output, the judge's criteria and reference, or the Python scorer), the reply, the judge's reasoning or the scorer's note, and the score in a graded mode. It also sends the global `variables`, `instructions`, and what each scoring mode used checks. Pipeline errors (API, judge, scorer or internal errors) are not prompt failures: they are counted, never sent. At most `max_failures` cases go out, taken in turn from each model × prompt so one weak model doesn't crowd out the others, and each value is cut at 2,000 characters. A prompt with no failed case is still sent, so the advisor can borrow from it.
 
 **General advice, not overfitting.** The test cases are a sample of what the prompt will see. The advisor is told to fix the general causes behind several failures (an unclear instruction, a missing format rule, an ambiguous definition), to cite case ids as evidence only, never to copy a test case's input, expected output or wording into a prompt, and to say when a failure is a one-off, the model's limit, or a doubtful expected output rather than change the prompt.
 
-**What you get.** Per prompt with failed cases: **Failure patterns**, **Concrete edits** and a **Revised template** (and a **Revised system message** when it should change), then **Other observations** when the test data or the scoring looks wrong. The reply is written by the advisor in that structure, so a small model may drift from it. `advanced-reco` prints it, then the call's tokens and cost, and saves it as `results/<run_id>.reco-<model>.md` with a header (run, advisor, failed cases sent, pipeline errors left out, tokens and cost) and the pass-rate table. Nothing is applied for you: paste the revised template into the config, rerun, and check with `evalblink compare`.
+**What you get.** Per prompt with failed cases: **Failure patterns**, **Concrete edits** and a **Revised template** (and a **Revised system message** when it should change), then **Other observations** when the test data or the scoring looks wrong. The reply is written by the advisor in that structure, so a small model may drift from it. `advanced-reco` prints it, then the call's tokens and cost, and saves it as `results/<run_id>.reco-<model>.md` (the advisor's id with `:` and `/` turned into `-`: `….reco-custom-advisor.md`) with a header (run, advisor, generation time, prompts, failed cases sent, pipeline errors left out, tokens and cost) and the pass-rate table:
+
+```markdown
+# Prompt recommendations — Ticket triage (prompt recommendations)
+
+- **Run ID:** 2026-12-09_075541_ticket-triage-prompt-recommendations
+- **Advisor model:** custom:advisor
+- **Generated:** 2026-12-09 07:55:42
+- **Prompts:** v1
+- **Failed cases sent:** 5
+- **Advisor call:** 120 prompt + 195 completion tokens, $0.000000
+
+## Pass rates
+
+| Model | Prompt | Score | Pass/Scored | Errors |
+| --- | --- | --- | --- | --- |
+| custom:small-model | v1 | 62.5% | 5/8 | 0 |
+| custom:large-model | v1 | 75.0% | 6/8 | 0 |
+
+## Recommendations
+
+…the advisor's answer…
+```
+
+The terminal shows `Asking <advisor> about N failed cases of M prompt(s)…`, the answer, the call's tokens and cost, and the saved path. Nothing is applied for you: paste the revised template into the config, rerun, and check with `evalblink compare`.
 
 **The call** goes through the same client as the rest of a run: `temperature: 0`, the response cache (`--no-cache` bypasses it), retries, and the config's `providers:` block. An OpenRouter advisor gets 600 s per attempt instead of 120 s, since a long answer from a large reasoning model takes minutes; a local one keeps its provider's `timeout`. A reply cut off, or empty for lack of tokens, says to raise `advanced_reco.max_tokens`, or, when it already is the model's own output limit (the catalog's), to send fewer cases (`max_failures`, `prompts`) or use another advisor. Before it, the advisor is checked as `run` checks its models: an OpenRouter ID needs `OPENROUTER_API_KEY` and must be in the catalog (`Unknown advisor model …  Did you mean …?`), a local one's server must answer and list it.
 
@@ -746,6 +793,30 @@ evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b       # another ad
 **Which run.** Without `--run`, the latest run of the config's benchmark (by `name`). With `--run`, any record; a run of another benchmark gets a note. Run records store their prompts, global variables and each test case's own inputs (`prompts`, `variables`, `test_cases`; schema version 3), so the analysis sees the templates that produced the replies even after you edit the config. A record written before that is read with the config's prompts and test cases as they are now, with a note.
 
 **Exits.** `Nothing to improve: every scored case passed.` exits 0 with no call; a run where nothing was scored exits 1. Exit 1 with a one-line message for an invalid config, no advisor model (no block and no `-m`), no run of the benchmark, a bad results file, an unknown model or provider, a missing key, a local server that is down, or a failed call.
+
+## Environment variables and files
+
+evalblink reads every secret from the environment, never from the YAML. It loads a `.env` file from the folder you run it in, or the nearest parent that has one (never from the installed package); a variable already set in the environment wins over the same one in the file. Save `.env` as UTF-8. [`.env.example`](https://github.com/alexandre-darmon/evalblink/blob/main/.env.example) lists the usual ones.
+
+| Variable | Read by | Notes |
+|---|---|---|
+| `OPENROUTER_API_KEY` | `run`, `advanced-reco` | Only when an OpenRouter model, judge or advisor is called. `validate`, `--dry-run`, `models`, `init` and runs of local or gateway models only need none |
+| A provider's `api_key_env` (`CUSTOM_API_KEY`) | every call to that provider | Sent as `Authorization: Bearer <key>` unless `api_key_header` / `api_key_prefix` say otherwise |
+| Every `${VAR}` in a provider's `base_url`, `headers` or `ca_bundle` | every call to that provider | Unset ones stop `run` before any call, all named in one message |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` | httpx, for every request | Without them, the operating system's proxy settings apply (macOS, Windows). Put an internal gateway's host in `NO_PROXY` |
+| `SSL_CERT_FILE` | every request | A CA bundle for all requests; a provider's `ca_bundle` sets one for that provider only. `REQUESTS_CA_BUNDLE` is not read (the error says so when it is set) |
+
+**Files evalblink writes**, in the folder you run it from:
+
+| Path | Written by | Holds |
+|---|---|---|
+| `results/<timestamp>_<name>.json` | `run` | The run record: config summary, prompts, variables, each case's inputs, reply, score, tokens, cost, latency (see [Results and history](#results-and-history)) |
+| `results/<timestamp>_<name>.md` | `run`, `report` | The Markdown report |
+| `results/<run>.reco-<advisor>.md` | `advanced-reco`, `run` with `auto: true` | The advisor's recommendations |
+| `.evalblink_cache/<sha256>.json` | every completion call | One reply per request (its text, tokens, cost, latency), keyed by the full request; never the key or a header |
+| `.evalblink_cache/models.json` | `models`, `init`, and `run` / `--dry-run` / `advanced-reco` with an OpenRouter model | OpenRouter's public model catalog, kept 24 h |
+
+The records hold your test cases' inputs and the models' replies: keep `results/` and `.evalblink_cache/` out of a public repository (`results/*` and `.evalblink_cache/` in `.gitignore`), and commit a record by hand when you keep it as a `compare` baseline. No key, header or provider URL is written to them; messages that name a provider show its URL as `scheme://host:port/path`, with a user:password, a query or a `${VAR}` value masked.
 
 ## CI/CD integration
 
