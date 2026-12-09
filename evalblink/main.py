@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import datetime
 import difflib
 import math
@@ -21,7 +20,6 @@ from rich.table import Table
 from evalblink import (
     __version__,
     analysis,
-    awake,
     cache,
     compare,
     dataset,
@@ -333,10 +331,6 @@ def cmd_run(args):
         sys.exit(f"Cannot write to {RESULTS_DIR}/ — results would be lost.")
 
     use_cache = not args.no_cache
-    # Held until the advisor (auto) has answered; released by the OS if we exit.
-    awake_hold = contextlib.ExitStack()
-    if _keep_awake(args, config):
-        _hold_awake(awake_hold, console)
     results, timestamp = runner.run(config, verbose=args.verbose, use_cache=use_cache)
     try:
         result = reporter.write(config, results, timestamp)
@@ -355,7 +349,6 @@ def cmd_run(args):
         )
     if advisor:  # never changes the exit code below
         _auto_reco(result["json"], config, advisor_limit, use_cache, console)
-    awake_hold.close()
     if errors and errors == total:
         print("\nFAIL: no case could be scored — every call hit a pipeline error.")
         sys.exit(1)
@@ -395,30 +388,6 @@ def cmd_run(args):
         sys.exit(1)
     print(f"\nFAIL: {subject} is below quality_threshold ({threshold}).")
     sys.exit(1)
-
-
-def _keep_awake(args, config) -> bool:
-    """``--keep-awake`` / ``--no-keep-awake``, else the config's ``keep_awake``."""
-    if args.keep_awake is not None:
-        return args.keep_awake
-    return config.get("keep_awake") is True
-
-
-def _hold_awake(stack, console) -> None:
-    """Ask the OS not to sleep until ``stack`` closes; warn and carry on if it can't."""
-    problem = stack.enter_context(awake.keep_awake())
-    if problem:
-        console.print(
-            f"⚠  keep_awake: {problem}. The run goes on, but it pauses while the"
-            " computer sleeps.",
-            style="yellow",
-        )
-        return
-    console.print(
-        f"Keeping the computer awake until the run ends ({awake.mechanism()});"
-        " closing a laptop's lid may still put it to sleep.",
-        style="dim",
-    )
 
 
 def _error_kinds(results) -> str:
@@ -1491,8 +1460,6 @@ YAML CONFIG KEYS
   test_cases[].variables        per-case variables
   test_cases[].tags             list of strings for per-category breakdown
   max_cost_usd                  --dry-run exits 1 if the estimate exceeds this
-  keep_awake                    true: keep the computer from sleeping until the run
-                                ends (default: false; --keep-awake / --no-keep-awake)
   advanced_reco                 {model, auto, instructions, max_failures, max_tokens,
                                 prompts}: the advisor of `evalblink advanced-reco`;
                                 auto: true asks it after each run with a failure
@@ -1505,7 +1472,6 @@ EXAMPLES
   evalblink run benchmarks/classification.yaml -v
   evalblink run benchmarks/classification.yaml --no-cache
   evalblink run benchmarks/classification.yaml --dry-run
-  evalblink run benchmarks/classification.yaml --keep-awake   # no sleep until it ends
   evalblink run benchmarks/local_models.yaml     # Ollama on this machine, no API key
 """
 
@@ -1670,13 +1636,6 @@ def build_parser():
         "--dry-run",
         action="store_true",
         help="estimate cost from the OpenRouter pricing catalog without running the benchmark",
-    )
-    run_p.add_argument(
-        "--keep-awake",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="keep the computer from going to sleep until the run ends"
-        " (--no-keep-awake: don't, whatever the config's keep_awake says)",
     )
     run_p.set_defaults(func=cmd_run)
 

@@ -267,7 +267,6 @@ max_cost_usd: 1.00                      # `run --dry-run` exits 1 when the estim
 concurrency: 5                          # default 5: requests at a time, 1–100
 request_interval: 0                     # default 0: seconds between two requests to a server (rate limits)
 repeats: 1                              # default 1: runs of each case; above 1, flaky cases are reported
-keep_awake: false                       # default false; true: the computer doesn't sleep until the run ends
 
 advanced_reco:                          # optional: prompt advice from failed cases (see Prompt recommendations)
   model: "openai/gpt-oss-20b"           # the advisor: OpenRouter or provider:model
@@ -320,7 +319,6 @@ test_cases:                             # this list, or {file: cases.csv, evalua
 | `concurrency` | `5` | Requests in flight at once |
 | `request_interval` | `0` | Seconds between two requests to one server |
 | `repeats` | `1` | Runs of each case, to measure flakiness |
-| `keep_awake` | `false` | Keep the computer from going to sleep until the run ends (`run --keep-awake` for one run) |
 | `advanced_reco` | off | The advisor model for `evalblink advanced-reco` |
 
 Every key, its accepted values and what `validate` checks: [Configuration reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#configuration-reference).
@@ -691,7 +689,6 @@ Settings for common situations. Each goes in the benchmark YAML unless said othe
 | Gate CI on the model you ship, not the best one | `gate: {model: "openai/gpt-4o-mini", prompt: "v2"}` with `quality_threshold` |
 | Cap spending | `max_cost_usd: 2.00`, and `evalblink run bench.yaml --dry-run` before each run |
 | Iterate on a slice | `evalblink run bench.yaml -m <model> -p v2 -t edge_case -n 10` |
-| Leave a long run unattended on a laptop | `keep_awake: true` (or `run --keep-awake`): the computer doesn't go to idle sleep until the run ends; keep it on power and the lid open |
 | Keep confidential data in-house | every model, the judge and the advisor on a gateway (`custom:…`) or local (`ollama:…`): nothing goes to openrouter.ai |
 | Separate two prompts that score alike | more test cases: the 95 % interval narrows with their number, not with repeats |
 
@@ -741,8 +738,6 @@ Or call the CLI in any CI: `evalblink run` exits 1 on the gate, and `evalblink c
 | `… refused the credentials (HTTP 401)` | Check the key's variable, `api_key_header` and `api_key_prefix` |
 | A local model seems to ignore the end of a long input | The server's context window is too small and it truncates silently: raise it in the server (Ollama: `OLLAMA_CONTEXT_LENGTH=8192 ollama serve`) |
 | A local run is slow | A built-in local server gets one request at a time, so latency isn't inflated by its queue; if it serves requests in parallel, raise `providers.<name>.concurrency` |
-| A long run took far longer than expected, or ended with API errors after a sleep | A sleeping computer pauses the run: it resumes on wake, and a call cut by the sleep is retried. A case whose retries all failed is an API error: rerun, replies already received come from the cache, only the failed calls are made again. To keep the run going, use `keep_awake: true` (or `--keep-awake`), on power, lid open |
-| `⚠  keep_awake: … refused` | The system wouldn't hold the computer awake (on Linux, systemd-logind is missing): the run goes on but pauses if the computer sleeps |
 | `advanced-reco` answer cut off | Raise `advanced_reco.max_tokens`, or send fewer cases (`max_failures`, `prompts`) |
 | `Nothing to improve: every scored case passed.` | `advanced-reco` has no failed case to analyse: add harder test cases |
 
@@ -761,7 +756,6 @@ evalblink run benchmarks/classification.yaml --dry-run   # estimate cost, no com
 evalblink run my_benchmark.yaml -m openai/gpt-4o-mini -p v2   # one model, one prompt (repeatable)
 evalblink run my_benchmark.yaml --tag edge_case --limit 5     # a slice of the test cases
 evalblink run my_benchmark.yaml -t edge_case -t billing -n 5  # short flags; cases with any of the tags, then the first 5
-evalblink run my_benchmark.yaml --keep-awake                  # the computer doesn't sleep until the run ends (--no-keep-awake: off)
 python -m evalblink run …                                 # same CLI when `evalblink` isn't on PATH
 
 # Validate a config file (errors and warnings, no API calls)
