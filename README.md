@@ -10,14 +10,17 @@ evalblink run benchmarks/my-benchmark.yaml
 
 Rather keep your test cases in a spreadsheet? `evalblink init --csv` writes them as `benchmarks/my-benchmark.csv`, next to the YAML.
 
-Ready-made configs, one per setup, in [`examples/`](https://github.com/alexandre-darmon/evalblink/tree/main/examples): [OpenRouter](https://github.com/alexandre-darmon/evalblink/blob/main/examples/openrouter.yaml), [local models](https://github.com/alexandre-darmon/evalblink/blob/main/examples/local.yaml), a [company gateway](https://github.com/alexandre-darmon/evalblink/blob/main/examples/company_gateway.yaml), and [local and hosted in one table](https://github.com/alexandre-darmon/evalblink/blob/main/examples/mixed.yaml).
+Ready-made configs, one per setup, in [`examples/`](https://github.com/alexandre-darmon/evalblink/tree/main/examples): [OpenRouter](https://github.com/alexandre-darmon/evalblink/blob/main/examples/openrouter.yaml), [local models](https://github.com/alexandre-darmon/evalblink/blob/main/examples/local.yaml), a [company gateway](https://github.com/alexandre-darmon/evalblink/blob/main/examples/company_gateway.yaml), [local and hosted in one table](https://github.com/alexandre-darmon/evalblink/blob/main/examples/mixed.yaml), and [prompt recommendations](https://github.com/alexandre-darmon/evalblink/blob/main/examples/advanced_reco.yaml).
+
+**Contents:** [Quickstart](https://github.com/alexandre-darmon/evalblink#quickstart) · [Configuration](https://github.com/alexandre-darmon/evalblink#configuration) ([environment variables](https://github.com/alexandre-darmon/evalblink#environment-variables), [test cases from a file](https://github.com/alexandre-darmon/evalblink#test-cases-from-a-file)) · [Evaluation modes](https://github.com/alexandre-darmon/evalblink#evaluation-modes) · [Local models](https://github.com/alexandre-darmon/evalblink#local-models) · [Company LLM gateways](https://github.com/alexandre-darmon/evalblink#company-llm-gateways) · [Numbers you can trust](https://github.com/alexandre-darmon/evalblink#numbers-you-can-trust) · [Cost estimation](https://github.com/alexandre-darmon/evalblink#cost-estimation) · [Comparing runs](https://github.com/alexandre-darmon/evalblink#comparing-runs) · [Prompt recommendations](https://github.com/alexandre-darmon/evalblink#prompt-recommendations) · [Recipes](https://github.com/alexandre-darmon/evalblink#recipes) · [CI/CD](https://github.com/alexandre-darmon/evalblink#cicd) · [Troubleshooting](https://github.com/alexandre-darmon/evalblink#troubleshooting) · [CLI reference](https://github.com/alexandre-darmon/evalblink#cli-reference) · [Full reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md)
 
 ---
 
 ## Why evalblink
 
 - **Python-native.** `pip install` and a YAML file. No Node.js, no SDK to wrap your code in.
-- **Vendor-neutral.** Every major model through [OpenRouter](https://openrouter.ai), with one API key. Not owned by any vendor you're evaluating.
+- **Vendor-neutral.** Every major model through [OpenRouter](https://openrouter.ai) with one API key, models on your own machine, and your company's LLM gateway, side by side. Not owned by any vendor you're evaluating.
+- **Your data can stay in-house.** With local or gateway models (judge and advisor included), nothing goes to openrouter.ai.
 - **Your data, not public benchmarks.** Public benchmarks leak into training data; your prompts, inputs and labels don't.
 - **Quality, cost and latency together.** Cost per model × prompt (judge calls included), p50 / p95 latency, and a dry run that estimates the bill before you spend a cent.
 - **Honest numbers.** Every score comes with a 95 % interval, and the recommendation says which combos are within noise of the best — so 2 points on 50 cases isn't read as a winner.
@@ -120,7 +123,7 @@ pipx install evalblink        # or: uv tool install evalblink / pip install eval
 export OPENROUTER_API_KEY=your_key_here    # or put it in a .env file
 ```
 
-`validate` and `run --dry-run` need no key. Developing evalblink itself? `pip install -e ".[dev]"` from the repo root.
+`validate` and `run --dry-run` need no key, and neither do local or gateway models. On macOS, where `pip` is often missing, use `pipx` (`brew install pipx && pipx ensurepath`) or `python3 -m pip install evalblink`. Check with `evalblink --version`; upgrade with `pipx upgrade evalblink`. Developing evalblink itself? `pip install -e ".[dev]"` from the repo root.
 
 **2. Write a benchmark** — or let `evalblink init` write one for you.
 
@@ -213,6 +216,151 @@ evalblink run benchmarks/exact_match_classification.yaml
 ```
 
 ---
+
+## Configuration
+
+A benchmark is one YAML file. Only `name`, `models`, `prompts` and `test_cases` are required; everything else has a default. Run `evalblink validate <file>` after every edit: it checks every key offline, suggests the right name for a typo (`qualty_threshold` → `quality_threshold`) and trial-renders every prompt against every test case.
+
+<details>
+<summary>Every key in one annotated file</summary>
+
+```yaml
+# benchmark.yaml — every key, with its default when it has one.
+name: "Ticket triage"                   # shown in reports; `compare` pairs runs of the same name
+
+models:                                 # one row per model × prompt
+  - "openai/gpt-4o-mini"                # OpenRouter: vendor/model (needs OPENROUTER_API_KEY)
+  - "ollama:qwen3:8b"                   # local: ollama: / lmstudio: / llamacpp: / vllm: (no key)
+  # - "custom:mistral-large"            # a server you declare under providers: (a company gateway)
+
+# providers:                            # only for a server that isn't built in, or a built-in one that moved
+#   custom:                             # any lowercase name; models are "custom:<name on the server>"
+#     base_url: "${CUSTOM_URL}"         # the API root, before /chat/completions; ${VAR} reads the environment
+#     api_key_env: CUSTOM_API_KEY       # the variable's NAME, never the key
+#     api_key_header: X-API-Key         # default: Authorization
+#     api_key_prefix: ""                # default: "Bearer" in Authorization, nothing elsewhere
+#     headers: {X-Team: "evals"}        # sent with every request
+#     ca_bundle: certs/company-ca.pem   # your company's CA (PEM, relative to this file), or `system`
+#     check_models: true                # false: don't check model names against GET /models
+#     timeout: 600                      # seconds per attempt
+#     concurrency: 4                    # requests at a time to this server (built-in local servers: 1)
+#     request_interval: 0               # seconds between two requests to this server
+
+inference:                              # the same for every candidate call (not the judge)
+  temperature: 0                        # default 0: with the cache, a rerun is reproducible
+  max_tokens: 1024                      # default 100; reasoning models need 1024–2048 even for a label
+  # top_p: 0.9                          # request parameters, sent only when set
+  # seed: 42
+  # response_format: json_object        # or {type: json_schema, json_schema: {name: …, schema: {…}}}
+  # extra_body: {top_k: 20}             # any other request-body field
+
+evaluation:                             # shared by every test case
+  judge_model: "google/gemini-2.5-flash-lite"  # required by llm_judge cases: another vendor than the candidates
+  judge_threshold: 0.70                 # default 0.70: the judge's 1–5 score must be 4 or 5
+  judge_max_tokens: 4096                # default 4096: the judge's own output budget
+  # quality_threshold: 0.8              # weighted_match only: per-case pass threshold (0–1)
+  # variables: […]                      # weighted_match only: weights of use_case / percent / order
+
+quality_threshold: 80                   # CI gate (0–100 %): `run` exits 1 below it; error cases count as failures
+gate: {model: "openai/gpt-4o-mini"}     # optional: gate this model's best prompt, not the run's best combo
+max_cost_usd: 1.00                      # `run --dry-run` exits 1 when the estimate is above it
+concurrency: 5                          # default 5: requests at a time, 1–100
+request_interval: 0                     # default 0: seconds between two requests to a server (rate limits)
+repeats: 1                              # default 1: runs of each case; above 1, flaky cases are reported
+
+advanced_reco:                          # optional: prompt advice from failed cases (see Prompt recommendations)
+  model: "openai/gpt-oss-20b"           # the advisor: OpenRouter or provider:model
+  auto: false                           # default false; true asks it after every run with a failure
+  instructions: "Keep the bare-label output."  # context for the advisor
+  max_failures: 30                      # default 30: failed cases sent at most
+  max_tokens: 8192                      # default 8192: the advisor's output budget
+  # prompts: [v1]                       # default: every prompt of the run
+
+variables:                              # shared by every prompt; a test case's own variables win
+  labels: "billing, bug, account, other"
+
+prompts:
+  - id: "v1"                            # unique; shown in every table
+    system: "You route support tickets."  # optional system message (the judge never sees it)
+    template: |                         # Jinja2: {{ variable }}, double braces
+      Label this ticket with one of: {{ labels }}. Answer with the label only.
+
+      Ticket: {{ ticket }}
+
+test_cases:                             # this list, or {file: cases.csv, evaluation: exact_match}
+  - id: "double_charge"                 # unique
+    variables: {ticket: "I was charged twice this month."}
+    evaluation: exact_match             # the scorer: see Evaluation modes
+    expected_output: "billing"          # what the scorer checks against
+    tags: [billing, easy]               # per-tag pass rates in the report
+  - id: "freeze_and_silence"
+    variables: {ticket: "The app freezes on export and nobody answered my emails."}
+    evaluation: llm_judge
+    criteria: "The reply is the label bug: the freeze is what needs fixing. Anything else fails."
+    reference: "bug"                    # optional gold answer shown to the judge
+    tags: [bug, edge_case]
+```
+
+</details>
+
+| Key | Default | What it does |
+|---|---|---|
+| `name` | required | The benchmark's name, in reports and results file names; `compare` pairs runs of the same name |
+| `models` | required | The models to compare: `vendor/model` on OpenRouter, `provider:model` for a local server or a gateway |
+| `providers` | built-in local servers | Where a `provider:` prefix points: a company gateway, a server on another machine or port |
+| `prompts` | required | The prompt versions to compare: `id`, `template`, optional `system` |
+| `variables` | none | Values every template can use; a test case's own `variables` override them |
+| `test_cases` | required | The cases, inline or from a CSV / TSV / JSONL file |
+| `inference` | `temperature: 0`, `max_tokens: 100` | Settings of every candidate call |
+| `evaluation` | none | The judge (`judge_model`, `judge_threshold`, `judge_max_tokens`) and `weighted_match` settings |
+| `quality_threshold` | no gate | The CI gate, a pass rate in % |
+| `gate` | the best combo | Which model and/or prompt the gate checks |
+| `max_cost_usd` | no budget | The budget `--dry-run` checks |
+| `concurrency` | `5` | Requests in flight at once |
+| `request_interval` | `0` | Seconds between two requests to one server |
+| `repeats` | `1` | Runs of each case, to measure flakiness |
+| `advanced_reco` | off | The advisor model for `evalblink advanced-reco` |
+
+Every key, its accepted values and what `validate` checks: [Configuration reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#configuration-reference).
+
+### Environment variables
+
+Secrets never go in the YAML. evalblink reads them from the environment or from a `.env` file in the folder you run it from (or a parent); a variable already set in the environment wins. Start from [`.env.example`](https://github.com/alexandre-darmon/evalblink/blob/main/.env.example).
+
+| Variable | When you need it |
+|---|---|
+| `OPENROUTER_API_KEY` | Any OpenRouter model, judge or advisor. Not for `validate`, `--dry-run`, or a run whose models are all local or on a gateway |
+| The variables your `providers:` name | A gateway's key (`api_key_env: CUSTOM_API_KEY`) and every `${VAR}` in `base_url`, `headers` or `ca_bundle` |
+| `HTTPS_PROXY`, `NO_PROXY` | Behind a corporate proxy: put an internal gateway's host in `NO_PROXY` |
+| `SSL_CERT_FILE` | A CA bundle for every request (or `ca_bundle` for one provider) |
+
+`run` and `advanced-reco` write `results/` and `.evalblink_cache/` in the folder you run them from. Keep both out of git (`results/*` and `.evalblink_cache/` in `.gitignore`), and commit a results JSON by hand when you want it as a `compare` baseline.
+
+### Test cases from a file
+
+Past a handful of cases, keep them in a spreadsheet or a JSONL export, next to the YAML:
+
+```yaml
+test_cases:
+  file: cases/tickets.csv        # or .tsv / .jsonl, relative to the YAML
+  evaluation: exact_match        # for rows that don't name their own
+```
+
+```csv
+id,ticket,expected_output,tags
+double_charge,I was charged twice this month.,billing,billing;easy
+locked_out,"I can't log in since I changed my password, help.",account,account;medium
+```
+
+```json
+{"id": "double_charge", "ticket": "I was charged twice this month.", "expected_output": "billing", "tags": ["billing", "easy"]}
+{"id": "chat_042", "conversation": "Customer: I can't log in.\nAgent: Did you reset it?", "expected_output": "account"}
+```
+
+`id`, `evaluation`, `expected_output`, `criteria`, `reference`, `scorer` and `tags` (`;`-separated in a CSV) are test-case fields; every other column is a template variable (`{{ ticket }}`, `{{ conversation }}`). JSONL is the easier format for multi-line text such as conversations. Excel's "CSV UTF-8" and `;`-separated exports work. Details: [Test cases from a CSV or JSONL file](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#test-cases-from-a-csv-or-jsonl-file).
+
+---
+
 
 ## Evaluation modes
 
@@ -348,7 +496,7 @@ Before the first call, `run` checks that every variable is set and asks the gate
 
 With `check_models: false`, refused credentials are only a warning and model names aren't checked.
 
-Calls through the gateway are retried, cached and timed like OpenRouter ones. They cost $0 unless the gateway reports `usage.cost` in its replies, and `--dry-run` counts them at $0. Gateway models and OpenRouter or local ones can share one table. Request parameters (`response_format`, `seed`, `top_p`, `extra_body`) go under `inference:`.
+The prompt advisor can run there too (`advanced_reco: {model: "custom:gpt-4.1"}`), so a run, its judge and its [recommendations](https://github.com/alexandre-darmon/evalblink#prompt-recommendations) never leave the gateway. Calls through the gateway are retried, cached and timed like OpenRouter ones. They cost $0 unless the gateway reports `usage.cost` in its replies, and `--dry-run` counts them at $0. Gateway models and OpenRouter or local ones can share one table. Request parameters (`response_format`, `seed`, `top_p`, `extra_body`) go under `inference:`.
 
 Details: [Company LLM gateways](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#company-llm-gateways) (proxies, TLS, `${VAR}` rules, URL masking). The same with every setting commented: [`examples/company_gateway.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/company_gateway.yaml). Another example: [`benchmarks/custom_labeling.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/custom_labeling.yaml), with test cases from a CSV.
 
@@ -432,21 +580,117 @@ Verdict: Run B improves quality on 2/3 shared combo(s). None of these gains is b
 
 ## Prompt recommendations
 
-Add an `advanced_reco:` block to the benchmark and ask a model how to improve the prompts from the run's failed cases:
+`evalblink advanced-reco` sends a finished run's failed cases to a model of your choice, the **advisor**, and asks how to improve the prompts. You get, per prompt, the failure patterns, concrete edits and a revised template. Nothing is applied for you: you decide, rerun and `compare`.
+
+**1. Add an `advanced_reco:` block to the benchmark:**
 
 ```yaml
 advanced_reco:
-  model: openai/gpt-oss-20b     # the advisor: OpenRouter or provider:model
-  auto: false                   # true: ask it after every run
-  instructions: |               # optional context
-    Users are French-speaking support agents; keep the bare-label output.
+  model: "openai/gpt-oss-20b"   # the advisor: an OpenRouter ID or provider:model (required)
+  auto: false                   # default false; true: `run` asks the advisor after each run with a failure
+  instructions: |               # optional: who uses the prompt, what must not change
+    The labels feed an automatic router: keep one lowercase label, nothing else.
+    Tickets come in English and French.
+  max_failures: 30              # default 30: failed cases sent at most, in turn from each model × prompt
+  max_tokens: 8192              # default 8192: the advisor's answer budget; raise it if the answer is cut
+  prompts: [v1]                 # default: every prompt of the run
 ```
+
+**2. Pick where the advisor runs.** It reads your test cases' inputs, so put it where your data may go:
+
+| Advisor | `model:` | Data goes to | Needs |
+|---|---|---|---|
+| Hosted | `openai/gpt-oss-20b`, `anthropic/claude-sonnet-4.6` … | OpenRouter and the model's vendor | `OPENROUTER_API_KEY` |
+| Company gateway | `custom:gpt-4.1` (a provider of `providers:`) | your gateway only | the gateway's variables |
+| Local | `ollama:qwen3:8b` | nowhere: your machine | `ollama pull qwen3:8b` |
+
+A stronger model gives better advice; it can differ from the models you benchmark. `-m` picks another advisor for one call: `evalblink advanced-reco bench.yaml -m ollama:qwen3:8b`.
+
+**3. Run, ask, apply, compare:**
 
 ```bash
-evalblink advanced-reco                 # the latest run of the benchmark
+evalblink run bench.yaml                     # 1. a run with some failed cases
+evalblink advanced-reco bench.yaml           # 2. the advice on its latest run (or --run <run id>)
+# 3. read results/<run>.reco-<advisor>.md; add the revised template you agree with as prompt v2
+evalblink run bench.yaml                     # 4. v1 and v2 side by side (v1 comes from the cache, free)
+evalblink compare                            # 5. is the gain beyond noise?
 ```
 
-It sends each prompt's template, its pass rates and the failed cases (inputs, expected output or criteria, reply, judge reasoning), never the pipeline errors, and gets back, per prompt, the failure patterns, concrete edits and a revised template, saved as `results/<run>.reco-<model>.md` with the call's cost. The advice is kept general on purpose: the test cases are a sample, and a prompt tuned to them would overfit. You stay in the loop: paste the revised template, rerun, and `compare`. Details in the [reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#prompt-recommendations).
+With `auto: true`, step 2 happens at the end of every `run` that has a failed case: `run` checks the advisor before it starts, prints the path of the recommendations and their cost after the results, and `--dry-run` adds the advisor's worst-case cost to the estimate. A failed advisor call is only a warning: it never changes `run`'s exit code. Each run then pays for one more call, so keep `auto: false` in CI.
+
+<details>
+<summary>What the advisor gets, and an example of what you get</summary>
+
+**Sent:** each prompt's template and system message, its pass rate per model, the global `variables`, your `instructions`, and for each failed case (up to `max_failures`, each value cut at 2,000 characters): its variables, the expected output (or the judge's criteria and reference, or the Python scorer), the reply, and the judge's reasoning. Pipeline errors (API, judge, scorer errors) are counted, never sent: they aren't prompt failures. The advisor is told to fix general causes, cite case ids only as evidence, never copy a test case into a prompt (that would overfit), and say when a failure looks like a model limit or a doubtful expected output.
+
+**Saved** as `results/<run>.reco-<advisor>.md`. An illustrative example, abridged (the advice is in the advisor's own words):
+
+````markdown
+# Prompt recommendations — Ticket triage (prompt recommendations)
+
+- **Run ID:** 2026-12-09_075541_ticket-triage-prompt-recommendations
+- **Advisor model:** openai/gpt-oss-20b
+- **Prompts:** v1
+- **Failed cases sent:** 5
+- **Advisor call:** 1980 prompt + 1450 completion tokens, $0.000412
+
+## Pass rates
+
+| Model | Prompt | Score | Pass/Scored | Errors |
+| --- | --- | --- | --- | --- |
+| liquid/lfm-3-1.7b:free | v1 | 62.5% | 5/8 | 0 |
+| openai/gpt-oss-20b | v1 | 75.0% | 6/8 | 0 |
+
+## Recommendations
+
+## Prompt v1
+
+### Failure patterns
+- Tickets that mix a crash and a charge get `bug` when the customer asks for money back (refund_after_crash).
+- Some replies add a full stop or a sentence after the label (locked_out), which exact_match rejects.
+
+### Concrete edits
+1. Say which need wins in a mixed ticket: what the customer asks for in the end.
+2. State the output format as a rule: one lowercase label, no punctuation.
+
+### Revised template
+```
+Labels: {{ labels }}.
+When a ticket mixes topics, pick what the customer asks for in the end.
+Answer with one lowercase label, no punctuation, nothing else.
+
+Ticket: {{ ticket }}
+```
+
+## Other observations
+- Only two cases cover mixed tickets: add more before trusting a gain on them.
+````
+
+</details>
+
+A ready-to-run example: [`examples/advanced_reco.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/advanced_reco.yaml). Which run is analysed, timeouts and exit codes: [Prompt recommendations](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#prompt-recommendations).
+
+---
+
+## Recipes
+
+Settings for common situations. Each goes in the benchmark YAML unless said otherwise.
+
+| You want to | Set |
+|---|---|
+| Use a reasoning model (`gpt-oss`, `qwen3`, `gemma4`, `nemotron`…) | `inference.max_tokens: 2048` or more: the thinking comes out of the same budget, and a reply that runs out comes back empty |
+| Stay within free-tier rate limits | `concurrency: 1` and `request_interval: 5`; free models also fail more: add `openai/gpt-oss-20b` as a paid reference |
+| Reproduce a run exactly | `temperature: 0` (the default) and keep `.evalblink_cache/`: a rerun of unchanged prompts is read from the cache, free |
+| Measure fresh (latency, a model update) | `evalblink run bench.yaml --no-cache` |
+| Know if a model is stable | `repeats: 3`: the report lists the cases whose answers flip |
+| Get JSON back and check it | `inference.response_format: json_object` and `evaluation: json_match` (values) or `json_schema` (shape) |
+| Accept a label inside a sentence | `evaluation: contains` instead of `exact_match` (but `exact_match` tells you the model can't keep the format) |
+| Grade open-ended answers | `evaluation: llm_judge`, `criteria:` per case, a `judge_model` from another vendor than the candidates |
+| Gate CI on the model you ship, not the best one | `gate: {model: "openai/gpt-4o-mini", prompt: "v2"}` with `quality_threshold` |
+| Cap spending | `max_cost_usd: 2.00`, and `evalblink run bench.yaml --dry-run` before each run |
+| Iterate on a slice | `evalblink run bench.yaml -m <model> -p v2 -t edge_case -n 10` |
+| Keep confidential data in-house | every model, the judge and the advisor on a gateway (`custom:…`) or local (`ollama:…`): nothing goes to openrouter.ai |
+| Separate two prompts that score alike | more test cases: the 95 % interval narrows with their number, not with repeats |
 
 ---
 
@@ -471,6 +715,33 @@ jobs:
 ```
 
 Or call the CLI in any CI: `evalblink run` exits 1 on the gate, and `evalblink compare <baseline> --fail-on-regression 2` on a regression. Inputs, outputs and exit codes: [CI/CD integration](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#cicd-integration).
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `zsh: command not found: pip` (macOS) | Use `pipx install evalblink` (`brew install pipx && pipx ensurepath` first) or `python3 -m pip install evalblink` |
+| `evalblink --version` shows an old version | Upgrade the install you use (`pipx upgrade evalblink`, or `python3 -m pip install -U evalblink`); `which -a evalblink` shows whether two installs compete |
+| `OPENROUTER_API_KEY is not set` | Export it or put it in `.env` in the folder you run from. Not needed when every model, the judge and the advisor are local or on a gateway |
+| `Several configs in benchmarks/ — pass the one to use` | Name the file: `evalblink run benchmarks/my.yaml` |
+| `unknown key 'qualty_threshold' — did you mean 'quality_threshold'?` | A typo in the YAML: `validate` names the key and its place |
+| A template warning about single braces `{ticket}` | Templates are Jinja2: write `{{ ticket }}` |
+| `⚠ API error: … returned null content. Increase max_tokens. (finish_reason: length)` | A reasoning model spent its budget thinking: raise `inference.max_tokens` (2048+) |
+| `Rate-limited: free models allow few calls per minute` | Lower `concurrency`, add `request_interval`, retry later, or use a paid model |
+| `✗ Unknown model '…': not in the OpenRouter catalog` | A misspelled or retired ID: the message suggests the closest one; `evalblink models` lists them |
+| Every `exact_match` case fails although the answers look right | The model adds punctuation or a sentence (`Billing.`): tighten the prompt ("the label only, no punctuation") or use `contains` |
+| `⚠ judge error: …` | The judge's reply was cut or unreadable: raise `evaluation.judge_max_tokens` (verbose reasoning judges need 2k–6k) |
+| `CERTIFICATE_VERIFY_FAILED` on a gateway | Set the provider's `ca_bundle` to your company's CA, or `system` (`pip install "evalblink[truststore]"`) |
+| The gateway's host doesn't resolve, or the proxy refuses it | Connect the VPN; put the gateway's host in `NO_PROXY` |
+| `… refused the credentials (HTTP 401)` | Check the key's variable, `api_key_header` and `api_key_prefix` |
+| A local model seems to ignore the end of a long input | The server's context window is too small and it truncates silently: raise it in the server (Ollama: `OLLAMA_CONTEXT_LENGTH=8192 ollama serve`) |
+| A local run is slow | A built-in local server gets one request at a time, so latency isn't inflated by its queue; if it serves requests in parallel, raise `providers.<name>.concurrency` |
+| `advanced-reco` answer cut off | Raise `advanced_reco.max_tokens`, or send fewer cases (`max_failures`, `prompts`) |
+| `Nothing to improve: every scored case passed.` | `advanced-reco` has no failed case to analyse: add harder test cases |
+
+Every check `validate` runs, every error and every exit code: [reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md).
 
 ---
 

@@ -52,6 +52,11 @@ evaluation:
 
 quality_threshold: 80
 
+advanced_reco:                            # `evalblink advanced-reco examples/company_gateway.yaml`
+  model: "custom:gpt-4.1"                 # the prompt advisor on the gateway too: the failed cases stay in-house
+  auto: false                             # true: ask it after every run that has a failed case
+  instructions: "Keep the output a single lowercase label."
+
 variables:
   labels: "billing, bug, account, other"
 

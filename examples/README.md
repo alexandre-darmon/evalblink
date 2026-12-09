@@ -8,6 +8,7 @@ One benchmark per way of running evalblink. They all label the same support tick
 | [`local.yaml`](local.yaml) | Your machine (Ollama; LM Studio, llama.cpp and vLLM in comments) | `ollama pull qwen3:4b`, no key | `evalblink run examples/local.yaml` |
 | [`company_gateway.yaml`](company_gateway.yaml) | A company gateway (LiteLLM, an internal "LLM as a service", Azure OpenAI behind a proxy) | `CUSTOM_URL` and `CUSTOM_API_KEY` | `evalblink run examples/company_gateway.yaml` |
 | [`mixed.yaml`](mixed.yaml) | OpenRouter and your machine in one table | both of the above | `evalblink run examples/mixed.yaml` |
+| [`advanced_reco.yaml`](advanced_reco.yaml) | OpenRouter, with an advisor that reads the failed cases | `OPENROUTER_API_KEY` | `evalblink run examples/advanced_reco.yaml`, then `evalblink advanced-reco examples/advanced_reco.yaml` |
 
 Each file shows more than its setup:
 
@@ -15,6 +16,7 @@ Each file shows more than its setup:
 - **`local.yaml`:** the four built-in local servers, and how to move one or add a server under `providers:`.
 - **`company_gateway.yaml`:** every gateway setting: the key header and prefix, extra headers, `${VAR}`, CA bundle, timeout, concurrency, request parameters, and a judge through the gateway.
 - **`mixed.yaml`:** a local model next to hosted ones, and how the model order decides which results come first.
+- **`advanced_reco.yaml`:** every `advanced_reco` setting, an advisor on OpenRouter, a gateway or your machine, and a deliberately vague prompt with tricky cases (mixed topics, French) so the advisor has failures to explain.
 
 ## Before a run
 
@@ -35,6 +37,9 @@ Each run writes `results/<timestamp>_<name>.json` and `.md`. Then:
 evalblink compare             # the latest run vs the previous run of the same benchmark (same filters)
 evalblink history             # every run, its best score and total cost
 evalblink run examples/openrouter.yaml -m openai/gpt-oss-20b --tag edge_case   # only part of it
+evalblink advanced-reco examples/advanced_reco.yaml   # prompt advice from the latest run's failed cases
 ```
+
+The `advanced-reco` loop: read `results/<run>.reco-<advisor>.md`, add the revised template you agree with as a new prompt next to the old one, run again, then `evalblink compare`.
 
 More: every config key in the [reference](../docs/reference.md), and one benchmark per evaluation mode in [`benchmarks/`](../benchmarks) (JSON, JSON Schema, Python scorers, weighted match, test cases from a CSV).

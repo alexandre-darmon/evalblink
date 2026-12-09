@@ -1,0 +1,92 @@
+# examples/advanced_reco.yaml: prompt recommendations from a run's failed cases.
+#
+#   export OPENROUTER_API_KEY=...                        # or put it in .env (see .env.example)
+#   evalblink run examples/advanced_reco.yaml            # 1. run the benchmark
+#   evalblink advanced-reco examples/advanced_reco.yaml  # 2. send its failed cases to the advisor
+#   # 3. read results/<run>.reco-<advisor>.md, paste the revised template you
+#   #    agree with into a new prompt (v2), run again and check:
+#   evalblink compare
+#
+# The advisor reads each prompt's template, its pass rate per model and the
+# failed cases (inputs, expected output or judge criteria, the reply, the judge's
+# reasoning), never the pipeline errors. It answers per prompt with failure
+# patterns, concrete edits and a revised template. Nothing is applied for you.
+#
+# Data: the failed cases' inputs go to the advisor. With confidential test
+# cases, pick an advisor that runs where the candidates do (a company gateway or
+# a local model, below), never a hosted one.
+# Reference: docs/reference.md#prompt-recommendations
+name: "Ticket triage (prompt recommendations)"
+
+models:
+  - "liquid/lfm-3-1.7b:free"              # a small model fails more often: more for the advisor to read
+  - "openai/gpt-oss-20b"
+
+inference:
+  temperature: 0
+  max_tokens: 1024                        # both models reason before they answer
+
+advanced_reco:
+  model: "openai/gpt-oss-20b"             # the advisor; a strong model gives better advice
+  # model: "custom:gpt-4.1"               # on a company gateway (declare it under providers:)
+  # model: "ollama:qwen3:8b"              # on your machine: nothing leaves it
+  auto: false                             # true: `run` asks the advisor after each run that has a failed case
+                                          # (one more paid call per run: keep false in CI)
+  instructions: |                         # what the advisor should know and keep
+    The labels feed an automatic routing system: the reply must stay one
+    lowercase label with nothing else. Agents read tickets in English and French.
+  max_failures: 30                        # failed cases sent at most, taken in turn from each model × prompt
+  max_tokens: 8192                        # the advisor's own budget (default 8192); raise it if its answer is cut
+  # prompts: [v1]                         # only these prompts (default: every prompt of the run)
+
+variables:
+  labels: "billing, bug, account, other"
+
+prompts:
+  - id: "v1"                              # deliberately vague: no definitions, no rule for mixed tickets
+    template: |
+      What is this ticket about? Labels: {{ labels }}.
+
+      Ticket: {{ ticket }}
+
+test_cases:
+  - id: "double_charge"
+    variables: {ticket: "I was charged twice for my subscription this month."}
+    evaluation: exact_match
+    expected_output: "billing"
+    tags: [billing, easy]
+  - id: "export_crash"
+    variables: {ticket: "The app crashes every time I click Export."}
+    evaluation: exact_match
+    expected_output: "bug"
+    tags: [bug, easy]
+  - id: "locked_out"
+    variables: {ticket: "I can't log in since I changed my password yesterday."}
+    evaluation: exact_match
+    expected_output: "account"
+    tags: [account, easy]
+  - id: "refund_after_crash"
+    variables: {ticket: "The app crashed during checkout and I was charged anyway. I want my money back."}
+    evaluation: exact_match
+    expected_output: "billing"
+    tags: [billing, edge_case]
+  - id: "reset_link_broken"
+    variables: {ticket: "The password reset link gives a 500 error, so I still can't get into my account."}
+    evaluation: exact_match
+    expected_output: "bug"
+    tags: [bug, edge_case]
+  - id: "facture_en_double"
+    variables: {ticket: "Bonjour, j'ai reçu deux factures pour le même mois."}
+    evaluation: exact_match
+    expected_output: "billing"
+    tags: [billing, non_english]
+  - id: "dark_mode"
+    variables: {ticket: "Could you add a dark mode?"}
+    evaluation: exact_match
+    expected_output: "other"
+    tags: [other, easy]
+  - id: "freeze_and_silence"
+    variables: {ticket: "The app freezes on export and nobody answered my last two emails."}
+    evaluation: exact_match
+    expected_output: "bug"
+    tags: [bug, edge_case]

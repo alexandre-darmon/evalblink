@@ -62,6 +62,8 @@ Tools like PromptFoo pioneered structured LLM evaluation but were built for Java
 - Run in GitHub Actions with the repository's own composite action (`action.yml`): gate, regression check, report in the job summary
 - Benchmark local and self-hosted models next to OpenRouter ones: `provider:model` ids (`ollama:llama3.2`) for Ollama, LM Studio, llama.cpp, vLLM or any OpenAI-compatible server (`providers:` block), so test data never leaves the machine and no OpenRouter key is needed. Cost reads $0; latency is the local inference time, one request at a time per server by default; `run` checks each server and model before the first call
 - Benchmark on a company LLM gateway (an internal "LLM as a service", LiteLLM, Azure OpenAI behind a proxy) as a provider: its own key header, extra headers, a company CA bundle, `${VAR}` settings read from the environment
+- Pace requests to rate-limited servers with `request_interval` (seconds between two requests to a server, per provider or for the run)
+- Recommend prompt improvements with `evalblink advanced-reco`: an advisor model of the user's choice (hosted, gateway or local) reads a run's failed cases and returns failure patterns, concrete edits and a revised template per prompt, kept general to avoid overfitting; the user applies, reruns and compares (`auto: true` asks after every run)
 
 ### `[V1.1 — planned]`
 
@@ -195,52 +197,29 @@ test_cases:
 
 ### Configuration reference
 
-| Field | Required | Description |
+The full reference, every key with its accepted values and every check `validate` runs, lives in [`docs/reference.md`](docs/reference.md#configuration-reference); the README shows [every key in one annotated file](README.md#configuration). The top-level keys:
+
+| Key | Default | What it does |
 |---|---|---|
-| `name` | ✅ | Benchmark display name |
-| `models` | ✅ | List of model IDs: OpenRouter ones, or `provider:model` for a local / self-hosted OpenAI-compatible server (`ollama:llama3.2`) |
-| `providers` | — | `{name: {base_url, api_key_env?, concurrency?, timeout?}}`: move a built-in server (ollama, lmstudio, llamacpp, vllm) or add one |
-| `quality_threshold` | — | Top-level CI/CD gate: exits 1 if best combo score falls below this percentage (0–100) |
-| `max_cost_usd` | — | `--dry-run` exits 1 if the estimated cost exceeds this amount |
-| `gate` | — | `{model, prompt}`, either optional: the `quality_threshold` gate checks the combos it names instead of the best combo of the run |
-| `concurrency` | — | Max parallel API requests — a whole number from 1 to 100 (default: `5`) |
-| `repeats` | — | Runs of each model × prompt × test case — a whole number from 1 to 100 (default: `1`); each repeat has its own cache entry |
-| `inference.temperature` | — | Sampling temperature (default: `0` for reproducibility) |
-| `inference.max_tokens` | — | Max output tokens per call — a positive whole number such as `100`; `100.0` is rejected (default: `100`) |
-| `evaluation.judge_model` | ✅ if `llm_judge` used | OpenRouter model ID used as the judge — must be a string whenever present |
-| `evaluation.judge_threshold` | — | Per-case pass threshold for `llm_judge`, normalized 0–1 (default: `0.70`) |
-| `evaluation.judge_max_tokens` | — | Output budget of each judge call, a positive whole number (default: `4096`, `schemas.DEFAULT_JUDGE_MAX_TOKENS`) |
-| `evaluation.quality_threshold` | ✅ if `weighted_match` used | Per-case pass threshold for `weighted_match`, 0–1 |
-| `evaluation.variables` | ✅ if `weighted_match` used | Weighted dimension definitions (`name`, `weight`, optional `tolerance`) |
-| `prompts[].id` | ✅ | Unique identifier used in reports |
-| `prompts[].template` | ✅ | Jinja2 template — use `{{ variable }}` (double braces) |
-| `prompts[].system` | — | Optional system message (also a Jinja2 template) |
-| `variables` | — | Global key/value pairs injected into all templates |
-| `test_cases` | ✅ | The list of test cases below, or `{file: cases.csv, evaluation?}` to load them from a CSV, TSV or JSONL file next to the YAML. Fields `id`, `evaluation`, `expected_output`, `criteria`, `reference`, `tags` (`;`-separated in CSV) and `human_score` keep their meaning; every other column is a template variable; rows without an `id` are named `line_<n>`. Errors name the file and line; a column close to a field name gets a warning. |
-| `test_cases[].id` | ✅ | Unique identifier |
-| `test_cases[].evaluation` | ✅ | `exact_match` \| `contains` \| `not_contains` \| `regex` \| `json_match` \| `json_schema` \| `python` \| `llm_judge` \| `weighted_match` |
-| `test_cases[].expected_output` | ✅ except for `llm_judge` and `python` | Ground truth — the label for `exact_match`, text(s) for `contains` / `not_contains`, a pattern for `regex`, the JSON values to find for `json_match`, a JSON Schema for `json_schema`, a JSON array for `weighted_match` |
-| `test_cases[].scorer` | ✅ if `python` | `"file.py:function"`, relative to the YAML: `function(response, case)` returns a bool or `{passed, score?, reason?}`; an exception is a `scorer_error` pipeline error |
-| `test_cases[].criteria` | ✅ if `llm_judge` | Evaluation rubric shown to the judge |
-| `test_cases[].reference` | — | Optional gold answer injected into the judge prompt |
-| `test_cases[].variables` | — | Per-case variables that override or extend global `variables` |
-| `test_cases[].tags` | — | Free-form strings for per-category result breakdown |
-| `test_cases[].human_score` | — | Integer 1–5 from a human reviewer — accepted in the YAML so you can start collecting labels, but currently unused: the validator does not check it, the runner ignores it, and it is not carried into results. It will be read by `evalblink calibrate` (V1.1) |
+| `name` | required | The benchmark's name, in reports and results file names; `compare` pairs runs of the same name |
+| `models` | required | The models to compare: `vendor/model` on OpenRouter, `provider:model` for a local server or a company gateway |
+| `providers` | built-in local servers | Where a `provider:` prefix points (`base_url`, key header and prefix, headers, CA bundle, timeout, concurrency, `request_interval`) |
+| `prompts` | required | The prompt versions to compare: `id`, `template`, optional `system` |
+| `variables` | none | Values every template can use; a test case's own `variables` override them |
+| `test_cases` | required | The cases, inline or from a CSV / TSV / JSONL file |
+| `inference` | `temperature: 0`, `max_tokens: 100` | Settings of every candidate call, plus request parameters (`top_p`, `seed`, `response_format`, `extra_body`) |
+| `evaluation` | none | The judge (`judge_model`, `judge_threshold`, `judge_max_tokens`) and `weighted_match` settings |
+| `quality_threshold` | no gate | The CI gate, a fail-safe pass rate in % |
+| `gate` | the best combo | Which model and/or prompt the gate checks |
+| `max_cost_usd` | no budget | The budget `--dry-run` checks |
+| `concurrency` | `5` | Requests in flight at once, 1–100 |
+| `request_interval` | `0` | Seconds between two requests to one server, 0–3600 |
+| `repeats` | `1` | Runs of each case, 1–100, to measure flakiness |
+| `advanced_reco` | off | The advisor model for `evalblink advanced-reco` (`model`, `auto`, `instructions`, `max_failures`, `max_tokens`, `prompts`) |
 
-> **Three threshold fields, three distinct concepts.** `quality_threshold` at the top level (0–100 %) is the CI/CD gate on the best combo's aggregate score. `evaluation.quality_threshold` (0–1) is the per-case pass threshold for `weighted_match`. `evaluation.judge_threshold` (0–1) is the per-case pass threshold for `llm_judge`. All three can coexist in one config.
+> **Three threshold fields, three distinct concepts.** `quality_threshold` at the top level (0–100 %) is the CI/CD gate on the best combo's fail-safe pass rate. `evaluation.quality_threshold` (0–1) is the per-case pass threshold for `weighted_match`. `evaluation.judge_threshold` (0–1) is the per-case pass threshold for `llm_judge`. All three can coexist in one config.
 
-> **Self-preference warning:** if `evaluation.judge_model` shares a vendor prefix with any model in `models` (e.g. `anthropic/claude-*` judging `anthropic/claude-*`), evalblink emits a warning at run start. Self-preference bias runs 10–25% in magnitude — use a judge from a different model family when possible.
-
-> **Unknown keys:** a top-level key the code doesn't read is an error with a `did you mean` suggestion (a misspelled `quality_threshold` would silently disable the gate); an unknown nested key is a warning naming its place. Keys starting with `_` or `x-` are free.
-
-> **Static validation:** `evalblink validate` — and `evalblink run`, which validates first — reports config mistakes as errors (exit 1) instead of failing mid-run:
->
-> - **Structure:** an empty or non-mapping file; missing `name` / `models` / `prompts` / `test_cases`; a non-string `name`, model ID, `prompts[].id` or `test_cases[].id`; duplicate entries in `models`; duplicate prompt or test-case ids; an `inference` / `evaluation` block that isn't a mapping (a bare `inference:` with no value counts as absent); an unknown `evaluation` type; a self-referencing YAML alias (`&a [*a]`), which could not be written to the results JSON.
-> - **Numbers:** a top-level `quality_threshold` that isn't a number in 0–100; a `concurrency` that isn't a whole number from 1 to 100; a negative `max_cost_usd`; a non-numeric `inference.temperature`; an `inference.max_tokens` that isn't a positive whole number (`50.5`, `100.0` and `true` are rejected); and, anywhere a number is checked (`concurrency` included), a non-finite value (`.inf`, `.nan`) or one too large for a float (e.g. a 400-digit integer). An integer of more than 4300 digits, or YAML nested thousands of levels deep, makes the whole file `Invalid YAML`.
-> - **Per mode:** an `exact_match` / `contains` / `not_contains` / `regex` case without `expected_output`, or with one that isn't a string (YAML reads unquoted `yes`, `true` or `3` as a boolean or number — quote it; `contains` / `not_contains` also take a non-empty list of non-empty strings); an empty `contains` / `not_contains` text; a `regex` that doesn't compile; `llm_judge` cases without `criteria` or without `evaluation.judge_model`, or a `judge_threshold` outside 0–1, or a `judge_max_tokens` that isn't a positive whole number; an `evaluation.judge_model` that isn't a string (checked whenever it is present, even with no `llm_judge` cases); for `weighted_match`, a missing `evaluation.quality_threshold` (0–1), an `evaluation.variables` list missing any of `use_case` / `percent` / `order` or with non-numeric weights / tolerances, and an `expected_output` that is empty, not a list, or has items without a scalar `use_case` (not a list, map or set), a numeric `percent`, and an `order`.
-> - **Templates:** Jinja2 syntax errors in `template` / `system`, and template variables not provided by `variables`. Once everything else is valid, `validate` also trial-renders every prompt (`template` and `system`) against every test case — offline, with the runner's own render function and sandbox. Any exception (an undefined nested attribute, a `ZeroDivisionError`, a sandbox `SecurityError`, a `TypeError` from a filter…) is an error naming the prompt id and test case id, so a template that would fail at run time fails `validate` before any API call. (A template whose output is random — e.g. the `random` filter — can still fail on a later render; that case is then recorded as an `internal_error`, below.)
->
-> Single-brace `{variable}` syntax, a `max_tokens` below 200 with `llm_judge`, and a long `expected_output` are warnings (exit 0).
+> **Self-preference warning:** if `evaluation.judge_model` shares a vendor prefix with any model in `models` (e.g. `anthropic/claude-*` judging `anthropic/claude-*`), evalblink emits a warning at run start. Use a judge from a different model family when possible.
 
 ---
 
@@ -606,6 +585,11 @@ evalblink compare baseline.json --fail-on-regression 2   # CI: the latest run vs
 evalblink report                                         # the latest run
 evalblink report results/<run>.json
 
+# Prompt recommendations from a run's failed cases (the config's advanced_reco block)
+evalblink advanced-reco                                  # the only YAML in benchmarks/, its latest run
+evalblink advanced-reco benchmarks/my.yaml --run <run>   # a run ID (prefix) or a results path
+evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b   # another advisor than the block's
+
 # List past runs
 evalblink history
 
@@ -620,6 +604,7 @@ evalblink models --no-cache          # refetch instead of using the 24h catalog 
 # Write a commented starter benchmark (3 questions; --yes for none)
 evalblink init
 evalblink init my-eval.yaml --yes
+evalblink init --csv                 # its test cases in a CSV next to it
 
 # Cache management
 evalblink cache stats
@@ -830,8 +815,14 @@ Per-case pipeline errors never abort the run: they are counted under Errors and 
 **Environment variables:**
 
 ```bash
-OPENROUTER_API_KEY=     # required
+OPENROUTER_API_KEY=     # for OpenRouter models, judge and advisor; not for local or gateway models
+CUSTOM_URL=             # a company gateway's variables: whatever its providers: entry names
+CUSTOM_API_KEY=         #   (api_key_env, ${VAR} in base_url / headers / ca_bundle)
+NO_PROXY=               # behind a corporate proxy: the internal gateway's host
+SSL_CERT_FILE=          # a CA bundle for every request (or ca_bundle per provider)
 ```
+
+Every variable and every file evalblink writes: [Environment variables and files](docs/reference.md#environment-variables-and-files).
 
 ---
 
@@ -850,6 +841,10 @@ evalblink/
 │   ├── estimate.py         # Offline cost estimation for --dry-run
 │   ├── validator.py        # Static config validation (no API calls)
 │   ├── analysis.py         # Insights and statistics: best combo, intervals, noise, latency, flaky cases, tag breakdown
+│   ├── providers.py        # Where a model id runs: OpenRouter, built-in local servers, providers: (gateways)
+│   ├── dataset.py          # Test cases from a CSV / TSV / JSONL file
+│   ├── reco.py             # advanced-reco: the advisor's prompt and the recommendations file
+│   ├── starter.py          # The commented starter benchmark `init` writes
 │   └── schemas.py          # TypedDicts (typing only) + shared defaults (SCHEMA_VERSION, DEFAULT_*)
 ├── benchmarks/
 │   ├── exact_match_classification.yaml
@@ -857,7 +852,13 @@ evalblink/
 │   ├── weighted_match_config.yaml
 │   ├── classification.yaml          # mixed-mode: exact_match + llm_judge
 │   ├── structured_output.yaml       # json_match + json_schema + python
-│   └── scorers.py                   # its Python scorer
+│   ├── scorers.py                   # its Python scorer
+│   ├── text_checks.yaml             # contains / not_contains / regex
+│   ├── csv_classification.yaml      # test cases from cases/support_tickets.csv
+│   ├── local_models.yaml            # Ollama, no OpenRouter key
+│   ├── custom_labeling.yaml         # a company gateway, cases from a CSV
+│   └── cases/                       # CSV test cases
+├── examples/                # one ready-to-run config per setup (OpenRouter, local, gateway, mixed, advanced_reco) + README
 ├── tests/                   # offline unit tests (fake httpx.Client, no API key needed)
 ├── results/                 # git-ignored
 ├── .evalblink_cache/        # git-ignored
@@ -865,6 +866,8 @@ evalblink/
 ├── action.yml               # the GitHub Action
 ├── pyproject.toml
 ├── README.md
+├── CHANGELOG.md
+├── CONTRIBUTING.md
 ├── CLAUDE.md
 ├── PRD.md
 └── .env.example

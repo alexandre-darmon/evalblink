@@ -4,6 +4,9 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Changed
+- **Documentation.** The README gains a contents line, a **Configuration** section (every key in one annotated, validated file, a table of top-level keys with their defaults, environment variables, test cases from a CSV or JSONL file), a full **Prompt recommendations** guide (every `advanced_reco` setting, where the advisor can run and where the failed cases then go, the run → advise → rerun → compare loop, `auto: true`, what is sent and an example of the saved file), **Recipes** for common settings and a **Troubleshooting** table; macOS install notes (`pip` missing). The reference gains where the advisor runs, the advice loop, the saved file's header, and an **Environment variables and files** section (every variable read, every file written, what records hold). New `examples/advanced_reco.yaml`; `examples/company_gateway.yaml` runs its advisor on the gateway; `.env.example` adds `NO_PROXY` and `SSL_CERT_FILE`. The PRD's goals, configuration table, CLI reference, environment variables and repository structure catch up with gateways, `request_interval` and `advanced-reco`, and CONTRIBUTING says where each kind of doc goes.
+
 ## [0.2.2] — 2026-12-08
 
 ### Added
