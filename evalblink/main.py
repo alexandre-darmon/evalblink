@@ -7,6 +7,8 @@ import datetime
 import difflib
 import math
 import os
+import re
+import subprocess
 import sys
 import tempfile
 
@@ -1215,10 +1217,85 @@ def _free_suggestions(models_meta, first=None):
     )[:5]
 
 
-def cmd_init(args):
-    """Write a commented starter benchmark: three questions, then edit the file."""
-    console = reporter.make_console()
+def _choice(options):
+    """A parser for one of ``options``, by name or by its 1-based number."""
 
+    def parse(raw):
+        raw = raw.strip().lower()
+        if raw.isdigit() and 1 <= int(raw) <= len(options):
+            return options[int(raw) - 1]
+        if raw in options:
+            return raw
+        raise ValueError(raw)
+
+    return parse
+
+
+def _check_names(raw):
+    """Comma-separated checks, by name or number; at least one, none unknown."""
+    names = list(starter.CHECKS)
+    picked = []
+    for part in (p.strip() for p in str(raw).split(",")):
+        if part:
+            picked.append(_choice(names)(part))
+    if not picked:
+        raise ValueError(raw)
+    return starter.ordered(picked)
+
+
+def _gateway_url(raw):
+    """A gateway base URL, or ``None`` (Enter) for ``${GATEWAY_URL}``."""
+    url = raw.strip()
+    if not url:
+        return None
+    if (
+        providers.url_problem(url)
+        or "@" in url.partition("://")[2].partition("/")[0]  # a user:password
+        or url.rstrip("/").endswith(("/chat/completions", "/completions", "/models"))
+    ):
+        raise ValueError(raw)
+    return url.rstrip("/")
+
+
+def _prefixed(prefix):
+    """A parser for comma-separated model names, each written ``prefix:name``."""
+
+    def parse(raw):
+        return list(
+            dict.fromkeys(
+                m if m.startswith(f"{prefix}:") else f"{prefix}:{m}"
+                for m in _model_ids(raw)
+            )
+        )
+
+    return parse
+
+
+def _models_option(parse, raw):
+    try:
+        return parse(raw)
+    except ValueError:
+        sys.exit("--models: model names separated by commas, without spaces.")
+
+
+def _local_models(server):
+    """``(up, names)``: whether ``server`` answers, and the models it lists
+    (``None`` when it lists none)."""
+    endpoint = providers.resolve(f"{server}:x")
+    try:
+        with openrouter.make_client() as client:
+            return True, openrouter.fetch_local_models(client, endpoint)
+    except (RuntimeError, httpx.HTTPError):
+        return False, None
+
+
+def _menu(console, items):
+    for i, (name, about) in enumerate(items, start=1):
+        console.print(f"  {i}. {name:<13} {about}", soft_wrap=True)
+
+
+def _openrouter_models(console, args):
+    """The catalog, the default model, and the models to compare (OpenRouter)."""
     try:
         with openrouter.make_client() as client:
             models_meta = openrouter.fetch_models(client, use_cache=True)
@@ -1233,60 +1310,217 @@ def cmd_init(args):
     suggestions = _free_suggestions(models_meta, first=default_model)
     if models_meta and default_model not in models_meta and suggestions:
         default_model = suggestions[0][0]  # the shipped default was retired
-
+    if args.models:
+        return models_meta, _models_option(_model_ids, args.models)
     if args.yes:
-        name, mode, models = "My benchmark", "exact_match", [default_model]
+        return models_meta, [default_model]
+    if suggestions:
+        console.print("\nSome free OpenRouter text models:")
+        table = Table(show_header=True, header_style="bold", box=None)
+        table.add_column("Model ID", style="cyan", overflow="fold")
+        table.add_column("Context", justify="right", overflow="fold")
+        for mid, meta in suggestions:
+            table.add_row(mid, _fmt_ctx(meta.get("context_length")))
+        console.print(table)
+        console.print("`evalblink models --free` lists them all.")
+    paid = models_meta.get(starter.PAID_MODEL)
+    if paid:
+        console.print(
+            "Small paid option, no free-tier rate limits:\n"
+            f"  {starter.PAID_MODEL}"
+            f" (${_fmt_price(paid['prompt'])} in / ${_fmt_price(paid['completion'])}"
+            " out per 1M tokens)"
+        )
+    return models_meta, _ask(
+        console,
+        "Models to compare (comma-separated)",
+        _model_ids,
+        "Enter one or more model IDs separated by commas, e.g. a/b, c/d",
+        default=default_model,
+    )
+
+
+def _local_choice(console, args):
+    """``(server, models, up, listed)`` for a local server."""
+    server = args.server
+    if server is None:
+        server = (
+            "ollama"
+            if args.yes
+            else _ask(
+                console,
+                f"Local server ({', '.join(starter.SERVERS)})",
+                _choice(starter.SERVERS),
+                f"Pick one of: {', '.join(starter.SERVERS)}.",
+                default="ollama",
+            )
+        )
+    up, listed = _local_models(server)
+    url = providers.BUILTIN[server]["base_url"]
+    if not up:
+        console.print(
+            f"  {server} doesn't answer at {url} — start it before running"
+            f" ({providers.BUILTIN[server]['start']}).",
+            style="yellow",
+            soft_wrap=True,
+        )
+    elif listed:
+        console.print(
+            f"  ✓ {server} is running — models: {', '.join(listed)}", soft_wrap=True
+        )
     else:
-        console.print("\nevalblink init — write a starter benchmark\n", style="bold")
-        name = _ask(
+        console.print(f"  ✓ {server} is running", soft_wrap=True)
+    # Not an embedding model: it can't answer a chat completion.
+    chat = [m for m in listed or [] if "embed" not in m.lower()]
+    default = (chat or [None])[0] or starter.SERVER_DEFAULT_MODEL.get(server)
+    parse = _prefixed(server)
+    if args.models:
+        models = _models_option(parse, args.models)
+    elif args.yes:
+        if default is None:
+            sys.exit(f"--connection local --server {server} needs --models.")
+        models = parse(default)
+    else:
+        kwargs = {"default": default} if default else {}
+        models = _ask(
+            console,
+            "Models to compare (comma-separated)",
+            parse,
+            "Enter one or more model names separated by commas.",
+            **kwargs,
+        )
+    return server, models, up, listed
+
+
+def _gateway_choice(console, args):
+    """``(base_url or None, models)`` for a company gateway."""
+    if args.url is not None:
+        try:
+            base_url = _gateway_url(args.url)
+        except ValueError:
+            sys.exit(
+                "--url must be the gateway's base URL (http:// or https://, without"
+                " /chat/completions)."
+            )
+    elif args.yes:
+        base_url = None
+    else:
+        console.print(
+            "The gateway's base URL, such as https://llm.mycompany.com/v1."
+            f" Enter: set it later as {starter.GATEWAY_URL_ENV} in .env.",
+            soft_wrap=True,
+        )
+        base_url = _ask(
+            console,
+            "Gateway URL",
+            _gateway_url,
+            "Enter an http:// or https:// base URL (without /chat/completions),"
+            " or nothing.",
+            default="",
+            show_default=False,
+        )
+    parse = _prefixed(starter.GATEWAY)
+    if args.models:
+        return base_url, _models_option(parse, args.models)
+    if args.yes:
+        sys.exit("--connection gateway needs --models: the names your gateway serves.")
+    return base_url, _ask(
+        console,
+        "Models to compare, as the gateway names them (comma-separated)",
+        parse,
+        "Enter one or more model names separated by commas, e.g. gpt-4o-mini.",
+    )
+
+
+def cmd_init(args):
+    """Write a starter benchmark for a connection and checks, then the next steps."""
+    console = reporter.make_console()
+    ask = not args.yes
+    if ask:
+        console.print("\nevalblink init — write a working benchmark\n", style="bold")
+
+    name = (
+        "My benchmark"
+        if not ask
+        else _ask(
             console,
             "Benchmark name",
             _name,
             "A name is required.",
             default="My benchmark",
         )
-        console.print(
-            "exact_match: the reply must equal a label. "
-            "llm_judge: a judge model scores free text against your criteria."
-        )
-        mode = Prompt.ask(
-            "Evaluation mode", choices=list(starter.MODES), default="exact_match"
-        )
-        if suggestions:
-            console.print("\nSome free OpenRouter text models:")
-            table = Table(show_header=True, header_style="bold", box=None)
-            table.add_column("Model ID", style="cyan", overflow="fold")
-            table.add_column("Context", justify="right", overflow="fold")
-            for mid, meta in suggestions:
-                table.add_row(mid, _fmt_ctx(meta.get("context_length")))
-            console.print(table)
-            console.print("`evalblink models --free` lists them all.")
-        paid = models_meta.get(starter.PAID_MODEL)
-        if paid:
-            console.print(
-                "Small paid option, no free-tier rate limits:\n"
-                f"  {starter.PAID_MODEL}"
-                f" (${_fmt_price(paid['prompt'])} in / ${_fmt_price(paid['completion'])}"
-                " out per 1M tokens)"
-            )
-        models = _ask(
-            console,
-            "Models to compare (comma-separated)",
-            _model_ids,
-            "Enter one or more model IDs separated by commas, e.g. a/b, c/d",
-            default=default_model,
-        )
+    )
 
-    written = models + ([starter.JUDGE_MODEL] if mode == "llm_judge" else [])
-    for m in written if models_meta else []:
-        if m not in models_meta:
-            console.print(
-                f"⚠  {m} is not in the OpenRouter catalog — check the ID.",
-                style="yellow",
-            )
+    connections = list(starter.CONNECTIONS)
+    connection = args.connection
+    if connection is None and args.server is not None:
+        connection = "local"
+    elif connection is None and args.url is not None:
+        connection = "gateway"
+    if connection is None and ask:
+        console.print("\nHow do you reach the models?")
+        _menu(console, starter.CONNECTIONS.items())
+        connection = _ask(
+            console,
+            "Connection",
+            _choice(connections),
+            f"Pick a number from 1 to {len(connections)}.",
+            default="1",
+        )
+    connection = connection or "openrouter"
+    for option, needs in (("server", "local"), ("url", "gateway")):
+        if getattr(args, option) is not None and connection != needs:
+            sys.exit(f"--{option} is for --connection {needs}.")
+
+    models_meta, server, base_url, up, listed = {}, None, None, None, None
+    if connection == "openrouter":
+        models_meta, models = _openrouter_models(console, args)
+    elif connection == "local":
+        server, models, up, listed = _local_choice(console, args)
+    else:
+        base_url, models = _gateway_choice(console, args)
+
+    if args.checks is not None:
+        try:
+            checks = _check_names(args.checks)
+        except ValueError:
+            sys.exit(f"--checks: use names from {', '.join(starter.CHECKS)}.")
+    elif ask:
+        console.print("\nWhat should the examples check? (at least one)")
+        _menu(console, ((c, about) for c, (about, *_) in starter.CHECKS.items()))
+        checks = _ask(
+            console,
+            "Checks (numbers, comma-separated)",
+            _check_names,
+            f"Enter numbers from 1 to {len(starter.CHECKS)} separated by commas, e.g. 1,3.",
+            default="1",
+        )
+    else:
+        checks = ["exact_match"]
+
+    if args.reco is not None:
+        auto_reco = args.reco
+    elif ask:
+        auto_reco = Confirm.ask(
+            "\nAsk an advisor for prompt advice after each run (advanced_reco)?",
+            default=False,
+        )
+    else:
+        auto_reco = False
+
+    # Judge and advisor: a capable free model on OpenRouter; elsewhere the
+    # first model, the only one known to be reachable.
+    helper = starter.JUDGE_MODEL if connection == "openrouter" else models[0]
+    if connection == "openrouter":
+        written = models + [helper]
+        for m in dict.fromkeys(written) if models_meta else []:
+            if m not in models_meta:
+                console.print(
+                    f"⚠  {m} is not in the OpenRouter catalog — check the ID.",
+                    style="yellow",
+                )
 
     out_path = args.path or f"benchmarks/{reporter._slugify(name)}.yaml"
-    # --csv: the test cases go next to the YAML, as <name>.csv.
     stem, ext = os.path.splitext(out_path)
     if not os.path.basename(stem):  # `dir/`
         sys.exit(f"{out_path} has no file name — pass a file path.")
@@ -1296,22 +1530,38 @@ def cmd_init(args):
         sys.exit(
             f"{out_path} would be both the benchmark and its CSV — pass a .yaml path."
         )
-    for path in filter(None, (out_path, csv_path)):
+    scorer_path = stem + "_scorers.py" if "python" in checks else None
+    if ext.lower() == ".py" and scorer_path:
+        sys.exit(f"{out_path} would sit next to its scorer file — pass a .yaml path.")
+    for path in filter(None, (out_path, csv_path, scorer_path)):
         _check_writable(path, args.yes)
 
-    text = starter.render(name, models, mode)
-    files = [(out_path, text)]
+    s = starter.Starter(
+        name=name,
+        connection=connection,
+        models=models,
+        checks=checks,
+        judge=helper,
+        advisor=helper,
+        auto_reco=auto_reco,
+        server=server,
+        base_url=base_url,
+        scorer_file=os.path.basename(scorer_path) if scorer_path else None,
+        csv_file=os.path.basename(csv_path) if csv_path else None,
+    )
+    files = []
     if csv_path:
-        files = [
-            (csv_path, starter.cases_csv(mode)),
-            (out_path, starter.render(name, models, mode, os.path.basename(csv_path))),
-        ]
+        files.append((csv_path, starter.cases_csv(s)))
+    if scorer_path:
+        files.append((scorer_path, starter.SCORER))
+    files.append((out_path, starter.render(s)))
     # Last line of defence: never write files `validate` would reject.
     try:
-        config = _starter_config(files)
+        errors, warnings = _starter_findings(files)
     except (OSError, ValueError) as exc:  # an unwritable name, a DatasetError
-        sys.exit(f"Cannot write {files[0][0]}: {getattr(exc, 'strerror', None) or exc}")
-    errors, warnings = _validate_config(config)
+        sys.exit(
+            f"Cannot write {files[-1][0]}: {getattr(exc, 'strerror', None) or exc}"
+        )
     _print_findings(console, errors, warnings)
     if errors:
         sys.exit(1)
@@ -1328,48 +1578,197 @@ def cmd_init(args):
 
     # Absolute: relative paths are under the directory init ran in, not the install.
     console.print()
-    for path, _ in files:
+    for path, _ in reversed(files):
         console.print(
             f"✓ Created {os.path.abspath(path)}", style="green", soft_wrap=True
         )
-    console.print()
-    if csv_path:
-        console.print(
-            f"Next: put your test cases in {csv_path}, one row per case.",
-            soft_wrap=True,
-        )
-        console.print(
-            f"  The prompt is in {out_path}, under `prompts:`.", soft_wrap=True
-        )
-    else:
-        console.print(f"Next: open {out_path} and make it yours —")
-        console.print(
-            "  the prompt is under `prompts:`, the examples under `test_cases:`."
-        )
-    console.print("Then:")
-    console.print(f"  evalblink validate {out_path}")
-    console.print(f"  evalblink run {out_path} --dry-run")
-    console.print(f"  evalblink run {out_path}")
+    n = len(starter.cases(checks))
+    console.print(
+        f"  {n} example test cases: {n - 1} meant to pass, 1 meant to fail"
+        f" (tagged {starter.FAIL_TAG}).",
+        soft_wrap=True,
+    )
+    _next_steps(console, s, out_path, csv_path, up, listed)
     sys.exit(0)
 
 
-def _starter_config(files):
-    """The config ``files`` (``[(path, text)]``, YAML last) would load to.
+def _shell_path(path) -> str:
+    """``path`` as a shell argument: quoted when it holds a space or a quote."""
+    if re.search(r"[\s'\"&;|<>()*?#~]", path):
+        return '"' + path.replace('"', '\\"') + '"'
+    return path
 
-    A CSV is expanded from a scratch copy, exactly as ``load_config`` will
-    read it once written.
-    """
+
+def _env_set(name) -> bool:
+    return bool((os.environ.get(name) or "").strip())
+
+
+def _env_lines(console, names, why):
+    """How to set the variables ``names``, for this platform; never a value."""
+    dotenv = find_dotenv(usecwd=True)
+    where = dotenv or ".env in the folder you run evalblink from"
+    console.print(f"Set {why}. Add to {where}:", soft_wrap=True)
+    for n in names:
+        console.print(
+            f"       {n}=<{n.lower().replace('_', ' ')}>", style="cyan", soft_wrap=True
+        )
+    console.print("     or, for this terminal only:")
+    for n in names:
+        line = (
+            f'$env:{n} = "<{n.lower().replace("_", " ")}>"'
+            if sys.platform == "win32"
+            else f"export {n}=<{n.lower().replace('_', ' ')}>"
+        )
+        console.print(f"       {line}", style="cyan", soft_wrap=True)
+    if not _git_ignores(dotenv or ".env"):
+        console.print(
+            "     ⚠  .env is not ignored by git: add it to .gitignore so a key is"
+            " never committed.",
+            style="yellow",
+            soft_wrap=True,
+        )
+
+
+def _git_ignores(path) -> bool:
+    """False only when ``path`` is in a git work tree and not ignored."""
+    try:
+        result = subprocess.run(
+            ["git", "check-ignore", "-q", path],
+            cwd=os.path.dirname(os.path.abspath(path)),
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return result.returncode != 1  # 0 ignored, 128 not a repository
+
+
+def _next_steps(console, s, out_path, csv_path, up, listed):
+    console.print("\nNext steps", style="bold")
+    step = 1
+    if s.connection == "openrouter":
+        if _env_set(starter.OPENROUTER_KEY_ENV):
+            console.print(
+                f"  {step}. {starter.OPENROUTER_KEY_ENV} is set.", soft_wrap=True
+            )
+        else:
+            console.print(f"  {step}. ", end="")
+            _env_lines(
+                console,
+                [starter.OPENROUTER_KEY_ENV],
+                "your OpenRouter key (https://openrouter.ai/keys)",
+            )
+        step += 1
+    elif s.connection == "local":
+        builtin = providers.BUILTIN[s.server]
+        names = [m.split(":", 1)[1] for m in s.models]
+        if not up:
+            console.print(
+                f"  {step}. Start {s.server}: {builtin['start']}", soft_wrap=True
+            )
+            step += 1
+        # As `run` checks: Ollama's `x` is `x:latest`, in any case.
+        served = {n.casefold() for n in listed or []}
+        missing = [
+            m
+            for m in names
+            if listed is not None
+            and not builtin.get("any_model")
+            and m.casefold() not in served
+            and f"{m}:latest".casefold() not in served
+        ]
+        if not up and builtin.get("pull"):
+            missing = names  # unknown: say how to get them
+        for m in missing:
+            if builtin.get("pull"):
+                how = builtin["pull"].format(model=m)
+                console.print(f"  {step}. Get {m}: {how}", soft_wrap=True)
+            else:
+                console.print(
+                    f"  {step}. {s.server} doesn't serve {m}: start it with that"
+                    " model, or fix the name in the file.",
+                    soft_wrap=True,
+                )
+            step += 1
+        if up and not missing:
+            console.print(
+                f"  {step}. Nothing to set up: {s.server} runs on this machine, no key"
+                " needed.",
+                soft_wrap=True,
+            )
+            step += 1
+    else:
+        url_vars = re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", s.base_url or "")
+        needed = list(
+            dict.fromkeys(
+                ([starter.GATEWAY_URL_ENV] if s.base_url is None else url_vars)
+                + [starter.GATEWAY_KEY_ENV]
+            )
+        )
+        unset = [n for n in needed if not _env_set(n)]
+        if unset:
+            console.print(f"  {step}. ", end="")
+            what = " and ".join(
+                "key" if n == starter.GATEWAY_KEY_ENV else "URL" for n in unset
+            )
+            _env_lines(
+                console, unset, f"your gateway {what}".replace("URL and URL", "URL")
+            )
+        else:
+            verb = "is" if len(needed) == 1 else "are"
+            console.print(
+                f"  {step}. {' and '.join(needed)} {verb} set.", soft_wrap=True
+            )
+        step += 1
+    if csv_path:
+        console.print(
+            f"  {step}. Put your test cases in {csv_path}, one row per case; the"
+            f" prompt is in {out_path}, under `prompts:`.",
+            soft_wrap=True,
+        )
+    else:
+        console.print(
+            f"  {step}. Make {out_path} yours: the prompt is under `prompts:`, the"
+            " examples under `test_cases:`.",
+            soft_wrap=True,
+        )
+    if s.scorer_file:
+        console.print(
+            f"     The python check's scorer is {s.scorer_file}, next to it.",
+            soft_wrap=True,
+        )
+    step += 1
+    console.print(f"  {step}. Check and run it:")
+    console.print(f"       evalblink validate {_shell_path(out_path)}", soft_wrap=True)
+    console.print(
+        f"       evalblink run {_shell_path(out_path)} --dry-run", soft_wrap=True
+    )
+    console.print(f"       evalblink run {_shell_path(out_path)}", soft_wrap=True)
+    if s.connection != "openrouter":
+        console.print(
+            "  Several connections in one benchmark (OpenRouter and a local model):"
+            " see https://github.com/alexandre-darmon/evalblink/blob/main/examples/mixed.yaml",
+            style="dim",
+            soft_wrap=True,
+        )
+
+
+def _starter_findings(files):
+    """``validate``'s ``(errors, warnings)`` for ``files`` (``[(path, text)]``,
+    YAML last) as they will load once written: the other files (a CSV, a
+    scorer) are written to a scratch directory and the YAML loaded from there,
+    as ``load_config`` does."""
     config = yaml.safe_load(files[-1][1])
-    if len(files) == 1:
-        return config
-    csv_path, csv_text = files[0]
     with tempfile.TemporaryDirectory() as scratch:
-        with open(
-            os.path.join(scratch, os.path.basename(csv_path)), "w", encoding="utf-8"
-        ) as f:
-            f.write(csv_text)
+        for path, text in files[:-1]:
+            with open(
+                os.path.join(scratch, os.path.basename(path)), "w", encoding="utf-8"
+            ) as f:
+                f.write(text)
         config, _ = dataset.expand(config, scratch)
-    return config
+        config["_base_dir"] = scratch
+        return _validate_config(config)  # while the scorer file exists
 
 
 def _check_writable(path, yes) -> None:
@@ -1545,16 +1944,19 @@ EXAMPLES
 
 EXAMPLES_INIT = """\
 EXAMPLES
-  evalblink init                         # 3 questions, Enter = defaults
+  evalblink init                         # a few questions, Enter = defaults
   evalblink init evals/support.yaml      # choose the file
-  evalblink init --yes                   # no questions
+  evalblink init --yes                   # no questions: OpenRouter, exact_match
   evalblink init --csv                   # test cases in a spreadsheet, next to the YAML
+  evalblink init --yes --connection local --server ollama --models llama3.2 \\
+      --checks contains,llm_judge --reco
+  evalblink init --yes --connection gateway --models gpt-4o-mini --checks regex
 """
 
 
 _ROOT_EPILOG = """\
 QUICKSTART
-  evalblink init              write a starter benchmark (3 questions, Enter = defaults)
+  evalblink init              write a starter benchmark (a few questions, Enter = defaults)
                               --csv: with its test cases in a CSV file next to it
   evalblink run --dry-run     estimate its cost (no API key needed)
   evalblink run               run it, then open results/<run>.md
@@ -1749,10 +2151,12 @@ def build_parser():
     # --- init ---
     init_p = subparsers.add_parser(
         "init",
-        help="write a commented starter benchmark YAML (3 questions)",
-        description="Ask a name, an evaluation mode and the models, then write a "
-        "complete, commented benchmark that validates and runs as-is. Edit its "
-        "example test cases in your editor.",
+        help="write a working starter benchmark (a few questions)",
+        description="Ask a name, how the models are reached (OpenRouter, a local"
+        " server, a company gateway), the models, the checks to show and whether"
+        " to ask an advisor after each run; then write a commented benchmark that"
+        " validates and runs as-is, with four example test cases (three meant to"
+        " pass, one meant to fail), and print what is left to set up.",
         epilog=EXAMPLES_INIT,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -1765,7 +2169,41 @@ def build_parser():
         "-y",
         "--yes",
         action="store_true",
-        help="no questions: write the exact_match starter with the default model",
+        help="no questions: the answers come from the options below, else the"
+        " defaults (OpenRouter, the default model, exact_match, no advisor)",
+    )
+    init_p.add_argument(
+        "--connection",
+        choices=list(starter.CONNECTIONS),
+        help="how the models are reached (default: asked, or openrouter)",
+    )
+    init_p.add_argument(
+        "--server",
+        choices=list(starter.SERVERS),
+        help="with --connection local: the server (default: asked, or ollama)",
+    )
+    init_p.add_argument(
+        "--url",
+        help="with --connection gateway: its base URL (default: asked, or"
+        " ${GATEWAY_URL} from the environment)",
+    )
+    init_p.add_argument(
+        "--models",
+        help="comma-separated models to compare (local and gateway: their own"
+        " names, without the prefix)",
+    )
+    init_p.add_argument(
+        "--checks",
+        help="comma-separated checks for the examples: "
+        + ", ".join(starter.CHECKS)
+        + " (default: asked, or exact_match)",
+    )
+    init_p.add_argument(
+        "--reco",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="ask an advisor model for prompt advice after each run"
+        " (advanced_reco.auto; default: asked, or no)",
     )
     init_p.add_argument(
         "--csv",
