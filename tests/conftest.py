@@ -34,6 +34,21 @@ def _offline(monkeypatch):
     monkeypatch.setattr(httpx.Client, "send", _no_network)
     openrouter.CANCELLED.clear()  # a Ctrl-C test must not leak into the next one
     monkeypatch.setattr(main, "load_dotenv", lambda *a, **k: False)
+    # The machine's proxy and CA settings change connection hints and how
+    # clients are built: each test sets the ones it is about.
+    for var in _NETWORK_ENV:
+        monkeypatch.delenv(var, raising=False)
+
+
+_NETWORK_ENV = [
+    *(
+        name
+        for base in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY")
+        for name in (base, base.lower())
+    ),
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+]
 
 
 @pytest.fixture
