@@ -214,7 +214,7 @@ def header(run_id, model, base, auto=False) -> list:
     lines = [
         f"{MARK} from run {run_id} with {model}, base prompt '{base}'.",
         (
-            "⚠ They were written from the failures of these same test cases: a gain"
+            "⚠ They were written from the results of these same test cases: a gain"
             " here may not carry over. Confirm it on new inputs before shipping."
         ),
     ]

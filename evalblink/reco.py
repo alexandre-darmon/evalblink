@@ -1041,7 +1041,7 @@ def variants_markdown(
         ]
     lines += [
         (
-            "> ⚠ These variants were written from the failures of these same test"
+            "> ⚠ These variants were written from the results of these same test"
             " cases: a gain on them may not carry over. Confirm it on new inputs"
             " before shipping."
         ),

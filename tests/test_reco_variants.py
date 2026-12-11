@@ -633,7 +633,7 @@ def test_insert_keeps_the_text_and_adds_the_item_with_comments():
     assert (
         "  # Prompt variants written by evalblink advanced-reco from run run-1" in out
     )
-    assert "  # ⚠ They were written from the failures of these same test cases" in out
+    assert "  # ⚠ They were written from the results of these same test cases" in out
     assert "  # v1-fix: fix, 10 → 12 chars (+20 %)" in out
     assert "  # Says what a yes means." in out
     assert "  - id: v1-fix\n    template: 'New: {{ q }}'\n" in out

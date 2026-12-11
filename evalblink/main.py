@@ -1070,7 +1070,7 @@ def _print_variants(console, summary) -> None:
         "The results table shows each variant's score with its 95% interval, and"
         ' the\nBest value line the best score per dollar. A difference "within'
         ' noise" is\nnot a real gain. The variants were written from these test'
-        " cases' failures:\nconfirm a gain on new inputs before shipping."
+        " cases' results:\nconfirm a gain on new inputs before shipping."
     )
 
 
@@ -2447,7 +2447,7 @@ directory; --force: overwrite), with its comments and test cases unchanged; a
 report goes to results/<run>.variants-<model>.md. A variant that drops a
 variable of the base, or uses one the test cases don't provide, is dropped;
 text it shares with a test case is flagged as a possible leak. They come from
-these test cases' failures: confirm a gain on new inputs before shipping.
+these test cases' results: confirm a gain on new inputs before shipping.
 
 EXAMPLES
   evalblink advanced-reco                         # the only YAML in benchmarks/, its latest run
