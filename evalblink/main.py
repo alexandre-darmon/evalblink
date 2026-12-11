@@ -329,7 +329,8 @@ def cmd_run(args):
     remote = [m for m in called if not providers.is_local(m)]
     if args.dry_run:
         # Estimate cost from the pricing catalog only — no completion calls.
-        # Local models cost nothing: a local-only config needs no network.
+        # A local model costs its provider's `pricing`, else $0: a local-only
+        # config needs no network.
         models_meta = _fetch_models() if remote else {}
         est = estimate.estimate(config, models_meta)
         reporter.render_estimate(est)
@@ -2319,9 +2320,11 @@ YAML CONFIG KEYS
                                 lmstudio:…, llamacpp:…, vllm:…
   providers                     {name: {base_url, api_key_env, api_key_header,
                                 api_key_prefix, headers, ca_bundle, check_models,
-                                concurrency, timeout, request_interval}}: move a
-                                built-in server or add an OpenAI-compatible one (a
-                                company gateway); ${VAR} reads the environment
+                                concurrency, timeout, request_interval, pricing}}:
+                                move a built-in server or add an OpenAI-compatible
+                                one (a company gateway); ${VAR} reads the
+                                environment; pricing: {model or "*": {input,
+                                output}}, USD per million tokens
   prompts[].id                  prompt identifier             (required)
   prompts[].template            Jinja2 — use {{ var }}        (required)
   prompts[].system              optional system message
@@ -2553,7 +2556,11 @@ def build_parser():
     run_p.add_argument(
         "--dry-run",
         action="store_true",
-        help="estimate cost from the OpenRouter pricing catalog without running the benchmark",
+        help=(
+            "estimate cost from the OpenRouter pricing catalog (local and"
+            " gateway models: providers.<name>.pricing, else $0) without"
+            " running the benchmark"
+        ),
     )
     run_p.add_argument(
         "--no-keep-awake",
