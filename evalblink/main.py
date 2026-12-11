@@ -22,6 +22,7 @@ from rich.table import Table
 from evalblink import (
     __version__,
     analysis,
+    awake,
     cache,
     compare,
     dataset,
@@ -333,24 +334,28 @@ def cmd_run(args):
         sys.exit(f"Cannot write to {RESULTS_DIR}/ — results would be lost.")
 
     use_cache = not args.no_cache
-    results, timestamp = runner.run(config, verbose=args.verbose, use_cache=use_cache)
-    try:
-        result = reporter.write(config, results, timestamp)
-    except (OSError, ValueError) as exc:
-        sys.exit(f"Could not write results: {exc}")
-
-    # Pipeline errors (api_error / judge errors) are excluded from scores; say so
-    # loudly, and fail outright when nothing at all could be scored.
-    errors = sum(r["errors"] for r in results)
-    total = sum(r["total"] for r in results)
-    if errors:
-        console.print(
-            f"\n⚠  {errors} of {total} case(s) hit a pipeline error"
-            f" ({_error_kinds(results)}) and are excluded from scores.",
-            style="bold red",
+    # No idle sleep while models are called (released on every way out).
+    with awake.keep_awake(_keep_awake(args, config), console):
+        results, timestamp = runner.run(
+            config, verbose=args.verbose, use_cache=use_cache
         )
-    if advisor:  # never changes the exit code below
-        _auto_reco(result["json"], config, advisor_limit, use_cache, console)
+        try:
+            result = reporter.write(config, results, timestamp)
+        except (OSError, ValueError) as exc:
+            sys.exit(f"Could not write results: {exc}")
+
+        # Pipeline errors (api_error / judge errors) are excluded from scores;
+        # say so loudly, and fail outright when nothing at all could be scored.
+        errors = sum(r["errors"] for r in results)
+        total = sum(r["total"] for r in results)
+        if errors:
+            console.print(
+                f"\n⚠  {errors} of {total} case(s) hit a pipeline error"
+                f" ({_error_kinds(results)}) and are excluded from scores.",
+                style="bold red",
+            )
+        if advisor:  # never changes the exit code below
+            _auto_reco(result["json"], config, advisor_limit, use_cache, console)
     if errors and errors == total:
         print("\nFAIL: no case could be scored — every call hit a pipeline error.")
         sys.exit(1)
@@ -390,6 +395,14 @@ def cmd_run(args):
         sys.exit(1)
     print(f"\nFAIL: {subject} is below quality_threshold ({threshold}).")
     sys.exit(1)
+
+
+def _keep_awake(args, config) -> bool:
+    """Whether to hold off idle sleep: on unless ``--no-keep-awake`` or the
+    config's ``keep_awake: false``."""
+    if getattr(args, "no_keep_awake", False):
+        return False
+    return config.get("keep_awake") is not False
 
 
 def _error_kinds(results) -> str:
@@ -800,6 +813,7 @@ def _auto_reco(json_path, config, limit, use_cache, console) -> None:
             file=sys.stderr,
         )
         sys.stderr.flush()
+        awake.release()  # os._exit skips the `with` that holds it
         os._exit(130)
 
 
@@ -969,16 +983,17 @@ def cmd_advanced_reco(args):
     _, _, info = reco.build_request(record, inputs, gathered, settings["max_failures"])
     _asking(console, model, info, errors)
     try:
-        md_path, result, _ = _advise(
-            record,
-            inputs,
-            gathered,
-            config,
-            settings,
-            max_tokens,
-            not args.no_cache,
-            limit,
-        )
+        with awake.keep_awake(_keep_awake(args, config), console):
+            md_path, result, _ = _advise(
+                record,
+                inputs,
+                gathered,
+                config,
+                settings,
+                max_tokens,
+                not args.no_cache,
+                limit,
+            )
     except (RuntimeError, httpx.HTTPError) as exc:
         sys.exit(f"✗  {model}: {openrouter.error_text(exc)}")
     except (OSError, ValueError) as exc:
@@ -2039,6 +2054,12 @@ def build_parser():
         action="store_true",
         help="estimate cost from the OpenRouter pricing catalog without running the benchmark",
     )
+    run_p.add_argument(
+        "--no-keep-awake",
+        action="store_true",
+        help="let the machine idle-sleep during the run (by default evalblink keeps"
+        " it awake while it calls models)",
+    )
     run_p.set_defaults(func=cmd_run)
 
     # --- compare ---
@@ -2133,6 +2154,12 @@ def build_parser():
         "--no-cache",
         action="store_true",
         help="bypass the local cache and force a fresh call",
+    )
+    reco_p.add_argument(
+        "--no-keep-awake",
+        action="store_true",
+        help="let the machine idle-sleep during the advisor call (kept awake by"
+        " default)",
     )
     reco_p.set_defaults(func=cmd_advanced_reco)
 
@@ -2332,6 +2359,7 @@ def main(argv=None):
         sys.stderr.flush()
         # Skip joining worker threads still blocked in an HTTP read (up to the
         # 120 s timeout); there is nothing left to write.
+        awake.release()
         os._exit(130)
     except EOFError:  # `init` with stdin closed
         sys.exit("\nNo input — aborted.")

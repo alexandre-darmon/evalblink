@@ -65,6 +65,7 @@ KNOWN_KEYS = {
         "request_interval",
         "providers",
         "advanced_reco",
+        "keep_awake",
     },
     "providers.*": providers.KEYS,
     "advanced_reco": reco.KEYS,
@@ -718,6 +719,9 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
         errors.append(
             f"repeats must be a whole number from 1 to {MAX_REPEATS} (got {repeats!r})"
         )
+    keep_awake = config.get("keep_awake")
+    if keep_awake is not None and not isinstance(keep_awake, bool):
+        errors.append(f"keep_awake must be true or false (got {keep_awake!r})")
     max_cost_usd = config.get("max_cost_usd")
     if max_cost_usd is not None and not (
         _is_number(max_cost_usd) and max_cost_usd >= 0

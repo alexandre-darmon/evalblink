@@ -117,6 +117,7 @@ class BenchmarkConfig(TypedDict, total=False):
     test_cases: list[TestCase]
     repeats: int  # runs of each model × prompt × test case (default 1)
     request_interval: float  # seconds between two requests to a server (default 0)
+    keep_awake: bool  # hold off idle sleep during `run` (default true)
 
 
 # ----------------------------------------------------------------------------

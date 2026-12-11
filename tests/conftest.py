@@ -11,7 +11,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from evalblink import cache, main, openrouter
+from evalblink import awake, cache, main, openrouter
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +34,17 @@ def _offline(monkeypatch):
     monkeypatch.setattr(httpx.Client, "send", _no_network)
     openrouter.CANCELLED.clear()  # a Ctrl-C test must not leak into the next one
     monkeypatch.setattr(main, "load_dotenv", lambda *a, **k: False)
+
+
+@pytest.fixture(autouse=True)
+def _no_keep_awake(monkeypatch):
+    """No test may start a real ``caffeinate`` / ``systemd-inhibit`` or change
+    Windows' execution state; ``tests/test_keep_awake.py`` fakes them."""
+    monkeypatch.setattr(awake, "_command", lambda pid: None)
+    monkeypatch.setattr(awake, "_start_windows", lambda: lambda: None)
+    awake._held = None
+    yield
+    awake._held = None
 
 
 @pytest.fixture
