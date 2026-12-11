@@ -8,7 +8,7 @@ duration of a ``with`` block:
   one that crashes or exits through ``os._exit``);
 - Windows: ``SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)``
   (reset by the system when the process ends);
-- Linux: ``systemd-inhibit --what=idle:sleep … tail --pid=<pid> -f /dev/null``
+- Linux: ``systemd-inhibit --what=idle … tail --pid=<pid> -f /dev/null``
   when both programs exist, else nothing.
 
 It prevents *idle* sleep only: closing a laptop's lid still sleeps it. It never
@@ -42,7 +42,7 @@ def _command(pid: int) -> list[str] | None:
         if shutil.which("systemd-inhibit") and shutil.which("tail"):
             return [
                 "systemd-inhibit",
-                "--what=idle:sleep",
+                "--what=idle",
                 f"--why={WHY}",
                 "--who=evalblink",
                 "--mode=block",

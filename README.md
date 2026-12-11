@@ -258,7 +258,6 @@ evaluation:                             # shared by every test case
   judge_model: "google/gemini-2.5-flash-lite"  # required by llm_judge cases: another vendor than the candidates
   judge_threshold: 0.70                 # default 0.70: the judge's 1–5 score must be 4 or 5
   judge_max_tokens: 4096                # default 4096: the judge's own output budget
-  # json_match_case_sensitive: true     # default false: json_match ignores the case of strings
   # quality_threshold: 0.8              # weighted_match only: per-case pass threshold (0–1)
   # variables: […]                      # weighted_match only: weights of use_case / percent / order
 
@@ -314,7 +313,7 @@ test_cases:                             # this list, or {file: cases.csv, evalua
 | `variables` | none | Values every template can use; a test case's own `variables` override them |
 | `test_cases` | required | The cases, inline or from a CSV / TSV / JSONL file |
 | `inference` | `temperature: 0`, `max_tokens: 100` | Settings of every candidate call |
-| `evaluation` | none | The judge (`judge_model`, `judge_threshold`, `judge_max_tokens`), `json_match_case_sensitive` and `weighted_match` settings |
+| `evaluation` | none | The judge (`judge_model`, `judge_threshold`, `judge_max_tokens`) and `weighted_match` settings |
 | `quality_threshold` | no gate | The CI gate, a pass rate in % |
 | `gate` | the best combo | Which model and/or prompt the gate checks |
 | `max_cost_usd` | no budget | The budget `--dry-run` checks |
@@ -374,7 +373,7 @@ Each test case picks its scorer with `evaluation:`, and one benchmark can mix th
 | `exact_match` | the reply is the expected label (case and surrounding spaces ignored) | free |
 | `contains` / `not_contains` | every / none of the expected texts appears in the reply | free |
 | `regex` | a Python regular expression matches the reply | free |
-| `json_match` | the reply's JSON has the expected values (extra keys ignored; strings case-insensitive unless `evaluation.json_match_case_sensitive: true`; partial credit shown) | free |
+| `json_match` | the reply's JSON has the expected values (extra keys ignored; partial credit shown) | free |
 | `json_schema` | the reply's JSON satisfies a JSON Schema | free |
 | `python` | your own function says so — `scorer: "scorers.py:my_check"` | free |
 | `llm_judge` | a judge model scores the reply ≥ `judge_threshold` against your `criteria` (1–5, chain of thought first, with verbosity and style guardrails and a self-preference warning) | one judge call |
@@ -694,7 +693,6 @@ Settings for common situations. Each goes in the benchmark YAML unless said othe
 | Iterate on a slice | `evalblink run bench.yaml -m <model> -p v2 -t edge_case -n 10` |
 | Keep confidential data in-house | every model, the judge and the advisor on a gateway (`custom:…`) or local (`ollama:…`): nothing goes to openrouter.ai |
 | Run a long benchmark on a laptop | Nothing: `run` keeps the machine from idle-sleeping until it ends (`--no-keep-awake` or `keep_awake: false` to allow it). Closing the lid still sleeps it, so keep it open and plugged in |
-| Check the exact case of JSON values (`"EUR"`, not `"eur"`) | `evaluation.json_match_case_sensitive: true` |
 | Separate two prompts that score alike | more test cases: the 95 % interval narrows with their number, not with repeats |
 
 ---

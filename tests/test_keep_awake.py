@@ -76,7 +76,8 @@ def test_linux_runs_systemd_inhibit_when_available(monkeypatch):
     monkeypatch.setattr(awake.sys, "platform", "linux")
     monkeypatch.setattr(awake.shutil, "which", lambda name: f"/usr/bin/{name}")
     command = REAL_COMMAND(7)
-    assert command[:2] == ["systemd-inhibit", "--what=idle:sleep"]
+    # Idle only: `sleep` would also block a suspend the user asks for.
+    assert command[:2] == ["systemd-inhibit", "--what=idle"]
     assert command[-4:] == ["tail", "--pid=7", "-f", "/dev/null"]
 
 

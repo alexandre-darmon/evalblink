@@ -51,63 +51,6 @@ def test_json_match_nested_lists_and_types():
     assert json_match('{"v": null}', {"v": None}) == 1.0
 
 
-def test_json_match_case_sensitive_is_opt_in():
-    expected = {"label": "Billing", "tags": ["VIP", "eu"], "n": 2}
-    reply = '{"label": " billing ", "tags": ["vip", "eu"], "n": 2.0}'
-    # Default: case-insensitive, as before.
-    assert json_match(reply, expected) == 1.0
-    assert json_match(reply, expected, case_sensitive=False) == 1.0
-    # Case-sensitive: only "eu" and the number match; spaces are still trimmed.
-    assert json_match(reply, expected, case_sensitive=True) == 0.5
-    exact = '{"label": "Billing ", "tags": ["VIP", "eu"], "n": 2}'
-    assert json_match(exact, expected, case_sensitive=True) == 1.0
-    # Keys were always exact, bools and numbers unaffected.
-    assert json_match('{"Label": "x"}', {"label": "x"}) == 0.0
-    assert json_match('{"ok": true}', {"ok": True}, case_sensitive=True) == 1.0
-
-
-@pytest.mark.parametrize("flag, score", [(None, 1.0), (False, 1.0), (True, 0.5)])
-def test_the_run_reads_json_match_case_sensitive(monkeypatch, flag, score):
-    def fake(client, prompt, model, *a, **k):
-        return {
-            "response": '{"label": "billing", "priority": 2}',
-            "prompt_tokens": 1,
-            "completion_tokens": 1,
-            "cost": 0.0,
-            "latency_s": 0.1,
-        }
-
-    monkeypatch.setattr(runner, "openrouter_request", fake)
-    config = _config(
-        [
-            {
-                "id": "j",
-                "evaluation": "json_match",
-                "expected_output": {"label": "Billing", "priority": 2},
-            }
-        ]
-    )
-    if flag is not None:
-        config["evaluation"] = {"json_match_case_sensitive": flag}
-    assert validate(config) == ([], [])
-    results, _ = runner.run(config, use_cache=False)
-    [case] = results[0]["test_cases"]
-    assert case["match_score"] == score
-
-
-@pytest.mark.parametrize("value", ["yes", 1, "true"])
-def test_validate_rejects_a_case_sensitive_flag_that_is_not_a_bool(value):
-    config = _config(
-        [{"id": "j", "evaluation": "json_match", "expected_output": {"a": "b"}}]
-    )
-    config["evaluation"] = {"json_match_case_sensitive": value}
-    errors, _ = validate(config)
-    assert any(
-        "evaluation.json_match_case_sensitive must be true or false" in e
-        for e in errors
-    ), errors
-
-
 # ── json_schema ───────────────────────────────────────────────────────────────
 
 SCHEMA = {

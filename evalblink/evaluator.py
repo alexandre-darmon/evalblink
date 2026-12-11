@@ -492,24 +492,21 @@ def _leaves(expected) -> int:
     return 1
 
 
-def _same_scalar(expected, actual, case_sensitive=False) -> bool:
-    """Strings ignore surrounding whitespace and, unless ``case_sensitive``,
-    case (like ``exact_match``); numbers compare by value (``1 == 1.0``) but
-    never equal a bool."""
+def _same_scalar(expected, actual) -> bool:
+    """Strings ignore case and surrounding whitespace (like ``exact_match``);
+    numbers compare by value (``1 == 1.0``) but never equal a bool."""
     if isinstance(expected, bool) or isinstance(actual, bool):
         return expected is actual
     if isinstance(expected, str):
-        if not isinstance(actual, str):
-            return False
-        if case_sensitive:
-            return expected.strip() == actual.strip()
-        return expected.strip().casefold() == actual.strip().casefold()
+        return isinstance(actual, str) and (
+            expected.strip().casefold() == actual.strip().casefold()
+        )
     if is_number(expected):
         return is_number(actual) and math.isclose(expected, actual, abs_tol=1e-9)
     return expected == actual  # None
 
 
-def _matched(expected, actual, case_sensitive=False) -> int:
+def _matched(expected, actual) -> int:
     """How many of ``expected``'s leaves ``actual`` reproduces."""
     if isinstance(expected, dict):
         if not isinstance(actual, dict):
@@ -517,27 +514,24 @@ def _matched(expected, actual, case_sensitive=False) -> int:
         if not expected:
             return 1
         return sum(
-            _matched(v, actual[k], case_sensitive) if k in actual else 0
-            for k, v in expected.items()
+            _matched(v, actual[k]) if k in actual else 0 for k, v in expected.items()
         )
     if isinstance(expected, list):
         if not isinstance(actual, list) or len(actual) != len(expected):
             return 0
         if not expected:
             return 1
-        return sum(_matched(e, a, case_sensitive) for e, a in zip(expected, actual))
-    return 1 if _same_scalar(expected, actual, case_sensitive) else 0
+        return sum(_matched(e, a) for e, a in zip(expected, actual))
+    return 1 if _same_scalar(expected, actual) else 0
 
 
-def json_match(response, expected, case_sensitive=False) -> float:
+def json_match(response, expected) -> float:
     """Share (0–1) of ``expected``'s values that the reply's JSON reproduces.
 
     Objects match key by key, recursively; keys the reply adds are ignored, so
     ``expected_output`` lists only what matters. Arrays must have the same
-    length and match element by element, in order. Strings ignore surrounding
-    whitespace and case — unless ``case_sensitive``
-    (``evaluation.json_match_case_sensitive``) — numbers compare by value. Keys
-    are always matched exactly. A reply that isn't JSON
+    length and match element by element, in order. Strings ignore case and
+    surrounding whitespace, numbers compare by value. A reply that isn't JSON
     (a markdown fence is tolerated) scores 0 — a task failure, not a pipeline
     error. The case passes only at 1.0.
     """
@@ -545,7 +539,7 @@ def json_match(response, expected, case_sensitive=False) -> float:
         parsed = _extract_json(response)
     except json.JSONDecodeError:
         return 0.0
-    return _matched(expected, parsed, case_sensitive) / _leaves(expected)
+    return _matched(expected, parsed) / _leaves(expected)
 
 
 def json_schema(response, schema) -> tuple[bool, str | None]:

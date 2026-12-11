@@ -81,7 +81,6 @@ KNOWN_KEYS = {
         "judge_model",
         "judge_threshold",
         "judge_max_tokens",
-        "json_match_case_sensitive",
         "quality_threshold",
         "variables",
     },
@@ -992,13 +991,6 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
                 f"test_cases[{label}]: template variable(s) not provided:"
                 f" {', '.join(sorted(missing))}"
             )
-
-    case_sensitive = evaluation.get("json_match_case_sensitive")
-    if case_sensitive is not None and not isinstance(case_sensitive, bool):
-        errors.append(
-            "evaluation.json_match_case_sensitive must be true or false"
-            f" (got {case_sensitive!r})"
-        )
 
     # Cross-cutting evaluation config checks. judge_model is type-checked even
     # without llm_judge cases: the runner reads it for the vendor warning.

@@ -45,7 +45,6 @@ MODES = {
     "json_match": "the reply must be JSON (a code fence is allowed) holding the"
     " expected values: extra keys ignored, strings compared case-insensitively;"
     " graded, passes only at 1.0",
-    # `evaluation.json_match_case_sensitive: true` swaps in CASE_SENSITIVE_JSON.
     "json_schema": "the reply must be JSON (a code fence is allowed) valid against"
     " the expected JSON Schema",
     "python": "a custom Python scorer function decides; its note says why",
@@ -55,18 +54,6 @@ MODES = {
     " (and the reference, when given); it sees the rendered prompt, not the"
     " system message",
 }
-
-CASE_SENSITIVE_JSON = MODES["json_match"].replace(
-    "case-insensitively", "case-sensitively (only surrounding spaces ignored)"
-)
-
-
-def mode_text(mode, record) -> str:
-    """What ``mode`` checks, as the run (its ``record``) scored it."""
-    if mode == "json_match" and record.get("json_match_case_sensitive") is True:
-        return CASE_SENSITIVE_JSON
-    return MODES[mode]
-
 
 SYSTEM = """\
 You are an expert prompt engineer. You review the results of a prompt \
@@ -322,7 +309,7 @@ def build_request(
             f"<context>{instructions.strip()}</context>",
         ]
     lines += ["", "How replies were scored:"]
-    lines += [f"- {mode}: {mode_text(mode, record)}" for mode in modes]
+    lines += [f"- {mode}: {MODES[mode]}" for mode in modes]
     if inputs.get("variables"):
         lines += [
             "",
@@ -441,8 +428,7 @@ def estimate_tokens(config, s) -> tuple[int, int]:
             break
     modes = {tc.get("evaluation") for tc in config["test_cases"]}
     fixed = tokens(SYSTEM) + tokens(s["instructions"]) + sent(config.get("variables"))
-    scored = {"json_match_case_sensitive": evaluation.get("json_match_case_sensitive")}
-    fixed += sum(tokens(mode_text(m, scored)) + 5 for m in modes if m in MODES)
+    fixed += sum(tokens(MODES[m]) + 5 for m in modes if m in MODES)
     fixed += sum(tokens(p["template"]) + tokens(p.get("system")) + 50 for p in prompts)
     fixed += 20 * len(config["models"]) * len(prompts)  # the pass-rate lines
     return math.ceil(fixed + failures), s["max_tokens"]
