@@ -446,6 +446,8 @@ providers:
     timeout: 300                       # seconds per attempt (default 600)
     concurrency: 4                     # requests at a time to this gateway (default: the run's)
     # request_interval: 3              # seconds between two requests to it (default: the run's, 0)
+    pricing:                           # USD per million tokens, for --dry-run and the run's costs
+      "*": {input: 1.00, output: 4.00}   # every model of this gateway (or one entry per model name)
 
 models:                                # names as the gateway knows them
   - "custom:mistral-large"
@@ -499,7 +501,7 @@ Before the first call, `run` checks that every variable is set and asks the gate
 
 With `check_models: false`, refused credentials are only a warning and model names aren't checked.
 
-The prompt advisor can run there too (`advanced_reco: {model: "custom:gpt-4.1"}`), so a run, its judge and its [recommendations](https://github.com/alexandre-darmon/evalblink#prompt-recommendations) never leave the gateway. Calls through the gateway are retried, cached and timed like OpenRouter ones. They cost $0 unless the gateway reports `usage.cost` in its replies, and `--dry-run` counts them at $0. Gateway models and OpenRouter or local ones can share one table. Request parameters (`response_format`, `seed`, `top_p`, `extra_body`) go under `inference:`.
+The prompt advisor can run there too (`advanced_reco: {model: "custom:gpt-4.1"}`), so a run, its judge and its [recommendations](https://github.com/alexandre-darmon/evalblink#prompt-recommendations) never leave the gateway. Calls through the gateway are retried, cached and timed like OpenRouter ones. Their cost comes from the provider's `pricing` (USD per million input and output tokens, per model name or `"*"` for all; it wins over a cost the gateway reports): `--dry-run`, `max_cost_usd` and the results' costs use it. Without `pricing` they cost $0 unless the gateway reports `usage.cost` in its replies, and `--dry-run` counts them at $0. Gateway models and OpenRouter or local ones can share one table. Request parameters (`response_format`, `seed`, `top_p`, `extra_body`) go under `inference:`.
 
 Details: [Company LLM gateways](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#company-llm-gateways) (proxies, TLS, `${VAR}` rules, URL masking). The same with every setting commented: [`examples/company_gateway.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/company_gateway.yaml). Another example: [`benchmarks/custom_labeling.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/custom_labeling.yaml), with test cases from a CSV.
 
@@ -547,7 +549,7 @@ Estimate only — completion tokens assume max_tokens (capped at each model's ou
 
 </details>
 
-The estimate is a ceiling (every reply assumed to use `max_tokens`), from OpenRouter's public price list, with no key and no completion call. With `max_cost_usd` set, it exits 1 over budget; a misspelled model ID exits 1 with a `did you mean`. Every response is cached, so rerunning after a prompt change only pays for the new calls.
+The estimate is a ceiling (every reply assumed to use `max_tokens`), from OpenRouter's public price list, with no key and no completion call; a gateway or local model is priced from its provider's [`pricing`](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#token-prices-for-a-gateway), else $0. With `max_cost_usd` set, it exits 1 over budget; a misspelled model ID exits 1 with a `did you mean`. Every response is cached, so rerunning after a prompt change only pays for the new calls.
 
 ---
 

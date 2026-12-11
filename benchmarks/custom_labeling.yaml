@@ -23,6 +23,8 @@ providers:
     # headers: {X-App-Id: "${CUSTOM_APP_ID}"}
     # ca_bundle: certs/company-ca.pem  # company CA (PEM), or `system` (pip install "evalblink[truststore]")
     # check_models: false              # if the gateway's /models list is incomplete
+    # pricing:                         # USD per million tokens, for --dry-run and the run's costs
+    #   "*": {input: 1.00, output: 4.00}
 
 concurrency: 4                         # requests at a time, against the gateway's rate limit
 

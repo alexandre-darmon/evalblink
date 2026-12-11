@@ -63,7 +63,13 @@ KEYS = {
     "concurrency",
     "timeout",
     "request_interval",
+    "pricing",
 }
+# `pricing:` prices are USD per million tokens, as gateways publish them; an
+# Endpoint carries them per token. The "*" entry prices every model not listed.
+PER_MILLION = 1_000_000
+ANY_MODEL = "*"
+PRICE_KEYS = ("input", "output")
 # One request at a time to a built-in server: a local server queues the rest,
 # and the queue wait would be measured as latency. A provider of your own (a
 # gateway, a shared vLLM) shares the run's `concurrency` unless it sets one.
@@ -207,6 +213,9 @@ class Endpoint:
     request_interval: float = 0  # seconds between two requests to this server
     check_models: bool = True  # the `check_models` setting
     any_model: bool = False  # a built-in server that serves whatever it loaded
+    # `pricing`: (input, output) USD per token for this model, or None.
+    price: tuple | None = None
+    has_pricing: bool = False  # the provider sets `pricing` (priced model or not)
     start: str | None = None
     pull: str | None = None
 
@@ -338,6 +347,29 @@ def _entries(providers) -> dict:
     }
 
 
+def _per_token(entry) -> tuple | None:
+    """A ``pricing`` entry (``{input, output}``, USD per million tokens) as
+    ``(input, output)`` USD per token, or ``None`` when it isn't a valid one
+    (``validate`` rejects those first)."""
+    from .openrouter import is_number  # openrouter imports this module
+
+    if not isinstance(entry, dict) or set(entry) != set(PRICE_KEYS):
+        return None
+    values = [entry[k] for k in PRICE_KEYS]
+    if not all(is_number(v) and v >= 0 for v in values):
+        return None
+    return tuple(float(v) / PER_MILLION for v in values)
+
+
+def price_entry(pricing, model: str):
+    """The ``pricing`` entry for ``model`` (the name the server knows): its
+    own, else ``"*"``'s, else ``None``. A null entry counts as absent."""
+    if not isinstance(pricing, dict):
+        return None
+    entry = pricing.get(model)
+    return entry if entry is not None else pricing.get(ANY_MODEL)
+
+
 def known(providers=None) -> list[str]:
     """Every provider name a model id may use."""
     return sorted(set(BUILTIN) | {str(n) for n in _entries(providers)})
@@ -365,6 +397,7 @@ def resolve(model: str, providers=None, request_interval=None) -> Endpoint:
     if not isinstance(base_url, str) or not base_url:
         raise ProviderError(f"unknown provider '{name}' in model '{model}'")
     headers = settings.get("headers")
+    pricing = settings.get("pricing")
     concurrency = settings.get("concurrency")
     if not concurrency:
         concurrency = DEFAULT_CONCURRENCY if name in BUILTIN else None
@@ -384,6 +417,8 @@ def resolve(model: str, providers=None, request_interval=None) -> Endpoint:
         request_interval=interval or 0,
         check_models=settings.get("check_models", True) is not False,
         any_model=bool(BUILTIN.get(name, {}).get("any_model")),
+        price=_per_token(price_entry(pricing, rest)),
+        has_pricing=isinstance(pricing, dict),
         start=settings.get("start"),
         pull=settings.get("pull"),
     )

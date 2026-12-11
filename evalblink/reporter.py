@@ -15,7 +15,7 @@ from rich.cells import cell_len
 from rich.console import Console
 from rich.table import Table
 
-from . import analysis
+from . import analysis, providers
 from .compare import CHANGED_TRANSITIONS
 from .openrouter import is_number
 from .schemas import (
@@ -643,11 +643,26 @@ def render_estimate(est, console: Console | None = None) -> None:
         " model's output limit); prompt tokens ≈ chars/4.",
         style="dim",
     )
+    if est.get("priced_local_models"):
+        console.print(
+            "Priced from providers.<name>.pricing (USD per million tokens):"
+            f" {', '.join(est['priced_local_models'])}.",
+            style="dim",
+            soft_wrap=True,
+        )
     if est.get("local_models"):
         console.print(
             f"Local and self-hosted models count $0 here (no OpenRouter price):"
             f" {', '.join(est['local_models'])}.",
             style="dim",
+            soft_wrap=True,
+        )
+    unpriced_local = [m for m in unpriced if providers.is_local(m)]
+    if unpriced_local:
+        console.print(
+            f"Price {', '.join(unpriced_local)} under providers.<name>.pricing"
+            ' (by model name, or a "*" entry for every model).',
+            style="yellow",
             soft_wrap=True,
         )
 

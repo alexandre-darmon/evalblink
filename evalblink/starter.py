@@ -557,6 +557,8 @@ def _connection(s: Starter) -> str:
         f"    base_url: {_scalar(url)}{url_note}\n"
         f"    api_key_env: {GATEWAY_KEY_ENV}\n"
         "    # request_interval: 3   # seconds between two requests to the gateway\n"
+        "    # pricing:   # USD per million tokens, for cost estimates and run costs\n"
+        '    #   "*": {input: 1.00, output: 4.00}   # every model not listed by name\n'
         f"\n# Models as the gateway names them, written {GATEWAY}:<model>.\n"
         f"{models}\n"
     )
