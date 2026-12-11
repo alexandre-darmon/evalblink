@@ -195,18 +195,36 @@ def _locate(lines):
     return last + 1, indent, offset
 
 
-def header(run_id, model, base) -> list:
-    """The comment that heads the variants (before the indentation)."""
-    return [
-        (
-            f"Prompt variants written by evalblink advanced-reco from run {run_id}"
-            f" with {model}, base prompt '{base}'."
-        ),
+# Opens the header comment: `run`'s `advanced_reco.auto` writes no variants of
+# a file that holds it (:func:`is_generated`), so runs never chain new files.
+MARK = "Prompt variants written by evalblink advanced-reco"
+_MARK_LINE = re.compile(r"^[ \t]*#[ \t]*" + re.escape(MARK), re.MULTILINE)
+
+
+def is_generated(text) -> bool:
+    """Whether ``text`` (a benchmark's YAML) was written by ``--variants``:
+    one of its comment lines starts with :data:`MARK`."""
+    return bool(_MARK_LINE.search(text))
+
+
+def header(run_id, model, base, auto=False) -> list:
+    """The comment that heads the variants (before the indentation). With
+    ``auto`` (the config asks ``run`` for variants), a line saying that
+    running this file writes none."""
+    lines = [
+        f"{MARK} from run {run_id} with {model}, base prompt '{base}'.",
         (
             "⚠ They were written from the failures of these same test cases: a gain"
             " here may not carry over. Confirm it on new inputs before shipping."
         ),
     ]
+    if auto:
+        lines.append(
+            "advanced_reco.auto writes no variants of this file when it runs"
+            " (this comment marks it): to vary it again, run"
+            " `evalblink advanced-reco <this file> --variants N`."
+        )
+    return lines
 
 
 def entry_comments(entry) -> list:

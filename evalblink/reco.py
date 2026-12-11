@@ -593,20 +593,28 @@ def strategies(n) -> list:
 def pick_base(record, prompt_order, scope=None) -> str | None:
     """The prompt with the best fail-safe pass rate of the run (every model's
     cases pooled; unscored cases count as failures), among ``scope`` when
-    given; ties go to the first in ``prompt_order`` (the config's order)."""
+    given; ties go to the first in ``prompt_order`` (the config's order). A
+    prompt with no scored case (every case a pipeline error) comes last: there
+    is nothing to work from."""
     totals: dict = {}
     for combo in record["results"]:
         pid = combo["prompt_id"]
         if scope is not None and pid not in scope:
             continue
-        passed, total = totals.get(pid, (0, 0))
-        totals[pid] = (passed + combo.get("success", 0), total + combo["total"])
+        passed, total, scored = totals.get(pid, (0, 0, 0))
+        totals[pid] = (
+            passed + combo.get("success", 0),
+            total + combo["total"],
+            scored
+            + sum(tc.get("match_score") is not None for tc in combo["test_cases"]),
+        )
     if not totals:
         return None
     order = {pid: i for i, pid in enumerate(prompt_order)}
     ranked = sorted(
         totals,
         key=lambda pid: (
+            not totals[pid][2],
             -(totals[pid][0] / totals[pid][1] if totals[pid][1] else 0.0),
             order.get(pid, len(order)),
         ),
@@ -765,22 +773,25 @@ def parse_variants(text, wanted) -> dict:
                 "system": system if system and system.strip() else None,
             }
         )
-    patterns = data.get("patterns")
-    if patterns is None:
-        patterns = []
-    if not isinstance(patterns, list) or not all(
-        isinstance(p, dict)
-        and isinstance(p.get("pattern"), str)
-        and isinstance(p.get("cases", []), list)
-        for p in patterns
-    ):
-        raise RecoError(
-            "the advisor's 'patterns' is not a list of {pattern, cases} objects"
-        )
-    patterns = [
-        {"pattern": p["pattern"].strip(), "cases": [str(c) for c in p.get("cases", [])]}
-        for p in patterns
-    ]
+    # Informational only: a malformed pattern is dropped, never the variants.
+    patterns = []
+    raw = data.get("patterns")
+    for p in raw if isinstance(raw, list) else []:
+        if isinstance(p, str):
+            p = {"pattern": p}
+        if not isinstance(p, dict) or not isinstance(p.get("pattern"), str):
+            continue
+        if not p["pattern"].strip():
+            continue
+        cases = p.get("cases")
+        if isinstance(cases, (str, int)) and not isinstance(cases, bool):
+            cases = [cases]
+        cases = [
+            str(c)
+            for c in (cases if isinstance(cases, list) else [])
+            if isinstance(c, (str, int)) and not isinstance(c, bool)
+        ]
+        patterns.append({"pattern": p["pattern"].strip(), "cases": cases})
     return {"patterns": patterns, "variants": variants}
 
 

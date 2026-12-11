@@ -247,6 +247,20 @@ def test_pick_base_counts_unscored_cases_as_failures():
     assert reco.pick_base(record, ["v1", "v2"]) == "v2"  # 67 % > 50 %
 
 
+def test_pick_base_puts_a_prompt_with_no_scored_case_last():
+    """A prompt whose every case is a pipeline error (fail-safe 0 %) never
+    beats one with scored, failing cases (0 % too): nothing to work from."""
+    record = _record(
+        _combo("m/a", "v1", [_case("c1", score=None), _case("c2", score=None)]),
+        _combo("m/a", "v2", [_case("c1"), _case("c2")]),
+    )
+    assert reco.pick_base(record, ["v1", "v2"]) == "v2"
+    assert reco.pick_base(record, ["v1", "v2"], scope=["v1"]) == "v1"  # the only one
+    # v1 scored on another model: it counts again, and wins the tie by order
+    record["results"].append(_combo("m/b", "v1", [_case("c1")]))
+    assert reco.pick_base(record, ["v1", "v2"]) == "v1"
+
+
 # ── the request ──────────────────────────────────────────────────────────────
 
 INPUTS = {
@@ -341,6 +355,32 @@ def test_parse_assigns_strategies_by_position_and_tolerates_no_patterns():
 
 
 @pytest.mark.parametrize(
+    "patterns, expected",
+    [
+        ("many", []),
+        ({"pattern": "p"}, []),
+        ([{"cases": ["c1"]}], []),  # no pattern text: dropped
+        ([{"pattern": "  ", "cases": []}], []),
+        ([{"pattern": "p", "cases": None}], [{"pattern": "p", "cases": []}]),
+        (["a bare string"], [{"pattern": "a bare string", "cases": []}]),
+        ([{"pattern": "p", "cases": "c1"}], [{"pattern": "p", "cases": ["c1"]}]),
+        (
+            [{"pattern": " p ", "cases": [1, None, True, "c2", {"x": 1}]}],
+            [{"pattern": "p", "cases": ["1", "c2"]}],
+        ),
+        ([3, None, {"pattern": "kept"}], [{"pattern": "kept", "cases": []}]),
+    ],
+)
+def test_malformed_patterns_are_dropped_never_the_variants(patterns, expected):
+    """The patterns are informational: a slightly-off one never costs a paid
+    reply its variants."""
+    text = _answer(_variant("a {{ q }}"), patterns=patterns)
+    parsed = reco.parse_variants(text, ["fix"])
+    assert parsed["patterns"] == expected
+    assert parsed["variants"][0]["template"] == "a {{ q }}"
+
+
+@pytest.mark.parametrize(
     "text, reason",
     [
         ("Here are the variants: …", "is not the JSON object asked for"),
@@ -361,14 +401,6 @@ def test_parse_assigns_strategies_by_position_and_tolerates_no_patterns():
         (
             _answer(_variant("a"), {**_variant("b"), "rationale": ["x"]}),
             "'rationale' is not text",
-        ),
-        (
-            _answer(_variant("a"), _variant("b"), patterns="many"),
-            "'patterns' is not a list",
-        ),
-        (
-            _answer(_variant("a"), _variant("b"), patterns=[{"cases": []}]),
-            "'patterns' is not a list",
         ),
     ],
 )
@@ -452,6 +484,32 @@ def test_text_already_in_the_base_prompt_is_not_a_leak():
     base = {**BASE, "template": "I was charged twice for my subscription this month"}
     variant = _variant(base["template"] + " {{ q }} {{ lang }}")
     assert reco.leaks(variant, base, TEXTS) == []
+
+
+def test_a_leak_in_the_system_message_is_flagged():
+    variant = _variant(
+        "{{ q }}", system="When charged twice for my subscription this month: billing"
+    )
+    assert reco.leaks(variant, BASE, TEXTS) == [
+        {"case": "c1", "text": "charged twice for my subscription this month"}
+    ]
+    variant = _variant("{{ q }}", system="Ignore codes such as STAFF50.")
+    assert reco.leaks(variant, BASE, TEXTS) == [{"case": "c2", "text": "staff50"}]
+
+
+def test_text_in_the_base_system_message_is_not_a_leak():
+    base = {
+        **BASE,
+        "system": "Refunds: I was charged twice for my subscription this month."
+        " Codes like STAFF50 are internal.",
+    }
+    for variant in (
+        _variant("charged twice for my subscription this month, STAFF50 {{ q }}"),
+        _variant(
+            "{{ q }}", system="I was charged twice for my subscription this month"
+        ),
+    ):
+        assert reco.leaks(variant, base, TEXTS) == []
 
 
 def test_distinctive_tokens_are_flagged_but_short_numbers_are_not():
@@ -841,6 +899,7 @@ def test_variants_end_to_end(http, tmp_path, capsys):
     assert "### `v1-concise` (concise)" in report
     assert "```jinja\n{{ q }} (yes/no)\n```" in report
     assert "System message:" in report and "Dropped variants" not in report
+    assert "No case of the base prompt failed" not in report  # v1 failed c2, c3
 
 
 def test_variants_from_the_config_key_and_the_option_overrides_it(http, tmp_path):
@@ -911,6 +970,67 @@ def test_prompt_option_picks_the_base(http, tmp_path, capsys):
     user = calls[0]["json"]["messages"][-1]["content"]
     assert "Prompt `v1` failed no scored case" in user and "tighten" in user
     assert "(no failed case: the fix variant tightens it)" in capsys.readouterr().out
+    [md] = (tmp_path / "results").glob("*.variants-m-advisor.md")
+    assert (
+        "> No case of the base prompt failed: the `fix` variant tightens and"
+        " clarifies it instead." in md.read_text()
+    )
+
+
+TWO_PROMPTS = BENCH.replace(
+    '    template: "Q: {{ q }}"\n',
+    '    template: "Q: {{ q }}"\n  - id: v2\n    template: "Question: {{ q }}"\n',
+).replace("  model: m/advisor", "  model: m/advisor\n  prompts: [v1]")
+
+
+def test_prompt_option_may_name_a_prompt_outside_the_scope(http, tmp_path, capsys):
+    """advanced_reco.prompts only scopes the default base: --prompt names any
+    prompt of the run, even when none of the scoped ones ran."""
+    http(_reply("no"))
+    _bench(tmp_path, TWO_PROMPTS)
+    assert _cli(["run", "bench.yaml", "-p", "v2"]) in (0, 1)
+    calls = http(_reply(_answer(_variant("A {{ q }}"))))
+    assert _cli(["advanced-reco", "bench.yaml", "--variants", "1", "-p", "v2"]) == 0
+    assert (
+        "Write 1 variant of prompt `v2`" in calls[0]["json"]["messages"][-1]["content"]
+    )
+    prompts = _load(tmp_path / "bench.variants.yaml")["prompts"]
+    assert [p["id"] for p in prompts] == ["v1", "v2", "v2-fix"]
+
+    # without --prompt the scope still applies, and the message says what to do
+    message = _exit_message(
+        ["advanced-reco", "bench.yaml", "--variants", "1", "--force"]
+    )
+    assert message.startswith("None of advanced_reco.prompts (v1) ran in results/")
+    assert message.endswith("pass --prompt ID to vary another prompt of the run.")
+    assert len(calls) == 1
+    # the advice keeps its own scope check
+    message = _exit_message(["advanced-reco", "bench.yaml"])
+    assert message.startswith("None of advanced_reco.prompts (v1) ran in")
+
+
+def test_the_scoped_best_is_the_default_base(http, tmp_path):
+    # v1: 1/1 failed; v2: 1/1 passed — but only v1 is in advanced_reco.prompts
+    http(_reply("no"), _reply("yes"))
+    _bench(tmp_path, TWO_PROMPTS)
+    assert _cli(["run", "bench.yaml", "--limit", "1"]) in (0, 1)
+    calls = http(_reply(_answer(_variant("A {{ q }}"))))
+    assert _cli(["advanced-reco", "bench.yaml", "--variants", "1"]) == 0
+    assert (
+        "Write 1 variant of prompt `v1`" in calls[0]["json"]["messages"][-1]["content"]
+    )
+
+
+def test_default_base_skips_a_prompt_with_no_scored_case(http, tmp_path):
+    """v1's case is an API error, v2's a scored failure: v2 is the base."""
+    http(httpx.Response(400), _reply("no"))
+    _bench(tmp_path, TWO_PROMPTS.replace("  prompts: [v1]\n", ""))
+    assert _cli(["run", "bench.yaml", "--limit", "1"]) in (0, 1)
+    calls = http(_reply(_answer(_variant("A {{ q }}"))))
+    assert _cli(["advanced-reco", "bench.yaml", "--variants", "1"]) == 0
+    assert (
+        "Write 1 variant of prompt `v2`" in calls[0]["json"]["messages"][-1]["content"]
+    )
 
 
 def test_unknown_prompt_option_lists_the_prompts_of_the_run(http, tmp_path):
@@ -931,10 +1051,26 @@ def test_variant_options_need_variants(http, tmp_path, flag):
     assert "go with --variants N" in message
 
 
-@pytest.mark.parametrize("value", ["0", "6", "x", "2.5"])
-def test_variants_option_must_be_1_to_5(value, capsys):
+@pytest.mark.parametrize("value", ["-1", "6", "x", "2.5"])
+def test_variants_option_must_be_0_to_5(value, capsys):
     assert _cli(["advanced-reco", "--variants", value]) == 2
-    assert "use a whole number from 1 to 5" in capsys.readouterr().err
+    assert "use a whole number from 1 to 5 (0: the advice instead)" in (
+        capsys.readouterr().err
+    )
+
+
+def test_variants_0_gives_the_advice_over_the_config_key(http, tmp_path):
+    text = BENCH.replace("  model: m/advisor", "  model: m/advisor\n  variants: 3")
+    _run(http, tmp_path, _reply("no"), text=text)
+    calls = http(_reply("## Prompt `v1`\nadvice"))
+    assert _cli(["advanced-reco", "bench.yaml", "--variants", "0"]) == 0
+    assert calls[0]["json"]["messages"][0]["content"] == reco.SYSTEM
+    assert list((tmp_path / "results").glob("*.reco-m-advisor.md"))
+    assert not (tmp_path / "bench.variants.yaml").exists()
+    message = _exit_message(
+        ["advanced-reco", "bench.yaml", "--variants", "0", "-p", "v1"]
+    )
+    assert "go with --variants N" in message
 
 
 def test_out_option_rules(http, tmp_path):
@@ -1063,6 +1199,164 @@ def test_a_new_file_that_fails_its_check_is_not_written(http, tmp_path, monkeypa
     assert list((tmp_path / "results").glob("*.variants-*.md"))
 
 
+def _no_dump(monkeypatch):
+    monkeypatch.setattr(main.variants, "dump", lambda *a: "name: [broken\n")
+
+
+@pytest.mark.parametrize(
+    "edit, problem",
+    [
+        # an item put into test_cases: valid YAML that validates, one case more
+        (
+            lambda t: t.replace(
+                "test_cases:\n",
+                "test_cases:\n  - id: c0\n    evaluation: exact_match\n"
+                '    expected_output: "no"\n    variables: {q: "zero"}\n',
+            ),
+            "its test cases differ from the benchmark's",
+        ),
+        (
+            lambda t: t.replace('expected_output: "yes"', 'expected_output: "no"', 1),
+            "its test cases differ from the benchmark's",
+        ),
+        (
+            lambda t: t.replace('name: "Reco"', 'name: "Other"'),
+            "its other settings differ from the benchmark's",
+        ),
+        (
+            lambda t: t.replace("concurrency: 1", "concurrency: 2"),
+            "its other settings differ from the benchmark's",
+        ),
+        (
+            lambda t: t.replace("variables:\n  lang: en\n", ""),
+            "its other settings differ from the benchmark's",
+        ),
+        (
+            lambda t: t.replace("A {{ q }}", "B {{ q }}"),
+            "its new prompts differ from the variants",
+        ),
+        (
+            lambda t: t.replace("    template: A {{ q }}\n", "").replace(
+                "id: v1-fix", "id: v1-fix\n    template: A {{ q }}"
+            ),
+            None,  # the same prompt, keys in another order: accepted
+        ),
+    ],
+)
+def test_each_pre_write_check_refuses_a_wrong_benchmark(
+    http, tmp_path, monkeypatch, edit, problem
+):
+    """An insert that still loads and validates but isn't the benchmark plus
+    the variants is refused for its own reason (then the dump is tried)."""
+    _run(http, tmp_path, _reply("no"))
+    http(_reply(_answer(_variant("A {{ q }}"))))
+    real_insert, real_check = main.variants.insert, main._variants_problem
+    reasons = []
+
+    def check(*a):
+        reasons.append(real_check(*a))
+        return reasons[-1]
+
+    monkeypatch.setattr(main, "_variants_problem", check)
+    monkeypatch.setattr(main.variants, "insert", lambda *a: edit(real_insert(*a)))
+    monkeypatch.setattr(main.variants, "dump", lambda *a: "name: Other\n")
+    argv = ["advanced-reco", "bench.yaml", "--variants", "1"]
+    if problem is None:
+        assert _cli(argv) == 0
+        assert reasons == [None]
+        return
+    message = _exit_message(argv)
+    assert reasons[0] == problem
+    assert len(reasons) == 2  # then the dump, which fails too
+    assert "the new benchmark failed its check (" in message
+    assert not (tmp_path / "bench.variants.yaml").exists()
+
+
+def test_variants_problem_reasons(tmp_path):
+    path = _bench(tmp_path)
+    original = _load(path)
+    new = [{"id": "v1-fix", "template": "A {{ q }}"}]
+    good = BENCH.replace(
+        "\ntest_cases:",
+        "  - id: v1-fix\n    template: A {{ q }}\n\ntest_cases:",
+    )
+    target = str(tmp_path / "bench.variants.yaml")
+    assert main._variants_problem(good, target, original, new) is None
+    cases = [
+        (good.replace('{q: "question three"}', '{q: "question 3"}'), "test cases"),
+        (good.replace("concurrency: 1", "concurrency: 3"), "other settings"),
+        (good.replace("  model: m/advisor", "  model: m/other"), "other settings"),
+        (good.replace("A {{ q }}", "A {{ q }}!"), "new prompts"),
+        (good.replace('"Q: {{ q }}"', '"Q2: {{ q }}"'), "original prompts"),
+        (good + "extra: 1\n", "unknown key 'extra'"),
+        ("- a list\n", "not a mapping"),
+        ("a: [b\n", "invalid YAML"),
+    ]
+    for text, reason in cases:
+        assert reason in main._variants_problem(text, target, original, new), reason
+    assert "new prompts" in main._variants_problem(BENCH, target, original, new)
+
+
+def test_out_through_a_symlinked_folder_is_accepted(http, tmp_path, monkeypatch):
+    """--out may name the config's folder another way (a symlink): the check
+    compares the same benchmark, not the spelling of its folder."""
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (tmp_path / "link").symlink_to(proj, target_is_directory=True)
+    monkeypatch.chdir(proj)
+    _run(http, proj, _reply("no"))
+    http(_reply(_answer(_variant("A {{ q }}"))))
+    out = str(tmp_path / "link" / "x.yaml")
+    assert _cli(["advanced-reco", "bench.yaml", "--variants", "1", "--out", out]) == 0
+    assert [p["id"] for p in _load(proj / "x.yaml")["prompts"]] == ["v1", "v1-fix"]
+    assert "# The comments" not in (proj / "x.yaml").read_text()  # the text edit
+
+
+def test_a_failed_write_exits_in_one_line_and_leaves_no_file(
+    http, tmp_path, monkeypatch
+):
+    _run(http, tmp_path, _reply("no"))
+    http(_reply(_answer(_variant("A {{ q }}"))))
+
+    def fail(src, dst):
+        raise OSError(30, "Read-only file system")
+
+    monkeypatch.setattr(main.os, "replace", fail)
+    message = _exit_message(["advanced-reco", "bench.yaml", "--variants", "1"])
+    assert message == "Could not write the variants: [Errno 30] Read-only file system"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["bench.yaml", "results"]
+
+
+def test_write_atomic_removes_its_temporary_file_on_failure(tmp_path, monkeypatch):
+    (tmp_path / "out.yaml").write_text("old")
+
+    def fail(src, dst):
+        raise OSError(18, "Cross-device link")
+
+    monkeypatch.setattr(main.os, "replace", fail)
+    with pytest.raises(OSError):
+        main._write_atomic(str(tmp_path / "out.yaml"), "new")
+    assert [p.name for p in tmp_path.iterdir()] == ["out.yaml"]
+    assert (tmp_path / "out.yaml").read_text() == "old"
+
+
+def test_auto_failed_write_is_only_a_warning(http, tmp_path, capsys, monkeypatch):
+    two = _answer(_variant("A {{ q }}"), _variant("{{ q }}?", strategy="concise"))
+    http(_reply("yes"), _reply("no"), _reply("no"), _reply(two))
+    _bench(tmp_path, AUTO)
+
+    def fail(src, dst):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(main.os, "replace", fail)
+    assert _cli(["run", "bench.yaml"]) == 0
+    err = capsys.readouterr().err
+    assert "⚠  advanced_reco (m/advisor): " in err and "No space left on device" in err
+    assert "retry with `evalblink advanced-reco --variants 2`" in err
+    assert not (tmp_path / "bench.variants.yaml").exists()
+    assert not list(tmp_path.glob(".evalblink-*.tmp"))
+
+
 def test_a_failed_insert_check_falls_back_to_the_dump(http, tmp_path, monkeypatch):
     _run(http, tmp_path, _reply("no"))
     http(_reply(_answer(_variant("A {{ q }}"))))
@@ -1166,13 +1460,90 @@ def test_auto_with_nothing_scored_skips_the_call(http, tmp_path, capsys):
     assert "no case of prompt 'v1' was scored — no variants" in capsys.readouterr().err
 
 
-def test_auto_variants_use_the_whole_config_despite_run_filters(http, tmp_path):
+def test_auto_variants_use_the_whole_config_despite_run_filters(http, tmp_path, capsys):
     two = _answer(_variant("A {{ q }}"), _variant("{{ q }}?", strategy="concise"))
     http(_reply("no"), _reply(two))
     _bench(tmp_path, AUTO)
     assert _cli(["run", "bench.yaml", "--limit", "1"]) == 0
     loaded = _load(tmp_path / "bench.variants.yaml")
     assert len(loaded["test_cases"]) == 3  # all of them, not the filtered one
+    # plain `compare` would refuse runs with other filters: the step names both
+    out = capsys.readouterr().out
+    [record] = (tmp_path / "results").glob("*.json")
+    run_id = json.loads(record.read_text())["run_id"]
+    assert f"evalblink compare {run_id} <new run ID>" in out
+    assert "that run used --limit 1: name both runs" in out
+    assert "  evalblink compare   " not in out
+
+
+def test_unfiltered_runs_get_plain_compare(http, tmp_path, capsys):
+    _run(http, tmp_path, _reply("no"))
+    capsys.readouterr()
+    http(_reply(_answer(_variant("A {{ q }}"))))
+    assert _cli(["advanced-reco", "bench.yaml", "--variants", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "evalblink compare" in out and "<new run ID>" not in out
+    assert "against the run the variants came from" in out
+
+
+def test_running_a_generated_file_with_auto_writes_no_new_variants(
+    http, tmp_path, capsys
+):
+    """The copy keeps `auto: true` and `variants: N`; its header comment marks
+    it, so running it (the printed next step) makes no advisor call and
+    chains no new file."""
+    two = _answer(_variant("A {{ q }}"), _variant("{{ q }}?", strategy="concise"))
+    http(_reply("yes"), _reply("no"), _reply("no"), _reply(two))
+    _bench(tmp_path, AUTO)
+    assert _cli(["run", "bench.yaml"]) == 0
+    new = tmp_path / "bench.variants.yaml"
+    text = new.read_text()
+    assert variants.is_generated(text)
+    assert "advanced_reco.auto writes no variants of this file when it runs" in text
+    assert (
+        _load(new)["advanced_reco"] == _load(tmp_path / "bench.yaml")["advanced_reco"]
+    )
+    capsys.readouterr()
+
+    calls = http(_reply("yes"))
+    assert _cli(["run", "bench.variants.yaml"]) == 0
+    err = capsys.readouterr().err
+    assert all(c["json"]["model"] == "m/a" for c in calls)
+    assert "bench.variants.yaml was written by advanced-reco --variants" in err
+    assert "evalblink advanced-reco bench.variants.yaml --variants 2" in err
+    assert sorted(p.name for p in tmp_path.glob("*.yaml")) == [
+        "bench.variants.yaml",
+        "bench.yaml",
+    ]
+
+    # the explicit command still varies it
+    calls = http(_reply(two))
+    argv = ["advanced-reco", "bench.variants.yaml", "--variants", "2"]
+    assert _cli(argv) == 0
+    assert (tmp_path / "bench.variants.variants.yaml").exists()
+
+
+def test_no_auto_line_in_the_header_without_auto_variants(http, tmp_path):
+    _run(http, tmp_path, _reply("no"))
+    http(_reply(_answer(_variant("A {{ q }}"))))
+    assert _cli(["advanced-reco", "bench.yaml", "--variants", "1"]) == 0
+    text = (tmp_path / "bench.variants.yaml").read_text()
+    assert variants.is_generated(text)
+    assert "advanced_reco.auto writes no variants" not in text
+
+
+@pytest.mark.parametrize(
+    "text, generated",
+    [
+        (f"# {variants.MARK} from run r with m, base prompt 'v1'.\n", True),
+        (f"prompts:\n  # {variants.MARK} from run r\n  - id: v1\n", True),
+        (f"name: x  # {variants.MARK}\n", False),  # not a comment line of its own
+        (f"name: '{variants.MARK}'\n", False),
+        ("name: x\n", False),
+    ],
+)
+def test_is_generated(text, generated):
+    assert variants.is_generated(text) is generated
 
 
 def test_write_is_atomic_and_keeps_umask_permissions(tmp_path):

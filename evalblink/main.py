@@ -907,11 +907,12 @@ def _variants(
         settings["max_failures"],
         settings["instructions"],
     )
-    # Read the benchmark before paying for the call.
+    # Read the benchmark before paying for the call. Loaded as if it were the
+    # new file: `_base_dir` is then the same however --out spells the folder.
     with open(config_path, "rb") as f:
         raw = f.read()
     try:
-        original = _config_from_text(raw, config_path)
+        original = _config_from_text(raw, out_path)
         raw_data = yaml.safe_load(raw)
     except (ValueError, yaml.YAMLError) as exc:
         raise reco.RecoError(f"cannot read {config_path}: {exc}") from None
@@ -977,7 +978,9 @@ def _variants(
         raise reco.RecoError(f"no usable variant ({reasons}); see {md_path}")
 
     run_label = record.get("run_id") or record["timestamp"]
-    head = variants.header(run_label, model, base)
+    head = variants.header(
+        run_label, model, base, auto=settings["auto"] and bool(settings["variants"])
+    )
     candidates = []
     try:
         inserted = variants.insert(raw.decode("utf-8-sig"), kept, head)
@@ -1012,6 +1015,8 @@ def _variants(
         "preserved": preserved,
         "config": config_path,
         "result": result,
+        "run": run_label,
+        "filters": record.get("filters"),
     }
 
 
@@ -1044,10 +1049,18 @@ def _print_variants(console, summary) -> None:
     print(f"\nNew benchmark: {summary['out']}")
     print(f"Report: {summary['report']} ({reco.call_summary(summary['result'])})")
     path = _shell_path(summary["out"])
+    if summary.get("filters"):
+        # Plain `compare` pairs runs with the same filters only: name both.
+        compare_step = (
+            f"evalblink compare {_shell_path(str(summary['run']))} <new run ID>",
+            f"that run used {_fmt_filters(summary['filters'])}: name both runs",
+        )
+    else:
+        compare_step = ("evalblink compare", "against the run the variants came from")
     steps = [
         (f"evalblink run {path} --dry-run", "its cost"),
         (f"evalblink run {path}", "the original prompts' replies come from the cache"),
-        ("evalblink compare", "against the run the variants came from"),
+        compare_step,
     ]
     width = max(len(command) for command, _ in steps)
     print("\nNext:")
@@ -1061,12 +1074,22 @@ def _print_variants(console, summary) -> None:
     )
 
 
-def _variants_base(wanted, record, inputs, scope, path, source) -> str:
-    """The prompt to vary: ``--prompt`` (a prompt of the run), else the run's
-    best (:func:`reco.pick_base`, within ``advanced_reco.prompts``)."""
+def _variants_base(wanted, record, inputs, scope, scope_names, path, source) -> str:
+    """The prompt to vary: ``--prompt`` (any prompt of the run, even one
+    outside ``advanced_reco.prompts``), else the run's best
+    (:func:`reco.pick_base`, within ``scope``: ``advanced_reco.prompts`` that
+    ran, ``None`` for all; ``scope_names`` is the setting, for the message)."""
     ran = list(dict.fromkeys(c["prompt_id"] for c in record["results"]))
     if wanted is None:
-        return reco.pick_base(record, [p["id"] for p in inputs["prompts"]], scope)
+        if scope == []:
+            sys.exit(
+                f"None of advanced_reco.prompts ({', '.join(scope_names)}) ran in"
+                f" {path}: pass --prompt ID to vary another prompt of the run."
+            )
+        base = reco.pick_base(record, [p["id"] for p in inputs["prompts"]], scope)
+        if base not in {p["id"] for p in inputs["prompts"]}:
+            sys.exit(f"No template for prompt '{base}' of this run in {source}.")
+        return base
     if wanted not in ran:
         sys.exit(
             f"Prompt '{wanted}' did not run in {path}: pass one of {', '.join(ran)}."
@@ -1171,6 +1194,15 @@ def _ask_after_run(
                 style="dim",
             )
             return
+        if count and _generated(config_path):
+            console.print(
+                f"advanced_reco: {config_path} was written by advanced-reco"
+                " --variants — no new variants of it (run `evalblink advanced-reco"
+                f" {_shell_path(config_path)} --variants {count}` to vary it again).",
+                style="dim",
+                soft_wrap=True,
+            )
+            return
         if count:
             base = reco.pick_base(record, [p["id"] for p in inputs["prompts"]], scope)
             gathered = reco.gather(record, [base])
@@ -1234,6 +1266,17 @@ def _ask_after_run(
         return
     _cut_off(console, result, model, max_tokens, limit)
     print(f"Recommendations saved to {path} ({reco.call_summary(result)})")
+
+
+def _generated(config_path) -> bool:
+    """Whether the config is a benchmark ``--variants`` wrote (its header
+    comment): ``auto`` writes no variants of it, so runs never chain files."""
+    try:
+        with open(config_path, "rb") as f:
+            text = f.read().decode("utf-8-sig", errors="replace")
+    except OSError:
+        return False
+    return variants.is_generated(text)
 
 
 def _nothing_scored(gathered) -> bool:
@@ -1335,27 +1378,19 @@ def cmd_advanced_reco(args):
         inputs = reco.config_inputs(config)
         source = config_path
 
-    scope = _reco_scope(record, settings)
-    if scope == []:
-        sys.exit(
-            "None of advanced_reco.prompts"
-            f" ({', '.join(settings['prompts'])}) ran in {path}."
-        )
-    gathered = reco.gather(record, scope)
-    missing = reco.missing_prompts(gathered, inputs)
-    if missing:
-        sys.exit(
-            f"No template for prompt {', '.join(map(repr, missing))} of this run"
-            f" in {source}."
-        )
-    count = args.variants or settings["variants"]
+    # --variants 0: the advice, whatever advanced_reco.variants says.
+    count = settings["variants"] if args.variants is None else args.variants
     if not count and (args.prompt is not None or args.out is not None or args.force):
         sys.exit(
             "--prompt, --out and --force go with --variants N (or"
             " advanced_reco.variants)."
         )
+    scope = _reco_scope(record, settings)
     if count:
-        base = _variants_base(args.prompt, record, inputs, scope, path, source)
+        # --prompt names any prompt of the run: the scope only picks the best.
+        base = _variants_base(
+            args.prompt, record, inputs, scope, settings["prompts"], path, source
+        )
         gathered = reco.gather(record, [base])
         if _nothing_scored(gathered):
             sys.exit(
@@ -1390,6 +1425,18 @@ def cmd_advanced_reco(args):
         _print_variants(console, summary)
         sys.exit(0)
 
+    if scope == []:
+        sys.exit(
+            "None of advanced_reco.prompts"
+            f" ({', '.join(settings['prompts'])}) ran in {path}."
+        )
+    gathered = reco.gather(record, scope)
+    missing = reco.missing_prompts(gathered, inputs)
+    if missing:
+        sys.exit(
+            f"No template for prompt {', '.join(map(repr, missing))} of this run"
+            f" in {source}."
+        )
     errors = gathered["errors"]
     if not gathered["failures"]:
         if _nothing_scored(gathered):
@@ -1519,15 +1566,16 @@ def _positive_int(value) -> int:
 
 
 def _variants_count(value) -> int:
-    """An ``argparse`` type: a whole number of variants, 1 to ``MAX_VARIANTS``."""
+    """An ``argparse`` type: a whole number of variants, 1 to ``MAX_VARIANTS``,
+    or 0 for the advice instead (over ``advanced_reco.variants``)."""
     try:
         number = int(value)
     except ValueError:
-        number = 0
-    if not 1 <= number <= reco.MAX_VARIANTS:
+        number = -1
+    if not 0 <= number <= reco.MAX_VARIANTS:
         raise argparse.ArgumentTypeError(
             f"invalid value {value!r} — use a whole number from 1 to"
-            f" {reco.MAX_VARIANTS}"
+            f" {reco.MAX_VARIANTS} (0: the advice instead)"
         )
     return number
 
@@ -2383,7 +2431,7 @@ CONFIG KEYS (advanced_reco: block of the benchmark YAML)
   max_tokens    the advisor's output budget (default: 8192)
   prompts       only these prompt ids
   variants      1-5: write that many prompt variants as a new benchmark instead
-                of the advice (--variants replaces it)
+                of the advice (--variants replaces it; --variants 0: the advice)
 
 The advice is kept general: the test cases are a sample, and a prompt tuned to
 them would overfit. Pipeline errors (API, judge or scorer failures) are not
@@ -2609,13 +2657,15 @@ def build_parser():
         type=_variants_count,
         help=f"write N variants (1–{reco.MAX_VARIANTS}) of one prompt as a new"
         " benchmark instead of the advice: fix, concise, restructured, then"
-        " alternatives (default: advanced_reco.variants)",
+        " alternatives (default: advanced_reco.variants; 0: the advice even"
+        " when that is set)",
     )
     reco_p.add_argument(
         "-p",
         "--prompt",
         metavar="ID",
-        help="with --variants: the prompt to vary (default: the run's best)",
+        help="with --variants: the prompt to vary, any prompt of the run"
+        " (default: the run's best, within advanced_reco.prompts)",
     )
     reco_p.add_argument(
         "-o",
