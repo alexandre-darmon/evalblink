@@ -4,7 +4,7 @@ Vendor-neutral Python CLI to benchmark LLM prompts and models on your own data: 
 
 ```bash
 pipx install evalblink        # or: uv tool install evalblink
-evalblink init                # 3 questions (Enter = defaults) → a starter benchmark that runs as-is
+evalblink init                # a few questions (Enter = defaults) → a benchmark that runs as-is
 evalblink run benchmarks/my-benchmark.yaml
 ```
 
@@ -787,10 +787,12 @@ evalblink models --free --text     # text in, text-only out (drops audio/image g
 evalblink models --min-context 100k
 evalblink models --no-cache          # refetch instead of using the 24h catalog cache
 
-# Write a commented starter benchmark (3 questions; --yes for none)
+# Write a working starter benchmark: connection, models, checks, advisor (--yes for no questions)
 evalblink init
 evalblink init my-eval.yaml --yes
 evalblink init --csv                 # its test cases in a CSV next to it (my-benchmark.csv)
+evalblink init --yes --connection local --server ollama --models llama3.2 --checks contains,llm_judge --reco
+evalblink init --yes --connection gateway --models gpt-4o-mini --checks regex,json_schema --no-reco
 
 # Cache management
 evalblink cache stats
