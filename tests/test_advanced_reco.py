@@ -196,6 +196,7 @@ def test_valid_block_and_settings_defaults():
         "max_failures": reco.DEFAULT_MAX_FAILURES,
         "max_tokens": reco.DEFAULT_MAX_TOKENS,
         "prompts": ["v1"],
+        "variants": None,
     }
     assert reco.settings(config, "m/other")["model"] == "m/other"
     assert reco.advisor(config) is None  # auto is off

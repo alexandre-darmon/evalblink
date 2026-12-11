@@ -41,7 +41,7 @@ Ready-made configs, one per setup, in [`examples/`](https://github.com/alexandre
 | Latency | p50 / p95 per combo, and its change in `compare` |
 | Per-category breakdown | Tags, with automatic warnings |
 | Run comparison | `compare`, per-case transitions with `--detailed`, a CI regression gate |
-| Prompt advice | `advanced-reco`: a model of your choice reads the failed cases and proposes general prompt edits and a revised template |
+| Prompt advice | `advanced-reco`: a model of your choice reads the failed cases and proposes general prompt edits and a revised template; `--variants N` writes N rewrites of a prompt (one much more concise) into a new benchmark, ready to run on the same test cases |
 | CI | Exit codes, a quality gate, a GitHub Action |
 | Reports | Terminal, JSON, Markdown |
 | Cache | Every reply cached locally: a rerun is reproducible and makes no new paid call |
@@ -276,6 +276,7 @@ advanced_reco:                          # optional: prompt advice from failed ca
   max_failures: 30                      # default 30: failed cases sent at most
   max_tokens: 8192                      # default 8192: the advisor's output budget
   # prompts: [v1]                       # default: every prompt of the run
+  # variants: 3                         # write 3 prompt variants as a new benchmark instead (1-5)
 
 variables:                              # shared by every prompt; a test case's own variables win
   labels: "billing, bug, account, other"
@@ -596,6 +597,7 @@ advanced_reco:
   max_failures: 30              # default 30: failed cases sent at most, in turn from each model × prompt
   max_tokens: 8192              # default 8192: the advisor's answer budget; raise it if the answer is cut
   prompts: [v1]                 # default: every prompt of the run
+  # variants: 3                 # optional, 1-5: write prompt variants as a new benchmark (below)
 ```
 
 **2. Pick where the advisor runs.** It reads your test cases' inputs, so put it where your data may go:
@@ -619,6 +621,16 @@ evalblink compare                            # 5. is the gain beyond noise?
 ```
 
 With `auto: true`, step 2 happens at the end of every `run` that has a failed case: `run` checks the advisor before it starts, prints the path of the recommendations and their cost after the results, and `--dry-run` adds the advisor's worst-case cost to the estimate. A failed advisor call is only a warning: it never changes `run`'s exit code. Each run then pays for one more call, so keep `auto: false` in CI.
+
+**Prompt variants, ready to run.** `--variants N` (1 to 5) asks the advisor for N rewrites of one prompt instead of advice, and writes a new benchmark next to the config: the same file, comments and test cases untouched, with the variants added as new prompts.
+
+```bash
+evalblink advanced-reco bench.yaml --variants 3      # → bench.variants.yaml (+ results/<run>.variants-<advisor>.md)
+evalblink run bench.variants.yaml                    # the original prompt comes from the cache; each variant is scored
+evalblink compare                                    # the variants against the run they came from (a filtered run: name both)
+```
+
+The strategies come in this order: `fix` (minimal general edits for the failure patterns), `concise` (about half the length or less, for production cost; with 2 variants or more it is always one of them), `restructured` (role, rules, output format, definitions), then `alternative` approaches. The base prompt is the run's best (`--prompt ID` picks another); with no failed case, `fix` tightens it instead. No test case is added or changed. The advisor is told never to copy a test case into a prompt, and each variant is checked: one that drops a variable of the base or uses one no test case provides is dropped, and text it shares with a test case (6 words in a row, a code like `STAFF50`) is flagged as a possible leak. The variants were written from these same test cases' results, so a gain on them may not carry over: confirm it on new inputs before shipping, and remember that a difference "within noise" is not a gain. `advanced_reco.variants: 3` does the same without the flag (`--variants 0` then gives the advice), and after every run with `auto: true` (not of a generated file: running it never writes more variants).
 
 <details>
 <summary>What the advisor gets, and an example of what you get</summary>
@@ -780,6 +792,7 @@ evalblink report results/<run>.json
 evalblink advanced-reco                                  # the only YAML in benchmarks/, its latest run
 evalblink advanced-reco benchmarks/my.yaml --run <run>   # a run ID (prefix) or a results path
 evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b --no-cache   # another advisor, a fresh call
+evalblink advanced-reco benchmarks/my.yaml --variants 3 --prompt v1 --out benchmarks/my_v2.yaml --force   # 3 variants of v1 as a new benchmark
 
 # List past runs
 evalblink history
