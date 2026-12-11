@@ -22,6 +22,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 - [CI/CD integration](#cicd-integration)
 - [Limitations](#limitations)
 - [CLI details](#cli-details)
+  - [Keeping the machine awake](#keeping-the-machine-awake)
   - [Run filters](#run-filters)
 
 ## Configuration reference
@@ -37,6 +38,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 | `concurrency` | — | Max parallel API requests — a whole number from 1 to 100 (default: `5`) |
 | `request_interval` | — | Seconds between two requests to a server, from 0 to 3600 (default: `0`, no pause): with `concurrency: 1`, a pause after each reply. A provider's own `request_interval` replaces it for that server. See [Concurrency and retries](#concurrency-and-retries) |
 | `repeats` | — | Runs of every model × prompt × test case — a whole number from 1 to 100 (default: `1`). See [Statistics](#statistics-intervals-noise-and-repeats) |
+| `keep_awake` | — | `true` or `false` (default: `true`): keep the machine from idle-sleeping while `run` and `advanced-reco` call models; `false` does what `--no-keep-awake` does. See [Keeping the machine awake](#keeping-the-machine-awake) |
 | `inference.temperature` | — | Sampling temperature (default: `0` for reproducibility) |
 | `inference.max_tokens` | — | Max output tokens per call — a positive whole number such as `100`; `100.0` is rejected (default: `100`). Reasoning models need far more: see **Reasoning models** below |
 | `inference.top_p` | — | Nucleus sampling, 0–1, sent as is with each candidate call (not set by default) |
@@ -46,6 +48,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 | `evaluation.judge_model` | ✅ if `llm_judge` used | Model ID used as the judge (OpenRouter or `provider:model`) — must be a string whenever present. One judge per benchmark: a test case can't name its own |
 | `evaluation.judge_threshold` | — | Per-case pass threshold for `llm_judge`, 0–1 (default: `0.70`). The judge's 1–5 score becomes (score − 1) / 4 and the case passes when that is ≥ the threshold: `0.70` and `0.75` need a 4 or 5, `0.5` a 3 or more |
 | `evaluation.judge_max_tokens` | — | Output budget of each judge call — a positive whole number (default: `4096`; reasoning judges need thousands) |
+| `evaluation.json_match_case_sensitive` | — | `true` or `false` (default: `false`): `json_match` compares strings case-sensitively (`"EUR"` no longer matches `"eur"`); surrounding whitespace is still ignored. For every `json_match` case of the benchmark |
 | `evaluation.quality_threshold` | ✅ if `weighted_match` used | Per-case pass threshold for `weighted_match` — weighted score 0–1 |
 | `evaluation.variables` | ✅ if `weighted_match` used | One entry per dimension, `use_case`, `percent` and `order`: `name`, `weight`, and for `percent` an optional `tolerance` (default `0.20`). Weights are used as given, not rescaled: make them sum to 1 (see [Weighted match](#weighted-match)) |
 | `prompts[].id` | ✅ | Unique identifier used in reports |
@@ -250,7 +253,7 @@ test_cases:
         priority: {enum: [1, 2, 3]}
 ```
 
-- **`json_match`** compares the reply's JSON with `expected_output` (a mapping or a list). Objects match key by key, recursively, and keys the reply adds are ignored, so list only what matters. Arrays must have the same length and match element by element, in order. Strings ignore case and surrounding whitespace, like `exact_match`; numbers compare by value (`2` matches `2.0`), and `true` never matches `1`. The score is the share of expected values found (0.5 when one of two fields is right, shown on the progress line); the case passes only at 1.0.
+- **`json_match`** compares the reply's JSON with `expected_output` (a mapping or a list). Objects match key by key, recursively, and keys the reply adds are ignored, so list only what matters. Arrays must have the same length and match element by element, in order. Strings ignore case and surrounding whitespace, like `exact_match` — with `evaluation.json_match_case_sensitive: true` they must match case too (only surrounding whitespace is ignored), for every `json_match` case of the benchmark; keys always match exactly. Numbers compare by value (`2` matches `2.0`), and `true` never matches `1`. The score is the share of expected values found (0.5 when one of two fields is right, shown on the progress line); the case passes only at 1.0.
 - **`json_schema`** validates the reply's JSON against a [JSON Schema](https://json-schema.org/) (draft 2020-12 unless the schema's `$schema` says otherwise), with `jsonschema`. It passes or fails; the first violation (`priority: 4 is not one of [1, 2, 3]`) is kept in the case's `reasoning` field in the JSON record. `validate` rejects a schema that isn't valid.
 
 In a CSV file, `expected_output` holds the JSON as text.
@@ -684,7 +687,7 @@ results/
 
 A second run of the same benchmark within the same second gets a `-2` (`-3`, …) suffix instead of overwriting the first.
 
-Filenames are `YYYY-MM-DD_HHMMSS_<slug>`, where the slug is the benchmark `name` lowercased with each run of non-alphanumeric characters turned into `-`, capped at 60 characters, and `benchmark` when nothing is left (e.g. a name with no ASCII letters or digits) — so any valid name gives a writable path. The Markdown report's header lists only the settings that applied to the run: the judge model and **Judge threshold** when a case was judged (`evaluation.judge_threshold`, else the default 0.7), the `weighted_match` **Per-case threshold** when such a case ran, and the **CI gate** (`quality_threshold`, with the `gate` it is restricted to) or `CI gate: none`. Its **Quality by tag** table appears only when some case has tags. In the Markdown report's per-case tables, a pipeline-error case shows its status in the Score column (`API error`, `judge API error`, `judge error`, `scorer error` or `internal error`) instead of a number, and `—` in the Match column, since it was not scored (the JSON keeps `match_result: false`). Lone UTF-16 surrogates (for example a `"\ud800"` escape in the YAML or in model output) are replaced with `?` in requests, terminal output and the Markdown report. The JSON includes schema versioning so `evalblink compare` handles old files gracefully — it never hard-blocks on a version mismatch. Version 2 adds, per case, `latency_s` (and `sample` with `repeats`) and, per combo, `score_ci`, `latency_p50_s` / `latency_p95_s` / `latency_mean_s`, `repeats` and `flaky`; a version 1 record reads with no latency, and its intervals are recomputed from its cases. The record also carries `judge_threshold`, the judge pass mark in force (`null` when no case was judged), and the CI gate under `insights` (`quality_threshold` and `gate`). Regenerate the Markdown report at any time (it is the one the run wrote, CI gate included):
+Filenames are `YYYY-MM-DD_HHMMSS_<slug>`, where the slug is the benchmark `name` lowercased with each run of non-alphanumeric characters turned into `-`, capped at 60 characters, and `benchmark` when nothing is left (e.g. a name with no ASCII letters or digits) — so any valid name gives a writable path. The Markdown report's header lists only the settings that applied to the run: the judge model and **Judge threshold** when a case was judged (`evaluation.judge_threshold`, else the default 0.7), the `weighted_match` **Per-case threshold** when such a case ran, **json_match strings** (`case-insensitive`, or `case-sensitive` with `evaluation.json_match_case_sensitive: true`) when a `json_match` case ran, and the **CI gate** (`quality_threshold`, with the `gate` it is restricted to) or `CI gate: none`. Its **Quality by tag** table appears only when some case has tags. In the Markdown report's per-case tables, a pipeline-error case shows its status in the Score column (`API error`, `judge API error`, `judge error`, `scorer error` or `internal error`) instead of a number, and `—` in the Match column, since it was not scored (the JSON keeps `match_result: false`). Lone UTF-16 surrogates (for example a `"\ud800"` escape in the YAML or in model output) are replaced with `?` in requests, terminal output and the Markdown report. The JSON includes schema versioning so `evalblink compare` handles old files gracefully — it never hard-blocks on a version mismatch. Version 2 adds, per case, `latency_s` (and `sample` with `repeats`) and, per combo, `score_ci`, `latency_p50_s` / `latency_p95_s` / `latency_mean_s`, `repeats` and `flaky`; a version 1 record reads with no latency, and its intervals are recomputed from its cases. The record also carries `judge_threshold`, the judge pass mark in force (`null` when no case was judged), `json_match_case_sensitive` (`true` / `false`, `null` when no case used `json_match`; `advanced-reco` tells the advisor how strings were compared), and the CI gate under `insights` (`quality_threshold` and `gate`). Regenerate the Markdown report at any time (it is the one the run wrote, CI gate included):
 
 ```bash
 evalblink report results/2026-06-10_143205_customer-support-classification.json
@@ -939,6 +942,21 @@ What evalblink doesn't do today (some of it is on the [roadmap](https://github.c
   The next steps it prints depend on the connection: OpenRouter, the `.env` line or the `export` command (`$env:` on Windows) for `OPENROUTER_API_KEY` unless it is already set; a local server, how to start it if it doesn't answer, how to pull a model it doesn't list (or, without a pull command, that it doesn't serve it), or that there is nothing to set up; a gateway, the same for `GATEWAY_API_KEY` (and `GATEWAY_URL` when you left it for later, or each `${VAR}` of the URL you gave) unless they are set. The commands it prints quote a path with spaces. It never prints a variable's value. When it suggests a `.env` file inside a git work tree that doesn't ignore it, it says to add `.env` to `.gitignore`. Several connections in one benchmark are out of `init`'s scope: see [`examples/mixed.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/mixed.yaml).
 
   Every question has an option, for scripts and CI: `--connection`, `--server`, `--url`, `--models` (local and gateway: the names without their prefix), `--checks` and `--reco` / `--no-reco` (`--server` alone means a local server, `--url` alone a gateway; with another `--connection` they are refused, and a malformed `--models` exits with a one-line error); `init --yes` asks nothing and takes the options given, else the defaults (OpenRouter, the default model, `exact_match`, no advisor), and exits with a message when the gateway (or LM Studio, vLLM) has no `--models`. The output file is the optional path argument, or `benchmarks/<slug>.yaml`, relative to the directory you run `init` in (never the install directory); `init` prints the absolute path of each file it writes (`benchmarks/benchmark.yaml` for a name with no letters or digits); an existing file (the YAML, its CSV or its scorer) is only overwritten after you confirm, and `--yes` refuses to. Before writing, `init` runs `validate` on the result and exits 1 without writing if there are errors.
+
+### Keeping the machine awake
+
+A long run — a local model on a laptop, hundreds of cases — must not stop because the machine went to sleep. While `evalblink run` and `evalblink advanced-reco` call models, evalblink keeps the machine from **idle** sleep, then lets it sleep again: at the end, on an error, on Ctrl-C.
+
+| System | How | Without it |
+|---|---|---|
+| macOS | `caffeinate -i -w <evalblink's pid>`: it also ends if evalblink crashes | — |
+| Windows | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)`, reset at the end (and by Windows when the process ends) | — |
+| Linux | `systemd-inhibit --what=idle:sleep … tail --pid=<pid> -f /dev/null` | without `systemd-inhibit` (or a session that may inhibit), nothing |
+
+- It prevents idle sleep only. **Closing a laptop's lid** still sleeps it, and so does a low battery or a sleep you ask for: keep the lid open and the laptop plugged in. The display may still turn off; that doesn't stop the run.
+- `run --dry-run`, `validate` and the other commands call no model and never hold it.
+- It never fails a run: when the inhibitor can't start, a dim note says so (`could not keep the machine awake (…)`) and the run goes on.
+- To let the machine sleep: `--no-keep-awake` (on `run` and `advanced-reco`) or `keep_awake: false` in the benchmark.
 
 ### Run filters
 

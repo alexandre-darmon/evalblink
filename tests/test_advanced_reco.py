@@ -822,3 +822,20 @@ def test_run_help_lists_request_interval_and_advanced_reco(capsys):
     out = capsys.readouterr().out
     assert "request_interval" in out and "concurrency, timeout, request_interval" in out
     assert "advanced_reco" in out
+
+
+@pytest.mark.parametrize("flag", [None, False, True])
+def test_the_advisor_is_told_how_json_match_compared_strings(flag):
+    record = {
+        "benchmark": "B",
+        "results": [_combo("m", "v1", [_case("c", "json_match", 0.5)])],
+    }
+    if flag is not None:
+        record["json_match_case_sensitive"] = flag
+    inputs = {"prompts": [{"id": "v1", "template": "t"}], "test_cases": None}
+    _, user, _ = reco.build_request(record, inputs, reco.gather(record), 10)
+    if flag:
+        assert "strings compared case-sensitively" in user
+        assert "case-insensitively" not in user
+    else:
+        assert "strings compared case-insensitively" in user

@@ -232,7 +232,11 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
         match_result = check(response["response"], test_case["expected_output"])
         match_score = 1.0 if match_result else 0.0
     elif evaluation == "json_match":
-        match_score = json_match(response["response"], test_case["expected_output"])
+        match_score = json_match(
+            response["response"],
+            test_case["expected_output"],
+            case_sensitive=eval_config.get("json_match_case_sensitive") is True,
+        )
         match_result = match_score >= 1.0
     elif evaluation == "json_schema":
         match_result, reasoning = json_schema(

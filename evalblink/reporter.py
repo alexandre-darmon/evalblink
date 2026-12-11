@@ -150,6 +150,14 @@ def _settings_lines(data) -> list:
         # An older record doesn't say which of the two thresholds this is
         # (without a judged or weighted_match case, neither applied).
         lines.append(f"- **Per-case threshold:** {_fmt_number(threshold)}")
+    if "json_match" in modes:
+        # An older record has no such key: json_match was case-insensitive.
+        case = (
+            "case-sensitive"
+            if data.get("json_match_case_sensitive") is True
+            else "case-insensitive"
+        )
+        lines.append(f"- **json_match strings:** {case}")
     insights = data.get("insights") or {}
     gate = insights.get("quality_threshold")
     if is_number(gate):
@@ -196,6 +204,12 @@ def _build_data(config, results, timestamp) -> dict:
         ),
         # The llm_judge pass mark in force; None when no case was judged.
         "judge_threshold": judge_threshold if "llm_judge" in _modes(results) else None,
+        # How json_match compared strings; None when no case used json_match.
+        "json_match_case_sensitive": (
+            evaluation.get("json_match_case_sensitive") is True
+            if "json_match" in _modes(results)
+            else None
+        ),
         "timestamp": timestamp,
         # `run --model/--prompt/--tag/--limit`, so `compare` pairs like with like.
         "filters": config.get("_filters"),

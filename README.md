@@ -258,6 +258,7 @@ evaluation:                             # shared by every test case
   judge_model: "google/gemini-2.5-flash-lite"  # required by llm_judge cases: another vendor than the candidates
   judge_threshold: 0.70                 # default 0.70: the judge's 1–5 score must be 4 or 5
   judge_max_tokens: 4096                # default 4096: the judge's own output budget
+  # json_match_case_sensitive: true     # default false: json_match ignores the case of strings
   # quality_threshold: 0.8              # weighted_match only: per-case pass threshold (0–1)
   # variables: […]                      # weighted_match only: weights of use_case / percent / order
 
@@ -267,6 +268,7 @@ max_cost_usd: 1.00                      # `run --dry-run` exits 1 when the estim
 concurrency: 5                          # default 5: requests at a time, 1–100
 request_interval: 0                     # default 0: seconds between two requests to a server (rate limits)
 repeats: 1                              # default 1: runs of each case; above 1, flaky cases are reported
+keep_awake: true                        # default true: no idle sleep while `run` calls models
 
 advanced_reco:                          # optional: prompt advice from failed cases (see Prompt recommendations)
   model: "openai/gpt-oss-20b"           # the advisor: OpenRouter or provider:model
@@ -312,7 +314,7 @@ test_cases:                             # this list, or {file: cases.csv, evalua
 | `variables` | none | Values every template can use; a test case's own `variables` override them |
 | `test_cases` | required | The cases, inline or from a CSV / TSV / JSONL file |
 | `inference` | `temperature: 0`, `max_tokens: 100` | Settings of every candidate call |
-| `evaluation` | none | The judge (`judge_model`, `judge_threshold`, `judge_max_tokens`) and `weighted_match` settings |
+| `evaluation` | none | The judge (`judge_model`, `judge_threshold`, `judge_max_tokens`), `json_match_case_sensitive` and `weighted_match` settings |
 | `quality_threshold` | no gate | The CI gate, a pass rate in % |
 | `gate` | the best combo | Which model and/or prompt the gate checks |
 | `max_cost_usd` | no budget | The budget `--dry-run` checks |
@@ -320,6 +322,7 @@ test_cases:                             # this list, or {file: cases.csv, evalua
 | `request_interval` | `0` | Seconds between two requests to one server |
 | `repeats` | `1` | Runs of each case, to measure flakiness |
 | `advanced_reco` | off | The advisor model for `evalblink advanced-reco` |
+| `keep_awake` | `true` | Keep the machine from idle-sleeping while `run` and `advanced-reco` call models |
 
 Every key, its accepted values and what `validate` checks: [Configuration reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#configuration-reference).
 
@@ -371,7 +374,7 @@ Each test case picks its scorer with `evaluation:`, and one benchmark can mix th
 | `exact_match` | the reply is the expected label (case and surrounding spaces ignored) | free |
 | `contains` / `not_contains` | every / none of the expected texts appears in the reply | free |
 | `regex` | a Python regular expression matches the reply | free |
-| `json_match` | the reply's JSON has the expected values (extra keys ignored; partial credit shown) | free |
+| `json_match` | the reply's JSON has the expected values (extra keys ignored; strings case-insensitive unless `evaluation.json_match_case_sensitive: true`; partial credit shown) | free |
 | `json_schema` | the reply's JSON satisfies a JSON Schema | free |
 | `python` | your own function says so — `scorer: "scorers.py:my_check"` | free |
 | `llm_judge` | a judge model scores the reply ≥ `judge_threshold` against your `criteria` (1–5, chain of thought first, with verbosity and style guardrails and a self-preference warning) | one judge call |
@@ -690,6 +693,8 @@ Settings for common situations. Each goes in the benchmark YAML unless said othe
 | Cap spending | `max_cost_usd: 2.00`, and `evalblink run bench.yaml --dry-run` before each run |
 | Iterate on a slice | `evalblink run bench.yaml -m <model> -p v2 -t edge_case -n 10` |
 | Keep confidential data in-house | every model, the judge and the advisor on a gateway (`custom:…`) or local (`ollama:…`): nothing goes to openrouter.ai |
+| Run a long benchmark on a laptop | Nothing: `run` keeps the machine from idle-sleeping until it ends (`--no-keep-awake` or `keep_awake: false` to allow it). Closing the lid still sleeps it, so keep it open and plugged in |
+| Check the exact case of JSON values (`"EUR"`, not `"eur"`) | `evaluation.json_match_case_sensitive: true` |
 | Separate two prompts that score alike | more test cases: the 95 % interval narrows with their number, not with repeats |
 
 ---
@@ -738,6 +743,7 @@ Or call the CLI in any CI: `evalblink run` exits 1 on the gate, and `evalblink c
 | `… refused the credentials (HTTP 401)` | Check the key's variable, `api_key_header` and `api_key_prefix` |
 | A local model seems to ignore the end of a long input | The server's context window is too small and it truncates silently: raise it in the server (Ollama: `OLLAMA_CONTEXT_LENGTH=8192 ollama serve`) |
 | A local run is slow | A built-in local server gets one request at a time, so latency isn't inflated by its queue; if it serves requests in parallel, raise `providers.<name>.concurrency` |
+| The machine slept in the middle of a long run | `run` prevents idle sleep (macOS `caffeinate`, Windows, Linux with `systemd-inhibit`), not the sleep of a closed lid or a low battery: keep the lid open and the laptop plugged in |
 | `advanced-reco` answer cut off | Raise `advanced_reco.max_tokens`, or send fewer cases (`max_failures`, `prompts`) |
 | `Nothing to improve: every scored case passed.` | `advanced-reco` has no failed case to analyse: add harder test cases |
 
@@ -753,6 +759,7 @@ evalblink run benchmarks/classification.yaml
 evalblink run benchmarks/classification.yaml -v          # verbose: per-case detail
 evalblink run benchmarks/classification.yaml --no-cache  # bypass the response cache (candidate and judge calls)
 evalblink run benchmarks/classification.yaml --dry-run   # estimate cost, no completion calls, no API key needed
+evalblink run benchmarks/classification.yaml --no-keep-awake  # let the machine idle-sleep (kept awake by default)
 evalblink run my_benchmark.yaml -m openai/gpt-4o-mini -p v2   # one model, one prompt (repeatable)
 evalblink run my_benchmark.yaml --tag edge_case --limit 5     # a slice of the test cases
 evalblink run my_benchmark.yaml -t edge_case -t billing -n 5  # short flags; cases with any of the tags, then the first 5

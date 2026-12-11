@@ -65,6 +65,7 @@ KNOWN_KEYS = {
         "request_interval",
         "providers",
         "advanced_reco",
+        "keep_awake",
     },
     "providers.*": providers.KEYS,
     "advanced_reco": reco.KEYS,
@@ -80,6 +81,7 @@ KNOWN_KEYS = {
         "judge_model",
         "judge_threshold",
         "judge_max_tokens",
+        "json_match_case_sensitive",
         "quality_threshold",
         "variables",
     },
@@ -718,6 +720,9 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
         errors.append(
             f"repeats must be a whole number from 1 to {MAX_REPEATS} (got {repeats!r})"
         )
+    keep_awake = config.get("keep_awake")
+    if keep_awake is not None and not isinstance(keep_awake, bool):
+        errors.append(f"keep_awake must be true or false (got {keep_awake!r})")
     max_cost_usd = config.get("max_cost_usd")
     if max_cost_usd is not None and not (
         _is_number(max_cost_usd) and max_cost_usd >= 0
@@ -987,6 +992,13 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
                 f"test_cases[{label}]: template variable(s) not provided:"
                 f" {', '.join(sorted(missing))}"
             )
+
+    case_sensitive = evaluation.get("json_match_case_sensitive")
+    if case_sensitive is not None and not isinstance(case_sensitive, bool):
+        errors.append(
+            "evaluation.json_match_case_sensitive must be true or false"
+            f" (got {case_sensitive!r})"
+        )
 
     # Cross-cutting evaluation config checks. judge_model is type-checked even
     # without llm_judge cases: the runner reads it for the vendor warning.

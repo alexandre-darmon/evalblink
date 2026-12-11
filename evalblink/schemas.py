@@ -72,6 +72,8 @@ class EvaluationConfig(TypedDict, total=False):
     # llm_judge
     judge_model: str
     judge_threshold: float
+    # json_match: compare strings case-sensitively (default false)
+    json_match_case_sensitive: bool
 
 
 class Prompt(TypedDict, total=False):
@@ -117,6 +119,7 @@ class BenchmarkConfig(TypedDict, total=False):
     test_cases: list[TestCase]
     repeats: int  # runs of each model × prompt × test case (default 1)
     request_interval: float  # seconds between two requests to a server (default 0)
+    keep_awake: bool  # hold off idle sleep during `run` (default true)
 
 
 # ----------------------------------------------------------------------------
@@ -199,6 +202,9 @@ class RunRecord(TypedDict, total=False):
     # The llm_judge pass mark in force (the configured one, else 0.70); None
     # when no case was judged. Absent from records written before 0.2.1.
     judge_threshold: float | None
+    # Whether json_match compared strings case-sensitively; None when no case
+    # used json_match. Absent from records written before 0.2.3.
+    json_match_case_sensitive: bool | None
     timestamp: str
     filters: dict[str, Any] | None  # `run --model/--prompt/--tag/--limit`
     # v3: what ran — the prompts (id, template, system), the global variables,
