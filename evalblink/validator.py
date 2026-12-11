@@ -494,11 +494,20 @@ def _check_pricing(
         return
     valid = True
     for model, entry in pricing.items():
-        if not isinstance(model, str) or not model:
+        if not isinstance(model, str):
             errors.append(
                 f"{where}: a model name must be text — quote it (got {model!r})"
             )
             valid = False
+            continue
+        if not model:
+            errors.append(
+                f"{where}: an empty model name — use the name the server knows,"
+                ' or "*" for every model'
+            )
+            valid = False
+            continue
+        if entry is None:  # a null entry counts as absent, like a null setting
             continue
         at = f"{where}.{model}"
         if not isinstance(entry, dict):
@@ -540,8 +549,8 @@ def _check_pricing(
         reco_block.get("model") if isinstance(reco_block, dict) else None,
     ]
     used = _provider_models(named, name)
-    for model in pricing:
-        if model == providers.ANY_MODEL or model in used:
+    for model, entry in pricing.items():
+        if entry is None or model == providers.ANY_MODEL or model in used:
             continue
         close = difflib.get_close_matches(model, used, n=1)
         hint = f" — did you mean '{close[0]}'?" if close else ""
@@ -549,10 +558,10 @@ def _check_pricing(
             f"{where}.{model}: no {name}:{model} in models, the judge or the"
             f" advisor, so this price is never used{hint}"
         )
-    if providers.ANY_MODEL in pricing:
+    if pricing.get(providers.ANY_MODEL) is not None:
         return
     for model in _provider_models(providers.called_models(config), name):
-        if model not in pricing:
+        if pricing.get(model) is None:
             warnings.append(
                 f'{name}:{model} has no price in {where} (and no "*" entry):'
                 " its cost is unknown in --dry-run, and only what the server"

@@ -549,7 +549,7 @@ Estimate only — completion tokens assume max_tokens (capped at each model's ou
 
 </details>
 
-The estimate is a ceiling (every reply assumed to use `max_tokens`), from OpenRouter's public price list, with no key and no completion call; a gateway or local model is priced from its provider's [`pricing`](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#token-prices-for-a-gateway), else $0. With `max_cost_usd` set, it exits 1 over budget; a misspelled model ID exits 1 with a `did you mean`. Every response is cached, so rerunning after a prompt change only pays for the new calls.
+The estimate is a ceiling (every reply assumed to use `max_tokens`), from OpenRouter's public price list, with no key and no completion call; a gateway or local model is priced from its provider's [`pricing`](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#token-prices-for-a-gateway) (unknown if that `pricing` has no price for it), else $0. With `max_cost_usd` set, it exits 1 over budget; a misspelled model ID exits 1 with a `did you mean`. Every response is cached, so rerunning after a prompt change only pays for the new calls.
 
 ---
 

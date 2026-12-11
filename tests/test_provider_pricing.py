@@ -182,7 +182,6 @@ def test_validate_accepts_star_alone():
         ),
         ("cheap", "pricing must be a mapping"),
         ({"gpt-4o": 2.5}, "providers.gateway.pricing.gpt-4o must be {input: <USD>"),
-        ({"gpt-4o": None}, "pricing.gpt-4o must be {input: <USD>"),
         (
             {"gpt-4o": {"input": 2.5}},
             "providers.gateway.pricing.gpt-4o.output is required",
@@ -225,11 +224,63 @@ def test_validate_accepts_star_alone():
             "pricing.gpt-4o: unknown key 'currency' (only input and output)",
         ),
         ({1: {"input": 1, "output": 2}}, "a model name must be text — quote it"),
+        (
+            {"": {"input": 1, "output": 2}},
+            (
+                "providers.gateway.pricing: an empty model name — use the name the"
+                ' server knows, or "*" for every model'
+            ),
+        ),
     ],
 )
 def test_validate_rejects_bad_pricing(pricing, message):
     errors, _ = validate(_config(provider=_gateway(pricing)))
     assert any(message in e for e in errors), errors
+
+
+def test_an_empty_model_name_is_not_called_non_text():
+    errors, _ = validate(_config(provider=_gateway({"": {"input": 1, "output": 2}})))
+    assert not any("must be text" in e for e in errors), errors
+
+
+def test_a_null_entry_validates_and_falls_back_to_star():
+    # `validate` and `resolve` agree: a null entry is absent, like a null setting.
+    pricing = {"gpt-4o": None, "*": {"input": 1, "output": 2}}
+    config = _config(provider=_gateway(pricing))
+    assert validate(config) == ([], [])
+    endpoint = providers.resolve("gateway:gpt-4o", config["providers"])
+    assert endpoint.price == pytest.approx((1e-6, 2e-6))
+    assert _est(config)["rows"][0]["est_cost"] is not None
+
+
+def test_a_null_entry_without_star_leaves_the_model_unpriced():
+    pricing = {"gpt-4o": None, "other": {"input": 1, "output": 2}}
+    config = _config(models=["gateway:gpt-4o", "gateway:other"])
+    config["providers"] = _gateway(pricing)
+    errors, warnings = validate(config)
+    assert errors == []
+    assert warnings == [
+        (
+            'gateway:gpt-4o has no price in providers.gateway.pricing (and no "*"'
+            " entry): its cost is unknown in --dry-run, and only what the server"
+            " reports in a run"
+        )
+    ]
+    assert providers.resolve("gateway:gpt-4o", config["providers"]).price is None
+    assert _est(config)["missing_pricing"] == ["gateway:gpt-4o"]
+
+
+def test_a_null_entry_for_an_unused_model_is_not_warned():
+    pricing = {"gpt-4o": {"input": 1, "output": 2}, "typo": None}
+    assert validate(_config(provider=_gateway(pricing))) == ([], [])
+
+
+def test_a_null_star_is_no_star():
+    pricing = {"gpt-4o": {"input": 1, "output": 2}, "*": None}
+    config = _config(models=["gateway:gpt-4o", "gateway:other"])
+    config["providers"] = _gateway(pricing)
+    _, warnings = validate(config)
+    assert any(w.startswith("gateway:other has no price") for w in warnings)
 
 
 def test_a_null_pricing_is_absent_for_validate():
@@ -327,6 +378,19 @@ def test_an_unpriced_judge_is_warned_only_when_it_is_called():
     assert any(w.startswith("gateway:judge has no price") for w in warnings)
 
 
+def test_an_unpriced_auto_advisor_is_warned():
+    pricing = {"gpt-4o": {"input": 2.5, "output": 10}}
+    config = _config(
+        provider=_gateway(pricing), advanced_reco={"model": "gateway:adv", "auto": True}
+    )
+    errors, warnings = validate(config)
+    assert errors == []
+    assert any(w.startswith("gateway:adv has no price") for w in warnings), warnings
+    # Without `auto`, `run` never calls it: no coverage warning.
+    config["advanced_reco"] = {"model": "gateway:adv"}
+    assert validate(config) == ([], [])
+
+
 def test_no_coverage_warning_without_pricing():
     assert validate(_config(provider=_gateway(None))) == ([], [])
 
@@ -339,6 +403,19 @@ def test_pricing_validation_stops_at_shape_errors():
     )
     errors, warnings = validate(config)
     assert errors and not any("has no price" in w for w in warnings)
+
+
+def test_no_unused_price_warning_on_shape_errors():
+    config = _config(
+        provider=_gateway(
+            {
+                "gpt-4o": {"input": -1, "output": 1},
+                "typo": {"input": 1, "output": 1},
+            }
+        ),
+    )
+    errors, warnings = validate(config)
+    assert errors and not any("never used" in w for w in warnings), warnings
 
 
 # ── --dry-run estimate ────────────────────────────────────────────────────────
@@ -498,7 +575,7 @@ def test_render_names_the_priced_models_and_the_total():
     est = _est(_config(max_cost_usd=10))
     out = _rendered(est)
     assert (
-        "Priced from providers.<name>.pricing (USD per million tokens):"
+        "Priced from providers.gateway.pricing (USD per million tokens):"
         " gateway:gpt-4o." in out
     )
     assert f"Estimated total cost: {reporter.fmt_usd(est['total_cost'])}" in out
@@ -514,9 +591,36 @@ def test_render_says_where_to_price_an_unpriced_gateway_model():
     )
     out = _rendered(_est(config))
     assert "The total leaves out gateway:other: no price, cost unknown." in out
-    assert "Price gateway:other under providers.<name>.pricing" in out
+    assert "Price gateway:other under providers.gateway.pricing" in out
+    assert "<name>" not in out
     assert "Within budget without the unpriced models" in out
     assert "Unknown model" not in out
+
+
+def test_render_names_each_provider_setting():
+    config = _config(
+        models=["gateway:gpt-4o", "ollama:llama3.2", "gateway:other", "ollama:qwen"],
+        provider={
+            **_gateway({"gpt-4o": {"input": 2.5, "output": 10}}),
+            "ollama": {
+                "pricing": {"llama3.2": {"input": 0.1, "output": 0.2}},
+            },
+        },
+    )
+    out = _rendered(_est(config))
+    assert (
+        "Priced from providers.gateway.pricing, providers.ollama.pricing (USD per"
+        " million tokens): gateway:gpt-4o, ollama:llama3.2." in out
+    )
+    assert "Price gateway:other under providers.gateway.pricing (by model" in out
+    assert "Price ollama:qwen under providers.ollama.pricing (by model" in out
+    assert "<name>" not in out
+
+
+def test_render_names_a_builtin_server_with_empty_pricing():
+    config = _config(models=["ollama:llama3.2"], provider={"ollama": {"pricing": {}}})
+    out = _rendered(_est(config))
+    assert "Price ollama:llama3.2 under providers.ollama.pricing" in out
 
 
 def test_render_keeps_the_zero_cost_note_without_pricing():
@@ -552,7 +656,7 @@ def test_dry_run_cli_prices_the_gateway_without_any_request(
     path = _write(tmp_path, _config(max_cost_usd=10))
     assert _cli(["run", str(path), "--dry-run"]) == 0
     out = capsys.readouterr().out
-    assert "Priced from providers.<name>.pricing" in out
+    assert "Priced from providers.gateway.pricing" in out
     assert "Estimated total cost: $0.0010" in out  # ~12 × 2.5e-6 + 100 × 1e-5
 
 
@@ -835,3 +939,29 @@ def test_the_uncommented_pricing_example_validates_clean(tmp_path):
     assert providers.resolve("gateway:gpt-4o-mini", config["providers"]).price == (
         pytest.approx((1e-6, 4e-6))
     )
+
+
+# ── help text and the documented config shape ────────────────────────────────
+
+
+def test_run_help_lists_every_provider_key():
+    # The `run --help` epilog's provider key list stays in step with KEYS.
+    text = " ".join(main._RUN_EPILOG.split())
+    start = text.index("providers {name: {") + len("providers {name: {")
+    listed = {k.strip() for k in text[start : text.index("}}", start)].split(",")}
+    assert listed == providers.KEYS
+    assert 'pricing: {model or "*": {input, output}}, USD per million tokens' in text
+
+
+def test_run_help_mentions_pricing_for_dry_run(capsys):
+    with pytest.raises(SystemExit):
+        main.main(["run", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "providers.<name>.pricing, else $0" in out
+    assert "request_interval, pricing}}" in out
+
+
+def test_provider_config_typeddict_documents_every_key():
+    from evalblink import schemas
+
+    assert set(schemas.ProviderConfig.__annotations__) == providers.KEYS
