@@ -311,7 +311,7 @@ def test_released_before_ctrl_c_during_the_advisor(cli, procs, monkeypatch):
     monkeypatch.setattr(main, "_ask_after_run", ask)
     monkeypatch.setattr(main.os, "_exit", os_exit)
     with pytest.raises(Exited), awake.keep_awake():
-        main._auto_reco("x.json", {}, None, True, None)
+        main._auto_reco("x.json", {}, None, True, None, "bench.yaml")
 
 
 def test_advanced_reco_keeps_the_machine_awake(cli, procs, tmp_path, monkeypatch):

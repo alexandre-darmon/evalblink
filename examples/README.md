@@ -38,6 +38,7 @@ evalblink compare             # the latest run vs the previous run of the same b
 evalblink history             # every run, its best score and total cost
 evalblink run examples/openrouter.yaml -m openai/gpt-oss-20b --tag edge_case   # only part of it
 evalblink advanced-reco examples/advanced_reco.yaml   # prompt advice from the latest run's failed cases
+evalblink advanced-reco examples/advanced_reco.yaml --variants 3   # or 3 prompt variants → examples/advanced_reco.variants.yaml
 ```
 
 The `advanced-reco` loop: read `results/<run>.reco-<advisor>.md`, add the revised template you agree with as a new prompt next to the old one, run again, then `evalblink compare`.

@@ -597,6 +597,16 @@ def _check_advanced_reco(config: dict, prompt_ids: set, errors: list[str]) -> No
             errors.append(
                 f"advanced_reco.{key} must be a positive whole number (got {value!r})"
             )
+    variants = block.get("variants")
+    if variants is not None and not (
+        _is_number(variants)
+        and isinstance(variants, int)
+        and 1 <= variants <= reco.MAX_VARIANTS
+    ):
+        errors.append(
+            f"advanced_reco.variants must be a whole number from 1 to"
+            f" {reco.MAX_VARIANTS} (got {variants!r})"
+        )
     wanted = block.get("prompts")
     if wanted is not None:
         if not isinstance(wanted, list) or not wanted:

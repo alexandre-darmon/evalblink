@@ -63,7 +63,7 @@ Tools like PromptFoo pioneered structured LLM evaluation but were built for Java
 - Benchmark local and self-hosted models next to OpenRouter ones: `provider:model` ids (`ollama:llama3.2`) for Ollama, LM Studio, llama.cpp, vLLM or any OpenAI-compatible server (`providers:` block), so test data never leaves the machine and no OpenRouter key is needed. Cost reads $0; latency is the local inference time, one request at a time per server by default; `run` checks each server and model before the first call
 - Benchmark on a company LLM gateway (an internal "LLM as a service", LiteLLM, Azure OpenAI behind a proxy) as a provider: its own key header, extra headers, a company CA bundle, `${VAR}` settings read from the environment
 - Pace requests to rate-limited servers with `request_interval` (seconds between two requests to a server, per provider or for the run)
-- Recommend prompt improvements with `evalblink advanced-reco`: an advisor model of the user's choice (hosted, gateway or local) reads a run's failed cases and returns failure patterns, concrete edits and a revised template per prompt, kept general to avoid overfitting; the user applies, reruns and compares (`auto: true` asks after every run)
+- Recommend prompt improvements with `evalblink advanced-reco`: an advisor model of the user's choice (hosted, gateway or local) reads a run's failed cases and returns failure patterns, concrete edits and a revised template per prompt, kept general to avoid overfitting; the user applies, reruns and compares (`auto: true` asks after every run); `--variants N` instead writes N rewrites of one prompt (fix, concise, restructured, alternatives) into a copy of the benchmark with the same test cases, ready to run
 
 ### `[V1.1 — planned]`
 
@@ -215,7 +215,7 @@ The full reference, every key with its accepted values and every check `validate
 | `concurrency` | `5` | Requests in flight at once, 1–100 |
 | `request_interval` | `0` | Seconds between two requests to one server, 0–3600 |
 | `repeats` | `1` | Runs of each case, 1–100, to measure flakiness |
-| `advanced_reco` | off | The advisor model for `evalblink advanced-reco` (`model`, `auto`, `instructions`, `max_failures`, `max_tokens`, `prompts`) |
+| `advanced_reco` | off | The advisor model for `evalblink advanced-reco` (`model`, `auto`, `instructions`, `max_failures`, `max_tokens`, `prompts`, `variants`) |
 
 > **Three threshold fields, three distinct concepts.** `quality_threshold` at the top level (0–100 %) is the CI/CD gate on the best combo's fail-safe pass rate. `evaluation.quality_threshold` (0–1) is the per-case pass threshold for `weighted_match`. `evaluation.judge_threshold` (0–1) is the per-case pass threshold for `llm_judge`. All three can coexist in one config.
 
@@ -589,6 +589,7 @@ evalblink report results/<run>.json
 evalblink advanced-reco                                  # the only YAML in benchmarks/, its latest run
 evalblink advanced-reco benchmarks/my.yaml --run <run>   # a run ID (prefix) or a results path
 evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b   # another advisor than the block's
+evalblink advanced-reco benchmarks/my.yaml --variants 3         # 3 prompt variants → benchmarks/my.variants.yaml
 
 # List past runs
 evalblink history
@@ -843,7 +844,8 @@ evalblink/
 │   ├── analysis.py         # Insights and statistics: best combo, intervals, noise, latency, flaky cases, tag breakdown
 │   ├── providers.py        # Where a model id runs: OpenRouter, built-in local servers, providers: (gateways)
 │   ├── dataset.py          # Test cases from a CSV / TSV / JSONL file
-│   ├── reco.py             # advanced-reco: the advisor's prompt and the recommendations file
+│   ├── reco.py             # advanced-reco: the advisor's prompt and the recommendations file; the variants' request and checks
+│   ├── variants.py         # advanced-reco --variants: the variant prompts inserted into a copy of the benchmark's YAML
 │   ├── starter.py          # The commented starter benchmark `init` writes
 │   └── schemas.py          # TypedDicts (typing only) + shared defaults (SCHEMA_VERSION, DEFAULT_*)
 ├── benchmarks/

@@ -34,6 +34,7 @@ from evalblink import (
     runner,
     schemas,
     starter,
+    variants,
 )
 from evalblink.validator import validate as _validate_config
 
@@ -52,6 +53,13 @@ def load_config(filepath, command="run"):
         sys.exit(f"Invalid test cases in {filepath}: {exc}")
     for warning in warnings:
         print(f"⚠  {warning}", file=sys.stderr)
+    _set_base_dir(config, filepath)
+    return config
+
+
+def _set_base_dir(config, filepath) -> None:
+    """Where a loaded config's relative paths are read from: the YAML's
+    directory."""
     if isinstance(config, dict):
         # `python` scorers are files next to the YAML, like test-case files.
         config["_base_dir"] = os.path.dirname(os.path.abspath(filepath))
@@ -60,6 +68,20 @@ def load_config(filepath, command="run"):
         for settings in block.values() if isinstance(block, dict) else []:
             if isinstance(settings, dict) and "ca_bundle" in settings:
                 settings["_base_dir"] = config["_base_dir"]
+
+
+def _config_from_text(text, filepath):
+    """``text`` loaded as if it were the YAML at ``filepath`` (as
+    :func:`load_config` would, quietly). Raises ``ValueError`` with the reason."""
+    try:
+        data = yaml.safe_load(text)
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
+        raise ValueError(f"invalid YAML ({exc})") from None
+    try:
+        config, _ = dataset.expand(data, os.path.dirname(filepath))
+    except dataset.DatasetError as exc:
+        raise ValueError(f"invalid test cases ({exc})") from None
+    _set_base_dir(config, filepath)
     return config
 
 
@@ -291,7 +313,8 @@ def _check_local_servers(config, called, console):
 
 def cmd_run(args):
     """Run a benchmark, write the report, and exit on the CI quality gate."""
-    config = load_config(_config_path(args.config, "run"))
+    config_path = _config_path(args.config, "run")
+    config = load_config(config_path)
 
     # The whole config first, so a filter never hides one of its mistakes.
     errors, warnings = _validate_config(config)
@@ -355,7 +378,9 @@ def cmd_run(args):
                 style="bold red",
             )
         if advisor:  # never changes the exit code below
-            _auto_reco(result["json"], config, advisor_limit, use_cache, console)
+            _auto_reco(
+                result["json"], config, advisor_limit, use_cache, console, config_path
+            )
     if errors and errors == total:
         print("\nFAIL: no case could be scored — every call hit a pipeline error.")
         sys.exit(1)
@@ -723,6 +748,36 @@ def _advise(
     system, prompt, info = reco.build_request(
         record, inputs, gathered, settings["max_failures"], settings["instructions"]
     )
+    result = _call_advisor(config, model, system, prompt, max_tokens, use_cache, limit)
+    path = _reco_path(record, reco.file_name, model)
+    text = reco.markdown(
+        record,
+        model,
+        info,
+        result,
+        max_tokens,
+        datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        limit,
+    )
+    with open(path, "w", encoding="utf-8", errors="replace") as f:
+        f.write(text)
+    return path, result, info
+
+
+def _reco_path(record, name, model) -> str:
+    """``results/<run_id>.<kind>-<model>.md`` (``name``: ``reco.file_name`` or
+    ``reco.variants_file_name``)."""
+    run_id = record.get("run_id")
+    if not isinstance(run_id, str) or not os.path.basename(run_id):
+        run_id = f"{record['timestamp']}_{reporter._slugify(record['benchmark'])}"
+    return os.path.join(RESULTS_DIR, name(os.path.basename(run_id), model))
+
+
+def _call_advisor(config, model, system, prompt, max_tokens, use_cache, limit):
+    """One advisor call (temperature 0, the config's providers and
+    request_interval); an empty reply out of tokens names
+    ``advanced_reco.max_tokens``. ``RuntimeError`` / ``httpx.HTTPError``
+    propagate."""
     try:
         with openrouter.make_client() as client:
             result = openrouter.openrouter_request(
@@ -753,22 +808,7 @@ def _advise(
         raise
     finally:
         openrouter.close_clients()
-    run_id = record.get("run_id")
-    if not isinstance(run_id, str) or not os.path.basename(run_id):
-        run_id = f"{record['timestamp']}_{reporter._slugify(record['benchmark'])}"
-    path = os.path.join(RESULTS_DIR, reco.file_name(os.path.basename(run_id), model))
-    text = reco.markdown(
-        record,
-        model,
-        info,
-        result,
-        max_tokens,
-        datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        limit,
-    )
-    with open(path, "w", encoding="utf-8", errors="replace") as f:
-        f.write(text)
-    return path, result, info
+    return result
 
 
 def _asking(console, model, info, errors) -> None:
@@ -783,6 +823,291 @@ def _asking(console, model, info, errors) -> None:
     )
 
 
+def _variants_problem(text, path, original, new_prompts) -> str | None:
+    """What makes ``text`` not the benchmark it must be — the original config
+    (``original``, loaded) plus ``new_prompts`` and nothing else, valid — or
+    ``None``. Loaded as ``load_config`` loads ``path``."""
+    try:
+        config = _config_from_text(text, path)
+    except ValueError as exc:
+        return str(exc)
+    if not isinstance(config, dict):
+        return "it is not a mapping"
+    errors, _ = _validate_config(config)
+    if errors:
+        return errors[0]
+    count = len(original["prompts"])
+    if config.get("test_cases") != original.get("test_cases"):
+        return "its test cases differ from the benchmark's"
+    if config["prompts"][:count] != original["prompts"]:
+        return "its original prompts changed"
+    if config["prompts"][count:] != new_prompts:
+        return "its new prompts differ from the variants"
+
+    def rest(c):
+        return {k: v for k, v in c.items() if k != "prompts"}
+
+    if rest(config) != rest(original):
+        return "its other settings differ from the benchmark's"
+    return None
+
+
+def _write_atomic(path, text) -> None:
+    """Write ``text`` to ``path`` through a temporary file in its directory,
+    so a failure never leaves a half-written benchmark."""
+    folder = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".evalblink-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        mask = os.umask(0)
+        os.umask(mask)
+        os.chmod(tmp, 0o666 & ~mask)  # mkstemp's file is private
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _variants(
+    record,
+    inputs,
+    config,
+    config_path,
+    settings,
+    count,
+    base,
+    max_tokens,
+    use_cache,
+    limit,
+    out_path,
+):
+    """Ask the advisor for ``count`` variants of prompt ``base``, check them,
+    write the new benchmark ``out_path`` (the config with the variants added)
+    and ``results/<run>.variants-<model>.md``.
+
+    Returns the summary :func:`_print_variants` prints. Raises
+    ``reco.RecoError`` with a one-line reason (an unusable reply, no usable
+    variant, a new file that fails its check: nothing written but the report),
+    the call's ``RuntimeError`` / ``httpx.HTTPError``, and ``OSError`` on a
+    read or write.
+    """
+    model = settings["model"]
+    gathered = reco.gather(record, [base])
+    wanted = reco.strategies(count)
+    system, prompt, info = reco.build_variants_request(
+        record,
+        inputs,
+        gathered,
+        base,
+        wanted,
+        settings["max_failures"],
+        settings["instructions"],
+    )
+    # Read the benchmark before paying for the call.
+    with open(config_path, "rb") as f:
+        raw = f.read()
+    try:
+        original = _config_from_text(raw, config_path)
+        raw_data = yaml.safe_load(raw)
+    except (ValueError, yaml.YAMLError) as exc:
+        raise reco.RecoError(f"cannot read {config_path}: {exc}") from None
+
+    result = _call_advisor(config, model, system, prompt, max_tokens, use_cache, limit)
+    md_path = _reco_path(record, reco.variants_file_name, model)
+    generated = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    def report(**kwargs):
+        text = reco.variants_markdown(
+            record,
+            model,
+            info,
+            result,
+            generated,
+            max_tokens=max_tokens,
+            limit=limit,
+            **kwargs,
+        )
+        with open(md_path, "w", encoding="utf-8", errors="replace") as f:
+            f.write(text)
+
+    try:
+        parsed = reco.parse_variants(result["response"], wanted)
+    except reco.RecoError as exc:
+        reason = str(exc)
+        if result.get("finish_reason") == "length":
+            reason += (
+                f" (cut off at {max_tokens} tokens:"
+                f" {reco.budget_hint(model, max_tokens, limit)})"
+            )
+        report(error=reason)
+        raise reco.RecoError(f"{reason}; the reply is saved in {md_path}") from None
+
+    base_prompt = next(p for p in inputs["prompts"] if p["id"] == base)
+    texts = reco.case_texts(record, inputs)
+    ids = reco.variant_ids(base, wanted, [p["id"] for p in original["prompts"]])
+    kept, dropped = [], []
+    for pid, variant in zip(ids, parsed["variants"]):
+        problem = reco.variant_problem(variant, base_prompt, inputs)
+        if problem:
+            dropped.append(
+                {"id": pid, "strategy": variant["strategy"], "reason": problem}
+            )
+            continue
+        change = reco.length_change(variant, base_prompt)
+        entry = {"id": pid, "template": variant["template"]}
+        if variant["system"]:
+            entry["system"] = variant["system"]
+        kept.append(
+            {
+                **variant,
+                "id": pid,
+                "change": change,
+                "length": reco.fmt_length(change),
+                "leaks": reco.leaks(variant, base_prompt, texts),
+                "prompt": entry,
+            }
+        )
+    if not kept:
+        report(parsed=parsed, dropped=dropped)
+        reasons = "; ".join(f"{d['strategy']}: {d['reason']}" for d in dropped)
+        raise reco.RecoError(f"no usable variant ({reasons}); see {md_path}")
+
+    run_label = record.get("run_id") or record["timestamp"]
+    head = variants.header(run_label, model, base)
+    candidates = []
+    try:
+        inserted = variants.insert(raw.decode("utf-8-sig"), kept, head)
+    except UnicodeDecodeError:  # UTF-16: YAML reads it, the text edit doesn't
+        inserted = None
+    if inserted is not None:
+        candidates.append((inserted, True))
+    if isinstance(raw_data, dict) and isinstance(raw_data.get("prompts"), list):
+        source = os.path.basename(config_path)
+        candidates.append((variants.dump(raw_data, kept, head, source), False))
+    new_prompts = [e["prompt"] for e in kept]
+    problem = "the benchmark's prompts: block could not be read"
+    for text, preserved in candidates:
+        problem = _variants_problem(text, out_path, original, new_prompts)
+        if problem is None:
+            break
+    else:
+        report(parsed=parsed, kept=kept, dropped=dropped)
+        raise reco.RecoError(
+            f"the new benchmark failed its check ({problem}): nothing written;"
+            f" the variants are in {md_path}"
+        )
+    _write_atomic(out_path, text)
+    report(parsed=parsed, kept=kept, dropped=dropped, out_path=out_path)
+    return {
+        "base": base,
+        "tighten": info["tighten"],
+        "kept": kept,
+        "dropped": dropped,
+        "out": out_path,
+        "report": md_path,
+        "preserved": preserved,
+        "config": config_path,
+        "result": result,
+    }
+
+
+def _print_variants(console, summary) -> None:
+    """One line per variant, the new benchmark and the next steps."""
+    kept = summary["kept"]
+    note = (
+        " (no failed case: the fix variant tightens it)" if summary["tighten"] else ""
+    )
+    print(f"\nVariants of prompt '{summary['base']}'{note}:")
+    width = max(len(v["id"]) for v in kept)
+    for v in kept:
+        line = f"  {v['id']:<{width}}  {v['strategy']:<12}  {v['length']}"
+        if v["leaks"]:
+            line += f"  ⚠ {_plural(len(v['leaks']), 'possible leak')} of test-case text"
+        print(line)
+        for leak in v["leaks"][:3]:
+            print(f'      ⚠ {leak["case"]}: "{leak["text"]}"')
+        if len(v["leaks"]) > 3:
+            print(f"      … {len(v['leaks']) - 3} more in the report")
+    for d in summary["dropped"]:
+        print(f"  ✗ {d['strategy']} dropped: {d['reason']}")
+    if not summary["preserved"]:
+        console.print(
+            f"⚠  The comments and layout of {summary['config']} could not be kept:"
+            " the new benchmark was written again by a YAML dumper.",
+            style="yellow",
+            soft_wrap=True,
+        )
+    print(f"\nNew benchmark: {summary['out']}")
+    print(f"Report: {summary['report']} ({reco.call_summary(summary['result'])})")
+    path = _shell_path(summary["out"])
+    steps = [
+        (f"evalblink run {path} --dry-run", "its cost"),
+        (f"evalblink run {path}", "the original prompts' replies come from the cache"),
+        ("evalblink compare", "against the run the variants came from"),
+    ]
+    width = max(len(command) for command, _ in steps)
+    print("\nNext:")
+    for command, why in steps:
+        print(f"  {command:<{width}}   # {why}")
+    print(
+        "The results table shows each variant's score with its 95% interval, and"
+        ' the\nBest value line the best score per dollar. A difference "within'
+        ' noise" is\nnot a real gain. The variants were written from these test'
+        " cases' failures:\nconfirm a gain on new inputs before shipping."
+    )
+
+
+def _variants_base(wanted, record, inputs, scope, path, source) -> str:
+    """The prompt to vary: ``--prompt`` (a prompt of the run), else the run's
+    best (:func:`reco.pick_base`, within ``advanced_reco.prompts``)."""
+    ran = list(dict.fromkeys(c["prompt_id"] for c in record["results"]))
+    if wanted is None:
+        return reco.pick_base(record, [p["id"] for p in inputs["prompts"]], scope)
+    if wanted not in ran:
+        sys.exit(
+            f"Prompt '{wanted}' did not run in {path}: pass one of {', '.join(ran)}."
+        )
+    if wanted not in {p["id"] for p in inputs["prompts"]}:
+        sys.exit(f"No template for prompt '{wanted}' of this run in {source}.")
+    return wanted
+
+
+def _variants_out(out, force, config_path) -> str:
+    """The new benchmark's path, checked before any call: ``--out`` (in the
+    config's directory), else ``<stem>.variants.yaml`` next to the config;
+    an existing file needs ``--force``."""
+    if out is None:
+        path = variants.default_path(config_path)
+    else:
+        problem = variants.out_problem(out, config_path)
+        if problem:
+            sys.exit(f"✗  {problem}.")
+        path = out
+    if os.path.isdir(path):
+        sys.exit(f"{path} is a directory — pass a file path with --out.")
+    if os.path.exists(path) and not force:
+        sys.exit(
+            f"{path} already exists: pass --force to overwrite it, or --out to"
+            " write another file."
+        )
+    return path
+
+
+def _asking_variants(console, model, count, base, gathered) -> None:
+    """``Asking <model> for 3 variants of prompt 'v1' (2 failed cases)…``."""
+    failed = len(gathered["failures"])
+    errors = gathered["errors"]
+    left_out = f", {_plural(errors, 'pipeline error')} left out" if errors else ""
+    console.print(
+        f"Asking {model} for {_plural(count, 'variant')} of prompt '{base}'"
+        f" ({_plural(failed, 'failed case')}{left_out})…"
+    )
+
+
 def _cut_off(console, result, model, max_tokens, limit) -> None:
     if result.get("finish_reason") == "length":
         console.print(
@@ -793,7 +1118,7 @@ def _cut_off(console, result, model, max_tokens, limit) -> None:
         )
 
 
-def _auto_reco(json_path, config, limit, use_cache, console) -> None:
+def _auto_reco(json_path, config, limit, use_cache, console, config_path) -> None:
     """``advanced_reco.auto``: the advisor's recommendations after ``run``.
 
     Never changes the run's exit code: a failure is a warning, the run's
@@ -803,7 +1128,14 @@ def _auto_reco(json_path, config, limit, use_cache, console) -> None:
     max_tokens = min(settings["max_tokens"], limit or settings["max_tokens"])
     try:
         _ask_after_run(
-            json_path, config, settings, max_tokens, limit, use_cache, console
+            json_path,
+            config,
+            settings,
+            max_tokens,
+            limit,
+            use_cache,
+            console,
+            config_path,
         )
     except KeyboardInterrupt:
         sys.stdout.flush()
@@ -817,9 +1149,17 @@ def _auto_reco(json_path, config, limit, use_cache, console) -> None:
         os._exit(130)
 
 
-def _ask_after_run(json_path, config, settings, max_tokens, limit, use_cache, console):
+def _ask_after_run(
+    json_path, config, settings, max_tokens, limit, use_cache, console, config_path
+):
     """:func:`_auto_reco`'s work, once its Ctrl-C is handled."""
     model = settings["model"]
+    count = settings["variants"]
+    retry = (
+        f"evalblink advanced-reco --variants {count}"
+        if count
+        else ("evalblink advanced-reco")
+    )
     try:
         record = compare.load_record(json_path)
         inputs = reco.stored_inputs(record, json_path)
@@ -831,8 +1171,35 @@ def _ask_after_run(json_path, config, settings, max_tokens, limit, use_cache, co
                 style="dim",
             )
             return
-        gathered = reco.gather(record, scope)
-        if not gathered["failures"]:
+        if count:
+            base = reco.pick_base(record, [p["id"] for p in inputs["prompts"]], scope)
+            gathered = reco.gather(record, [base])
+            if _nothing_scored(gathered):
+                console.print(
+                    f"advanced_reco: no case of prompt '{base}' was scored — no"
+                    " variants.",
+                    style="dim",
+                )
+                return
+            sys.stdout.flush()  # the run's results first, even through a pipe
+            _asking_variants(console, model, count, base, gathered)
+            summary = _variants(
+                record,
+                inputs,
+                config,
+                config_path,
+                settings,
+                count,
+                base,
+                max_tokens,
+                use_cache,
+                limit,
+                variants.numbered_path(config_path),
+            )
+        else:
+            summary = None
+            gathered = reco.gather(record, scope)
+        if summary is None and not gathered["failures"]:
             if any(
                 tc["match_score"] is not None
                 for c in gathered["combos"]
@@ -843,25 +1210,67 @@ def _ask_after_run(json_path, config, settings, max_tokens, limit, use_cache, co
                     style="dim",
                 )
             return
-        _, _, info = reco.build_request(
-            record, inputs, gathered, settings["max_failures"]
-        )
-        sys.stdout.flush()  # the run's results first, even through a pipe
-        _asking(console, model, info, gathered["errors"])
-        path, result, _ = _advise(
-            record, inputs, gathered, config, settings, max_tokens, use_cache, limit
-        )
+        if summary is None:
+            _, _, info = reco.build_request(
+                record, inputs, gathered, settings["max_failures"]
+            )
+            sys.stdout.flush()  # the run's results first, even through a pipe
+            _asking(console, model, info, gathered["errors"])
+            path, result, _ = _advise(
+                record, inputs, gathered, config, settings, max_tokens, use_cache, limit
+            )
     except (RuntimeError, httpx.HTTPError, OSError, ValueError) as exc:
         reason = openrouter.error_text(exc).rstrip(".")
         console.print(
             f"⚠  advanced_reco ({model}): {reason}. The run's results are saved;"
-            " retry with `evalblink advanced-reco`.",
+            f" retry with `{retry}`.",
             style="yellow",
             soft_wrap=True,
         )
         return
+    if summary is not None:
+        _cut_off(console, summary["result"], model, max_tokens, limit)
+        _print_variants(console, summary)
+        return
     _cut_off(console, result, model, max_tokens, limit)
     print(f"Recommendations saved to {path} ({reco.call_summary(result)})")
+
+
+def _nothing_scored(gathered) -> bool:
+    return all(
+        tc["match_score"] is None for c in gathered["combos"] for tc in c["test_cases"]
+    )
+
+
+def _ready_advisor(config, model, settings, console):
+    """Before paying for the call, as ``run`` does: the key or the local
+    server, the catalog, ``results/``. Returns ``(max_tokens, limit)``: the
+    advisor's budget, lowered to its catalog output ``limit``."""
+    if providers.is_local(model):
+        _check_local_servers(config, [model], console)
+    elif not (os.getenv("OPENROUTER_API_KEY") or "").strip():
+        console.print(
+            "✗  OPENROUTER_API_KEY is not set — export it or add it to"
+            " a .env file in this directory.",
+            style="red",
+        )
+        sys.exit(1)
+    max_tokens = settings["max_tokens"]
+    limit = _advisor_limit(model, console)
+    if limit and max_tokens > limit:
+        console.print(
+            f"·  {model} writes at most {limit} tokens: max_tokens lowered"
+            f" from {max_tokens}",
+            style="dim",
+        )
+        max_tokens = limit
+    try:
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+    except OSError as exc:
+        sys.exit(f"Cannot create {RESULTS_DIR}/: {exc.strerror or exc}")
+    if not os.access(RESULTS_DIR, os.W_OK | os.X_OK):
+        sys.exit(f"Cannot write to {RESULTS_DIR}/ — the recommendations would be lost.")
+    return max_tokens, limit
 
 
 def cmd_advanced_reco(args):
@@ -939,13 +1348,51 @@ def cmd_advanced_reco(args):
             f"No template for prompt {', '.join(map(repr, missing))} of this run"
             f" in {source}."
         )
+    count = args.variants or settings["variants"]
+    if not count and (args.prompt is not None or args.out is not None or args.force):
+        sys.exit(
+            "--prompt, --out and --force go with --variants N (or"
+            " advanced_reco.variants)."
+        )
+    if count:
+        base = _variants_base(args.prompt, record, inputs, scope, path, source)
+        gathered = reco.gather(record, [base])
+        if _nothing_scored(gathered):
+            sys.exit(
+                f"No case of prompt '{base}' in this run was scored — every case hit"
+                " a pipeline error; nothing to analyse."
+            )
+        out_path = _variants_out(args.out, args.force, config_path)
+        max_tokens, limit = _ready_advisor(config, model, settings, console)
+        _asking_variants(console, model, count, base, gathered)
+        try:
+            with awake.keep_awake(_keep_awake(args, config), console):
+                summary = _variants(
+                    record,
+                    inputs,
+                    config,
+                    config_path,
+                    settings,
+                    count,
+                    base,
+                    max_tokens,
+                    not args.no_cache,
+                    limit,
+                    out_path,
+                )
+        except (RuntimeError, httpx.HTTPError) as exc:
+            sys.exit(f"✗  {model}: {openrouter.error_text(exc)}")
+        except reco.RecoError as exc:
+            sys.exit(f"✗  {model}: {exc}.")
+        except (OSError, ValueError) as exc:
+            sys.exit(f"Could not write the variants: {exc}")
+        _cut_off(console, summary["result"], model, max_tokens, limit)
+        _print_variants(console, summary)
+        sys.exit(0)
+
     errors = gathered["errors"]
     if not gathered["failures"]:
-        if all(
-            tc["match_score"] is None
-            for c in gathered["combos"]
-            for tc in c["test_cases"]
-        ):
+        if _nothing_scored(gathered):
             sys.exit(
                 "No case of this run was scored — every case hit a pipeline error;"
                 " nothing to analyse."
@@ -954,32 +1401,7 @@ def cmd_advanced_reco(args):
         print(f"Nothing to improve: every scored case passed{left_out}.")
         sys.exit(0)
 
-    # Before paying for the call, as `run` does.
-    if providers.is_local(model):
-        _check_local_servers(config, [model], console)
-    elif not (os.getenv("OPENROUTER_API_KEY") or "").strip():
-        console.print(
-            "✗  OPENROUTER_API_KEY is not set — export it or add it to"
-            " a .env file in this directory.",
-            style="red",
-        )
-        sys.exit(1)
-    max_tokens = settings["max_tokens"]
-    limit = _advisor_limit(model, console)
-    if limit and max_tokens > limit:
-        console.print(
-            f"·  {model} writes at most {limit} tokens: max_tokens lowered"
-            f" from {max_tokens}",
-            style="dim",
-        )
-        max_tokens = limit
-    try:
-        os.makedirs(RESULTS_DIR, exist_ok=True)
-    except OSError as exc:
-        sys.exit(f"Cannot create {RESULTS_DIR}/: {exc.strerror or exc}")
-    if not os.access(RESULTS_DIR, os.W_OK | os.X_OK):
-        sys.exit(f"Cannot write to {RESULTS_DIR}/ — the recommendations would be lost.")
-
+    max_tokens, limit = _ready_advisor(config, model, settings, console)
     _, _, info = reco.build_request(record, inputs, gathered, settings["max_failures"])
     _asking(console, model, info, errors)
     try:
@@ -1093,6 +1515,20 @@ def _positive_int(value) -> int:
         number = 0
     if number < 1:
         raise argparse.ArgumentTypeError(f"invalid value {value!r} — use 1 or more")
+    return number
+
+
+def _variants_count(value) -> int:
+    """An ``argparse`` type: a whole number of variants, 1 to ``MAX_VARIANTS``."""
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if not 1 <= number <= reco.MAX_VARIANTS:
+        raise argparse.ArgumentTypeError(
+            f"invalid value {value!r} — use a whole number from 1 to"
+            f" {reco.MAX_VARIANTS}"
+        )
     return number
 
 
@@ -1875,8 +2311,10 @@ YAML CONFIG KEYS
   test_cases[].tags             list of strings for per-category breakdown
   max_cost_usd                  --dry-run exits 1 if the estimate exceeds this
   advanced_reco                 {model, auto, instructions, max_failures, max_tokens,
-                                prompts}: the advisor of `evalblink advanced-reco`;
-                                auto: true asks it after each run with a failure
+                                prompts, variants}: the advisor of `evalblink
+                                advanced-reco`; auto: true asks it after each run
+                                with a failure; variants: N writes N prompt
+                                variants as a new benchmark instead
 
 EXAMPLES
   evalblink run                                  # the only YAML in benchmarks/
@@ -1944,16 +2382,31 @@ CONFIG KEYS (advanced_reco: block of the benchmark YAML)
                 (default: 30)
   max_tokens    the advisor's output budget (default: 8192)
   prompts       only these prompt ids
+  variants      1-5: write that many prompt variants as a new benchmark instead
+                of the advice (--variants replaces it)
 
 The advice is kept general: the test cases are a sample, and a prompt tuned to
 them would overfit. Pipeline errors (API, judge or scorer failures) are not
 prompt failures: they are counted, never sent. The recommendations are printed
 and saved as results/<run>.reco-<model>.md, with the call's tokens and cost.
 
+PROMPT VARIANTS (--variants N)
+N rewrites (1-5) of one prompt — the run's best, or --prompt ID — by strategy,
+in this order: fix (minimal general edits), concise (about half the length or
+less), restructured, then alternatives. They are written into a copy of the
+benchmark, <config>.variants.yaml next to it (--out: another name in that
+directory; --force: overwrite), with its comments and test cases unchanged; a
+report goes to results/<run>.variants-<model>.md. A variant that drops a
+variable of the base, or uses one the test cases don't provide, is dropped;
+text it shares with a test case is flagged as a possible leak. They come from
+these test cases' failures: confirm a gain on new inputs before shipping.
+
 EXAMPLES
   evalblink advanced-reco                         # the only YAML in benchmarks/, its latest run
   evalblink advanced-reco benchmarks/my.yaml --run 2026-10-30_0814
   evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b   # another advisor
+  evalblink advanced-reco benchmarks/my.yaml --variants 3         # → benchmarks/my.variants.yaml
+  evalblink run benchmarks/my.variants.yaml                       # each variant against the original
 """
 
 
@@ -2149,6 +2602,32 @@ def build_parser():
         metavar="ID",
         help="another advisor than advanced_reco.model: an OpenRouter ID, or"
         " provider:model",
+    )
+    reco_p.add_argument(
+        "--variants",
+        metavar="N",
+        type=_variants_count,
+        help=f"write N variants (1–{reco.MAX_VARIANTS}) of one prompt as a new"
+        " benchmark instead of the advice: fix, concise, restructured, then"
+        " alternatives (default: advanced_reco.variants)",
+    )
+    reco_p.add_argument(
+        "-p",
+        "--prompt",
+        metavar="ID",
+        help="with --variants: the prompt to vary (default: the run's best)",
+    )
+    reco_p.add_argument(
+        "-o",
+        "--out",
+        metavar="PATH",
+        help="with --variants: the new benchmark, in the config's directory"
+        " (default: <config>.variants.yaml next to it)",
+    )
+    reco_p.add_argument(
+        "--force",
+        action="store_true",
+        help="with --variants: overwrite the new benchmark if it exists",
     )
     reco_p.add_argument(
         "--no-cache",
