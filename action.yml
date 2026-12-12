@@ -1,6 +1,6 @@
 # Run an evalblink benchmark in a GitHub workflow:
 #
-#   - uses: alexandre-darmon/evalblink@v0.2.2
+#   - uses: alexandre-darmon/evalblink@v0.2.3
 #     with:
 #       config: benchmarks/my-benchmark.yaml
 #       openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
@@ -40,7 +40,7 @@ inputs:
     required: false
     default: "2"
   package:
-    description: What to pip install — `evalblink`, `evalblink==0.2.2`, or `.` for a checkout.
+    description: What to pip install — `evalblink`, `evalblink==0.2.3`, or `.` for a checkout.
     required: false
     default: evalblink
   python-version:
