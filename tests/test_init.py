@@ -4,6 +4,7 @@ runs, plus the next steps for the chosen connection."""
 from __future__ import annotations
 
 import itertools
+import os
 import subprocess
 from collections import deque
 
@@ -679,6 +680,8 @@ def test_a_read_only_file_is_refused_before_anything_is_written(monkeypatch, tmp
     out = tmp_path / "b.yaml"
     out.write_text("mine")
     out.chmod(0o444)
+    if os.access(out, os.W_OK):  # root ignores file permissions
+        pytest.skip("this user can write a read-only file")
     (tmp_path / "b.csv").write_text("my rows")
     # Not even asked to overwrite b.yaml: it can't be written.
     code = _init(monkeypatch, [str(out), "--csv"], ["X", "", "", ""], [""])

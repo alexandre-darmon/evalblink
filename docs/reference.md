@@ -1,6 +1,6 @@
 # evalblink reference
 
-Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) leaves out: every config key, what `validate` checks, each evaluation mode in detail, local models, how latency and the statistics are computed, caching, results files and CI. The README is the place to start.
+Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) leaves out: every config key, what `validate` checks, each evaluation mode in detail, local models, how latency and the statistics are computed, caching, results files and CI. The README is the place to start, and the [methodology guides](guides/README.md) say how to build a test set and iterate on a prompt.
 
 ## Contents
 

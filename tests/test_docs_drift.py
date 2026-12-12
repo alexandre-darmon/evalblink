@@ -20,7 +20,12 @@ from evalblink import main, validator
 from evalblink.validator import validate
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = ["README.md", "PRD.md", "docs/reference.md"]
+DOCS = [
+    "README.md",
+    "PRD.md",
+    "docs/reference.md",
+    *sorted(str(p.relative_to(ROOT)) for p in ROOT.glob("docs/guides/*.md")),
+]
 # The shipped configs: one per evaluation mode, one per setup.
 BENCHMARKS = sorted([*ROOT.glob("benchmarks/*.yaml"), *ROOT.glob("examples/*.yaml")])
 
