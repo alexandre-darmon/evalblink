@@ -15,7 +15,7 @@ from rich.cells import cell_len
 from rich.console import Console
 from rich.table import Table
 
-from . import analysis
+from . import analysis, providers
 from .compare import CHANGED_TRANSITIONS
 from .openrouter import is_number
 from .schemas import (
@@ -593,6 +593,21 @@ def write_from_record(record: dict) -> str:
     return md_path
 
 
+def _by_pricing_setting(models: list[str]) -> dict[str, list[str]]:
+    """Local model ids grouped by the ``providers.<name>.pricing`` setting
+    that prices them, in first-seen order."""
+    groups: dict[str, list[str]] = {}
+    for model in models:
+        name = providers.split(model)[0]
+        groups.setdefault(f"providers.{name}.pricing", []).append(model)
+    return groups
+
+
+def _pricing_settings(models: list[str]) -> str:
+    """The ``providers.<name>.pricing`` settings that price ``models``."""
+    return ", ".join(_by_pricing_setting(models))
+
+
 def render_estimate(est, console: Console | None = None) -> None:
     """Print the ``--dry-run`` cost estimate table, totals, and budget verdict.
 
@@ -643,11 +658,27 @@ def render_estimate(est, console: Console | None = None) -> None:
         " model's output limit); prompt tokens ≈ chars/4.",
         style="dim",
     )
+    if est.get("priced_local_models"):
+        priced = est["priced_local_models"]
+        console.print(
+            f"Priced from {_pricing_settings(priced)} (USD per million tokens):"
+            f" {', '.join(priced)}.",
+            style="dim",
+            soft_wrap=True,
+        )
     if est.get("local_models"):
         console.print(
             f"Local and self-hosted models count $0 here (no OpenRouter price):"
             f" {', '.join(est['local_models'])}.",
             style="dim",
+            soft_wrap=True,
+        )
+    unpriced_local = [m for m in unpriced if providers.is_local(m)]
+    for setting, models in _by_pricing_setting(unpriced_local).items():
+        console.print(
+            f"Price {', '.join(models)} under {setting}"
+            ' (by model name, or a "*" entry for every model).',
+            style="yellow",
             soft_wrap=True,
         )
 

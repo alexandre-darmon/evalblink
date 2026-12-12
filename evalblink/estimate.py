@@ -11,7 +11,10 @@ Estimates are deliberately rough and honest:
   are usually shorter), capped at the model's own output limit from the catalog;
   a budget above that limit is reported in ``over_output_limit``,
 - every one of ``repeats`` runs of a case is a full call,
-- a local model (``ollama:llama3.2``) costs nothing and needs no catalog,
+- a local model (``ollama:llama3.2``) needs no catalog: it costs its
+  provider's ``pricing`` (USD per million tokens), or nothing when the provider
+  sets no ``pricing``; a provider with ``pricing`` that doesn't price the model
+  leaves its cost unknown,
 - a model without a price (absent from the catalog, or priced ``None`` there)
   has an unknown cost: ``None`` in its rows, left out of the totals.
 """
@@ -33,12 +36,41 @@ def _est_tokens(text) -> int:
     return max(1, math.ceil(len(text) / 4))
 
 
-def _price(models_meta, model, missing):
+def _endpoint(model, providers_config):
+    try:
+        return providers.resolve(model, providers_config)
+    except providers.ProviderError:  # `validate` rejects it first
+        return None
+
+
+def _configured_price(model, providers_config) -> bool:
+    """True when ``model``'s provider ``pricing`` gives it a price."""
+    endpoint = _endpoint(model, providers_config)
+    return endpoint is not None and endpoint.price is not None
+
+
+def _local_price(model, providers_config):
+    """``(input, output)`` USD per token for a local / gateway ``model``: its
+    provider's ``pricing``; ``(0, 0)`` when the provider sets none; ``None``
+    when it sets ``pricing`` without a price for this model."""
+    endpoint = _endpoint(model, providers_config)
+    if endpoint is None:
+        return 0.0, 0.0
+    if endpoint.price is not None:
+        return endpoint.price
+    return None if endpoint.has_pricing else (0.0, 0.0)
+
+
+def _price(models_meta, model, missing, providers_config=None):
     """Pricing for ``model``; records a miss (and returns ``None``) when unknown —
     absent from the catalog, or priced ``None`` there (``openrouter`` maps a
-    negative / non-numeric catalog price to ``None``)."""
-    if providers.is_local(model):  # your own server or gateway: no price
-        return 0.0, 0.0
+    negative / non-numeric catalog price to ``None``), or a local model its
+    provider's ``pricing`` leaves out."""
+    if providers.is_local(model):  # your own server or gateway: its `pricing`
+        price = _local_price(model, providers_config)
+        if price is None and model not in missing:
+            missing.append(model)
+        return price
     meta = models_meta.get(model)
     if meta is None or meta.get("prompt") is None or meta.get("completion") is None:
         if model not in missing:
@@ -75,6 +107,7 @@ def estimate(config, models_meta) -> dict:
         judge_max_tokens = DEFAULT_JUDGE_MAX_TOKENS
     missing: list = []
     over: list = []
+    providers_config = config.get("providers")
     # Every repeat is a full, paid call (and judge call).
     repeats = config.get("repeats") or 1
 
@@ -83,7 +116,7 @@ def estimate(config, models_meta) -> dict:
     total_judge_cost = 0.0
 
     for model in config["models"]:
-        cand_price = _price(models_meta, model, missing)
+        cand_price = _price(models_meta, model, missing, providers_config)
         cand_tokens = _capped(
             models_meta, model, max_tokens, "inference.max_tokens", over
         )
@@ -105,7 +138,9 @@ def estimate(config, models_meta) -> dict:
                         prompt_tok * cand_price[0] + cand_tokens * cand_price[1]
                     )
                 if test_case.get("evaluation") == "llm_judge":
-                    judge_price = _price(models_meta, judge_model, missing)
+                    judge_price = _price(
+                        models_meta, judge_model, missing, providers_config
+                    )
                     # The judge sees the rendered prompt, the criteria, and the
                     # candidate's response (unknown here — assume its full budget).
                     judge_prompt_tok = (
@@ -150,7 +185,7 @@ def estimate(config, models_meta) -> dict:
         completion_tok = _capped(
             models_meta, model, completion_tok, "advanced_reco.max_tokens", over
         )
-        price = _price(models_meta, model, missing)
+        price = _price(models_meta, model, missing, providers_config)
         cost = None
         if price is not None:
             cost = prompt_tok * price[0] + completion_tok * price[1]
@@ -163,8 +198,13 @@ def estimate(config, models_meta) -> dict:
         }
 
     # Absent from a non-empty catalog: almost always a typo, and every call to
-    # it would fail — unlike a listed model whose price is just unknown.
-    unknown = [m for m in missing if models_meta and m not in models_meta]
+    # it would fail — unlike a listed model whose price is just unknown. A
+    # local model is never in the catalog.
+    unknown = [
+        m
+        for m in missing
+        if models_meta and m not in models_meta and not providers.is_local(m)
+    ]
     unknown_models = [
         {
             "model": m,
@@ -175,6 +215,10 @@ def estimate(config, models_meta) -> dict:
         for m in unknown
     ]
 
+    called = providers.called_models(config)
+    local = [m for m in called if providers.is_local(m)]
+    # Local models priced by their provider's `pricing`, and those at $0.
+    priced = [m for m in local if _configured_price(m, providers_config)]
     max_cost_usd = config.get("max_cost_usd")
     over_budget = max_cost_usd is not None and total_cost > max_cost_usd
     return {
@@ -188,7 +232,8 @@ def estimate(config, models_meta) -> dict:
         "over_output_limit": over,
         "max_cost_usd": max_cost_usd,
         "over_budget": over_budget,
-        "local_models": [
-            m for m in providers.called_models(config) if providers.is_local(m)
-        ],
+        # Local models at $0 (their provider sets no `pricing`), and those
+        # priced from `providers.<name>.pricing`.
+        "local_models": [m for m in local if m not in priced and m not in missing],
+        "priced_local_models": priced,
     }

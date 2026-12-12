@@ -58,13 +58,13 @@ Tools like PromptFoo pioneered structured LLM evaluation but were built for Java
 - Generate a versioned Markdown report and JSON record per run
 - Store results history locally and compare runs with `evalblink compare` (quality + cost deltas; per-case transitions with `--detailed`)
 - Browse live OpenRouter model catalog with pricing and context length via `evalblink models`
-- Write a commented starter benchmark from a few questions via `evalblink init`, for OpenRouter, a local server or a company gateway
+- Write a working starter benchmark from a few questions (connection, models, checks, advisor) via `evalblink init`
 - Run in GitHub Actions with the repository's own composite action (`action.yml`): gate, regression check, report in the job summary
 - Benchmark local and self-hosted models next to OpenRouter ones: `provider:model` ids (`ollama:llama3.2`) for Ollama, LM Studio, llama.cpp, vLLM or any OpenAI-compatible server (`providers:` block), so test data never leaves the machine and no OpenRouter key is needed. Cost reads $0; latency is the local inference time, one request at a time per server by default; `run` checks each server and model before the first call
 - Benchmark on a company LLM gateway (an internal "LLM as a service", LiteLLM, Azure OpenAI behind a proxy) as a provider: its own key header, extra headers, a company CA bundle, `${VAR}` settings read from the environment
 - Pace requests to rate-limited servers with `request_interval` (seconds between two requests to a server, per provider or for the run)
 - Teach the evaluation workflow in four methodology guides (`docs/guides/`): test-set design, testable prompts, reading results, iterating
-- Recommend prompt improvements with `evalblink advanced-reco`: an advisor model of the user's choice (hosted, gateway or local) reads a run's failed cases and returns failure patterns, concrete edits and a revised template per prompt, kept general to avoid overfitting; the user applies, reruns and compares (`auto: true` asks after every run)
+- Recommend prompt improvements with `evalblink advanced-reco`: an advisor model of the user's choice (hosted, gateway or local) reads a run's failed cases and returns failure patterns, concrete edits and a revised template per prompt, kept general to avoid overfitting; the user applies, reruns and compares (`auto: true` asks after every run); `--variants N` instead writes N rewrites of one prompt (fix, concise, restructured, alternatives) into a copy of the benchmark with the same test cases, ready to run
 
 ### `[V1.1 — planned]`
 
@@ -213,7 +213,7 @@ The full reference, every key with its accepted values and every check `validate
 | `concurrency` | `5` | Requests in flight at once, 1–100 |
 | `request_interval` | `0` | Seconds between two requests to one server, 0–3600 |
 | `repeats` | `1` | Runs of each case, 1–100, to measure flakiness |
-| `advanced_reco` | off | The advisor model for `evalblink advanced-reco` (`model`, `auto`, `instructions`, `max_failures`, `max_tokens`, `prompts`) |
+| `advanced_reco` | off | The advisor model for `evalblink advanced-reco` (`model`, `auto`, `instructions`, `max_failures`, `max_tokens`, `prompts`, `variants`) |
 
 > **Three threshold fields, three distinct concepts.** `quality_threshold` at the top level (0–100 %) is the CI/CD gate on the best combo's fail-safe pass rate. `evaluation.quality_threshold` (0–1) is the per-case pass threshold for `weighted_match`. `evaluation.judge_threshold` (0–1) is the per-case pass threshold for `llm_judge`. All three can coexist in one config.
 
@@ -587,6 +587,7 @@ evalblink report results/<run>.json
 evalblink advanced-reco                                  # the only YAML in benchmarks/, its latest run
 evalblink advanced-reco benchmarks/my.yaml --run <run>   # a run ID (prefix) or a results path
 evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b   # another advisor than the block's
+evalblink advanced-reco benchmarks/my.yaml --variants 3         # 3 prompt variants → benchmarks/my.variants.yaml
 
 # List past runs
 evalblink history
@@ -599,10 +600,9 @@ evalblink models --free --text     # text in, text-only out (drops audio/image g
 evalblink models --min-context 100k
 evalblink models --no-cache          # refetch instead of using the 24h catalog cache
 
-# Write a commented starter benchmark (a few questions; --yes for none)
+# Write a working starter benchmark: connection, models, checks, advisor (--yes for no questions)
 evalblink init
 evalblink init my-eval.yaml --yes
-evalblink init --backend gateway     # where the models run: openrouter, ollama, lmstudio, llamacpp, vllm, gateway
 evalblink init --csv                 # its test cases in a CSV next to it
 
 # Cache management
@@ -842,7 +842,8 @@ evalblink/
 │   ├── analysis.py         # Insights and statistics: best combo, intervals, noise, latency, flaky cases, tag breakdown
 │   ├── providers.py        # Where a model id runs: OpenRouter, built-in local servers, providers: (gateways)
 │   ├── dataset.py          # Test cases from a CSV / TSV / JSONL file
-│   ├── reco.py             # advanced-reco: the advisor's prompt and the recommendations file
+│   ├── reco.py             # advanced-reco: the advisor's prompt and the recommendations file; the variants' request and checks
+│   ├── variants.py         # advanced-reco --variants: the variant prompts inserted into a copy of the benchmark's YAML
 │   ├── starter.py          # The commented starter benchmark `init` writes
 │   └── schemas.py          # TypedDicts (typing only) + shared defaults (SCHEMA_VERSION, DEFAULT_*)
 ├── benchmarks/
@@ -914,15 +915,14 @@ Four practitioner guides covering the full evaluation workflow, on one running e
 
 ## 23. `[V1 — shipped]` Interactive Scaffolding — `evalblink init` (`[V1.1 — planned]` extension)
 
-> **Status:** `evalblink init` shipped in V1. It asks a few questions and writes a commented starter instead of collecting every field at the prompt. V1.1 will extend the starter with pre-structured test case distributions (50/30/20 easy/medium/edge_case) and inline references to the [`docs/guides/`](docs/guides/README.md) guides.
+> **Status:** `evalblink init` shipped in V1. It asks the connection (OpenRouter, a local server, a company gateway), the models, the checks to show and whether to ask an advisor after each run, and writes a commented starter that runs as-is instead of collecting every field at the prompt (the full behaviour is in docs/reference.md, under Commands). V1.1 will extend the starter with pre-structured test case distributions (50/30/20 easy/medium/edge_case) and inline references to the `/docs/skills/` guides.
 
 Shipped behavior:
-- Questions, each with a default (Enter accepts it): the benchmark name (`My benchmark`), the evaluation mode (`exact_match` or `llm_judge`), where the models run (`openrouter`, a local server — `ollama`, `lmstudio`, `llamacpp`, `vllm` — or `gateway`; `--backend` answers it), and the models to compare, comma-separated (trimmed and deduplicated; an empty list or an ID with spaces is asked again). The default model is the free `liquid/lfm-3-1.7b:free` (chosen on 2026-12-02, when OpenRouter retired `particle-ai/particle-1:free`, by running the example benchmarks on every free text model outside the judge's vendor, then rerunning the three usable ones: they scored within noise of each other, 43–48 of 58 case runs (29 cases × 2); it is the fastest of the three (median 2.6 s per call) and a full release, its only errors were rate limits, while the preview that scored 48 ran out of tokens twice), or the first free catalog model if OpenRouter has retired it. A model absent from the catalog gets a warning.
+- Questions, each with a default (Enter accepts it) and an option for scripts: the benchmark name (`My benchmark`); the connection (`openrouter`, `local` with the server and the models it lists, `gateway` with its base URL or `${GATEWAY_URL}`, the key always from `GATEWAY_API_KEY`); the models to compare, comma-separated (trimmed and deduplicated; an empty list or an ID with spaces is asked again); the checks the examples show (at least one of eight, `weighted_match` left out); and `advanced_reco.auto`. The default model is the free `liquid/lfm-3-1.7b:free` (chosen on 2026-12-02, when OpenRouter retired `particle-ai/particle-1:free`, by running the example benchmarks on every free text model outside the judge's vendor, then rerunning the three usable ones: they scored within noise of each other, 43–48 of 58 case runs (29 cases × 2); it is the fastest of the three (median 2.6 s per call) and a full release, its only errors were rate limits, while the preview that scored 48 ran out of tokens twice), or the first free catalog model if OpenRouter has retired it. A model absent from the catalog gets a warning.
 - Shows up to five free text models from the catalog, sorted by ID: text in, text-only out, judged from the catalog's `architecture` modalities (a model the catalog gives no modalities for is kept). Below them, a small paid option without free-tier rate limits, `openai/gpt-oss-20b`, with its catalog price, shown only while the catalog lists it and never preselected. If the catalog can't be fetched, `init` warns and continues without suggestions.
-- Writes a complete, commented starter (`evalblink/starter.py`): an example prompt, example test cases with tags, `temperature: 0`, `max_tokens: 1024`, `concurrency: 2` (free models rate-limit bursts) and, for `llm_judge`, the free judge `nvidia/nemotron-3-ultra-550b-a55b:free` with `judge_threshold: 0.70`. Optional keys (`quality_threshold`, `concurrency`, `max_cost_usd`, `system`, a second prompt, `judge_max_tokens`) are present as comments. The file validates and runs as-is; the user replaces the example test cases in an editor.
+- Writes a complete, commented starter (`evalblink/starter.py`): one support-desk prompt, four short test cases over the checks picked (three meant to pass, one tagged `meant_to_fail` with a comment on the fix; one per check past four), `temperature: 0`, `max_tokens: 2048`, `concurrency: 2` (free models rate-limit bursts), for `llm_judge` the free judge `nvidia/nemotron-3-ultra-550b-a55b:free` (on OpenRouter; the first model elsewhere) with `judge_threshold: 0.70`, an `advanced_reco` block, and for `python` a scorer file next to it. Optional keys (`quality_threshold`, `request_interval`, `max_cost_usd`, a second prompt, `judge_max_tokens`) are present as comments. The file validates and runs as-is; the user replaces the example test cases in an editor. It then prints the next steps for the connection (the variables to set, never their values; a local server to start or a model to pull).
 - Output path: the optional positional argument, or `benchmarks/<slug>.yaml`, relative to the current directory (never the install directory); the absolute path is printed after writing using the results-file slug (`benchmarks/benchmark.yaml` for a name with no letters or digits). An existing file is overwritten only after confirmation.
-- `--yes` / `-y` asks nothing: the `exact_match` starter, named `My benchmark`, with the default model; it exits 1 rather than overwrite an existing file.
-- A local server or a gateway: `init` lists the models the server has (`GET /models`) and writes them as `<provider>:<name>`, warns on a name it doesn't list, and carries on with a default name when the server doesn't answer. A gateway's starter gets a `providers:` entry (name, `base_url` defaulting to `${CUSTOM_URL}`, `api_key_env` defaulting to `CUSTOM_API_KEY`, every other setting commented). For `llm_judge`, the judge runs on the same server, by default a listed model that isn't benchmarked. No OpenRouter catalog is fetched.
+- `--yes` / `-y` asks nothing: the options given, else the defaults (OpenRouter, `My benchmark`, the default model, `exact_match`, no advisor); it exits 1 rather than overwrite an existing file.
 - Runs `validate` on the generated config and exits 1 without writing if there are errors; a write failure exits with a clear message.
 
 ---

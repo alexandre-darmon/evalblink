@@ -38,6 +38,8 @@ advanced_reco:
   max_failures: 30                        # failed cases sent at most, taken in turn from each model × prompt
   max_tokens: 8192                        # the advisor's own budget (default 8192); raise it if its answer is cut
   # prompts: [v1]                         # only these prompts (default: every prompt of the run)
+  # variants: 3                           # 1-5: write 3 prompt variants as a new benchmark instead of advice
+                                          # (examples/advanced_reco.variants.yaml; or `advanced-reco --variants 3`)
 
 variables:
   labels: "billing, bug, account, other"

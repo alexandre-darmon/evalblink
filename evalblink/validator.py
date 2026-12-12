@@ -65,6 +65,7 @@ KNOWN_KEYS = {
         "request_interval",
         "providers",
         "advanced_reco",
+        "keep_awake",
     },
     "providers.*": providers.KEYS,
     "advanced_reco": reco.KEYS,
@@ -463,6 +464,111 @@ def _check_gateway(where: str, settings: dict, config: dict, errors, warnings) -
         )
 
 
+def _provider_models(models, name: str) -> list[str]:
+    """The model names (prefix removed) among ``models`` that ``name`` serves."""
+    out = []
+    for model in models:
+        prefix, rest = providers.split(model) if isinstance(model, str) else (None, "")
+        if prefix == name and rest not in out:
+            out.append(rest)
+    return out
+
+
+def _check_pricing(
+    where: str,
+    name: str,
+    pricing,
+    config: dict,
+    errors: list[str],
+    warnings: list[str],
+) -> None:
+    """``providers.<name>.pricing``: ``{model: {input, output}}``, USD per
+    million tokens, ``"*"`` for every model not listed."""
+    where = f"{where}.pricing"
+    if not isinstance(pricing, dict):
+        errors.append(
+            f"{where} must be a mapping of model → {{input, output}} (USD per"
+            f" million tokens), e.g. gpt-4o: {{input: 2.50, output: 10.00}}"
+            f" (got {type(pricing).__name__})"
+        )
+        return
+    valid = True
+    for model, entry in pricing.items():
+        if not isinstance(model, str):
+            errors.append(
+                f"{where}: a model name must be text — quote it (got {model!r})"
+            )
+            valid = False
+            continue
+        if not model:
+            errors.append(
+                f"{where}: an empty model name — use the name the server knows,"
+                ' or "*" for every model'
+            )
+            valid = False
+            continue
+        if entry is None:  # a null entry counts as absent, like a null setting
+            continue
+        at = f"{where}.{model}"
+        if not isinstance(entry, dict):
+            errors.append(
+                f"{at} must be {{input: <USD>, output: <USD>}} per million tokens"
+                f" (got {entry!r})"
+            )
+            valid = False
+            continue
+        for key in entry:
+            if key not in providers.PRICE_KEYS:
+                close = difflib.get_close_matches(str(key), providers.PRICE_KEYS, n=1)
+                hint = f" — did you mean '{close[0]}'?" if close else ""
+                errors.append(
+                    f"{at}: unknown key '{key}'{hint} (only input and output)"
+                )
+                valid = False
+        for key in providers.PRICE_KEYS:
+            value = entry.get(key)
+            if value is None:
+                errors.append(f"{at}.{key} is required: USD per million {key} tokens")
+                valid = False
+            elif not (_is_number(value) and value >= 0):
+                errors.append(
+                    f"{at}.{key} must be a number of USD per million tokens,"
+                    f" 0 or more (got {value!r})"
+                )
+                valid = False
+    if not valid:
+        return
+    # Every model the config names with this provider (the advisor even
+    # without `auto`: `advanced-reco` calls it), and those a run calls.
+    reco_block = config.get("advanced_reco")
+    named = [
+        *(config.get("models") if isinstance(config.get("models"), list) else []),
+        (config.get("evaluation") or {}).get("judge_model")
+        if isinstance(config.get("evaluation"), dict)
+        else None,
+        reco_block.get("model") if isinstance(reco_block, dict) else None,
+    ]
+    used = _provider_models(named, name)
+    for model, entry in pricing.items():
+        if entry is None or model == providers.ANY_MODEL or model in used:
+            continue
+        close = difflib.get_close_matches(model, used, n=1)
+        hint = f" — did you mean '{close[0]}'?" if close else ""
+        warnings.append(
+            f"{where}.{model}: no {name}:{model} in models, the judge or the"
+            f" advisor, so this price is never used{hint}"
+        )
+    if pricing.get(providers.ANY_MODEL) is not None:
+        return
+    for model in _provider_models(providers.called_models(config), name):
+        if pricing.get(model) is None:
+            warnings.append(
+                f'{name}:{model} has no price in {where} (and no "*" entry):'
+                " its cost is unknown in --dry-run, and only what the server"
+                " reports in a run"
+            )
+
+
 def _check_providers(config: dict, errors: list[str], warnings: list[str]) -> None:
     """The ``providers:`` block, and every model's provider prefix."""
     block = config.get("providers")
@@ -558,6 +664,8 @@ def _check_providers(config: dict, errors: list[str], warnings: list[str]) -> No
             warnings,
         )
         _check_gateway(where, settings, config, errors, warnings)
+        if settings.get("pricing") is not None:
+            _check_pricing(where, name, settings["pricing"], config, errors, warnings)
     models = config.get("models")
     for i, model in enumerate(models if isinstance(models, list) else []):
         if isinstance(model, str):
@@ -596,6 +704,16 @@ def _check_advanced_reco(config: dict, prompt_ids: set, errors: list[str]) -> No
             errors.append(
                 f"advanced_reco.{key} must be a positive whole number (got {value!r})"
             )
+    variants = block.get("variants")
+    if variants is not None and not (
+        _is_number(variants)
+        and isinstance(variants, int)
+        and 1 <= variants <= reco.MAX_VARIANTS
+    ):
+        errors.append(
+            f"advanced_reco.variants must be a whole number from 1 to"
+            f" {reco.MAX_VARIANTS} (got {variants!r})"
+        )
     wanted = block.get("prompts")
     if wanted is not None:
         if not isinstance(wanted, list) or not wanted:
@@ -718,6 +836,9 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
         errors.append(
             f"repeats must be a whole number from 1 to {MAX_REPEATS} (got {repeats!r})"
         )
+    keep_awake = config.get("keep_awake")
+    if keep_awake is not None and not isinstance(keep_awake, bool):
+        errors.append(f"keep_awake must be true or false (got {keep_awake!r})")
     max_cost_usd = config.get("max_cost_usd")
     if max_cost_usd is not None and not (
         _is_number(max_cost_usd) and max_cost_usd >= 0

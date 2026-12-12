@@ -104,6 +104,8 @@ class ProviderConfig(TypedDict, total=False):
     concurrency: int  # default 1 for a built-in server, the run's for others
     timeout: float  # seconds per request (default 600)
     request_interval: float  # seconds between two requests (default: the run's)
+    # model name (or "*") -> {input, output}, USD per million tokens
+    pricing: dict[str, dict[str, float]]
 
 
 class BenchmarkConfig(TypedDict, total=False):
@@ -117,6 +119,7 @@ class BenchmarkConfig(TypedDict, total=False):
     test_cases: list[TestCase]
     repeats: int  # runs of each model × prompt × test case (default 1)
     request_interval: float  # seconds between two requests to a server (default 0)
+    keep_awake: bool  # hold off idle sleep during `run` (default true)
 
 
 # ----------------------------------------------------------------------------

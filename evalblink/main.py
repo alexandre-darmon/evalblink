@@ -8,6 +8,7 @@ import difflib
 import math
 import os
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -21,6 +22,7 @@ from rich.table import Table
 from evalblink import (
     __version__,
     analysis,
+    awake,
     cache,
     compare,
     dataset,
@@ -32,6 +34,7 @@ from evalblink import (
     runner,
     schemas,
     starter,
+    variants,
 )
 from evalblink.validator import validate as _validate_config
 
@@ -50,6 +53,13 @@ def load_config(filepath, command="run"):
         sys.exit(f"Invalid test cases in {filepath}: {exc}")
     for warning in warnings:
         print(f"⚠  {warning}", file=sys.stderr)
+    _set_base_dir(config, filepath)
+    return config
+
+
+def _set_base_dir(config, filepath) -> None:
+    """Where a loaded config's relative paths are read from: the YAML's
+    directory."""
     if isinstance(config, dict):
         # `python` scorers are files next to the YAML, like test-case files.
         config["_base_dir"] = os.path.dirname(os.path.abspath(filepath))
@@ -58,6 +68,20 @@ def load_config(filepath, command="run"):
         for settings in block.values() if isinstance(block, dict) else []:
             if isinstance(settings, dict) and "ca_bundle" in settings:
                 settings["_base_dir"] = config["_base_dir"]
+
+
+def _config_from_text(text, filepath):
+    """``text`` loaded as if it were the YAML at ``filepath`` (as
+    :func:`load_config` would, quietly). Raises ``ValueError`` with the reason."""
+    try:
+        data = yaml.safe_load(text)
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
+        raise ValueError(f"invalid YAML ({exc})") from None
+    try:
+        config, _ = dataset.expand(data, os.path.dirname(filepath))
+    except dataset.DatasetError as exc:
+        raise ValueError(f"invalid test cases ({exc})") from None
+    _set_base_dir(config, filepath)
     return config
 
 
@@ -289,7 +313,8 @@ def _check_local_servers(config, called, console):
 
 def cmd_run(args):
     """Run a benchmark, write the report, and exit on the CI quality gate."""
-    config = load_config(_config_path(args.config, "run"))
+    config_path = _config_path(args.config, "run")
+    config = load_config(config_path)
 
     # The whole config first, so a filter never hides one of its mistakes.
     errors, warnings = _validate_config(config)
@@ -304,7 +329,8 @@ def cmd_run(args):
     remote = [m for m in called if not providers.is_local(m)]
     if args.dry_run:
         # Estimate cost from the pricing catalog only — no completion calls.
-        # Local models cost nothing: a local-only config needs no network.
+        # A local model costs its provider's `pricing`, else $0: a local-only
+        # config needs no network.
         models_meta = _fetch_models() if remote else {}
         est = estimate.estimate(config, models_meta)
         reporter.render_estimate(est)
@@ -332,24 +358,30 @@ def cmd_run(args):
         sys.exit(f"Cannot write to {RESULTS_DIR}/ — results would be lost.")
 
     use_cache = not args.no_cache
-    results, timestamp = runner.run(config, verbose=args.verbose, use_cache=use_cache)
-    try:
-        result = reporter.write(config, results, timestamp)
-    except (OSError, ValueError) as exc:
-        sys.exit(f"Could not write results: {exc}")
-
-    # Pipeline errors (api_error / judge errors) are excluded from scores; say so
-    # loudly, and fail outright when nothing at all could be scored.
-    errors = sum(r["errors"] for r in results)
-    total = sum(r["total"] for r in results)
-    if errors:
-        console.print(
-            f"\n⚠  {errors} of {total} case(s) hit a pipeline error"
-            f" ({_error_kinds(results)}) and are excluded from scores.",
-            style="bold red",
+    # No idle sleep while models are called (released on every way out).
+    with awake.keep_awake(_keep_awake(args, config), console):
+        results, timestamp = runner.run(
+            config, verbose=args.verbose, use_cache=use_cache
         )
-    if advisor:  # never changes the exit code below
-        _auto_reco(result["json"], config, advisor_limit, use_cache, console)
+        try:
+            result = reporter.write(config, results, timestamp)
+        except (OSError, ValueError) as exc:
+            sys.exit(f"Could not write results: {exc}")
+
+        # Pipeline errors (api_error / judge errors) are excluded from scores;
+        # say so loudly, and fail outright when nothing at all could be scored.
+        errors = sum(r["errors"] for r in results)
+        total = sum(r["total"] for r in results)
+        if errors:
+            console.print(
+                f"\n⚠  {errors} of {total} case(s) hit a pipeline error"
+                f" ({_error_kinds(results)}) and are excluded from scores.",
+                style="bold red",
+            )
+        if advisor:  # never changes the exit code below
+            _auto_reco(
+                result["json"], config, advisor_limit, use_cache, console, config_path
+            )
     if errors and errors == total:
         print("\nFAIL: no case could be scored — every call hit a pipeline error.")
         sys.exit(1)
@@ -389,6 +421,14 @@ def cmd_run(args):
         sys.exit(1)
     print(f"\nFAIL: {subject} is below quality_threshold ({threshold}).")
     sys.exit(1)
+
+
+def _keep_awake(args, config) -> bool:
+    """Whether to hold off idle sleep: on unless ``--no-keep-awake`` or the
+    config's ``keep_awake: false``."""
+    if getattr(args, "no_keep_awake", False):
+        return False
+    return config.get("keep_awake") is not False
 
 
 def _error_kinds(results) -> str:
@@ -709,6 +749,36 @@ def _advise(
     system, prompt, info = reco.build_request(
         record, inputs, gathered, settings["max_failures"], settings["instructions"]
     )
+    result = _call_advisor(config, model, system, prompt, max_tokens, use_cache, limit)
+    path = _reco_path(record, reco.file_name, model)
+    text = reco.markdown(
+        record,
+        model,
+        info,
+        result,
+        max_tokens,
+        datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        limit,
+    )
+    with open(path, "w", encoding="utf-8", errors="replace") as f:
+        f.write(text)
+    return path, result, info
+
+
+def _reco_path(record, name, model) -> str:
+    """``results/<run_id>.<kind>-<model>.md`` (``name``: ``reco.file_name`` or
+    ``reco.variants_file_name``)."""
+    run_id = record.get("run_id")
+    if not isinstance(run_id, str) or not os.path.basename(run_id):
+        run_id = f"{record['timestamp']}_{reporter._slugify(record['benchmark'])}"
+    return os.path.join(RESULTS_DIR, name(os.path.basename(run_id), model))
+
+
+def _call_advisor(config, model, system, prompt, max_tokens, use_cache, limit):
+    """One advisor call (temperature 0, the config's providers and
+    request_interval); an empty reply out of tokens names
+    ``advanced_reco.max_tokens``. ``RuntimeError`` / ``httpx.HTTPError``
+    propagate."""
     try:
         with openrouter.make_client() as client:
             result = openrouter.openrouter_request(
@@ -739,22 +809,7 @@ def _advise(
         raise
     finally:
         openrouter.close_clients()
-    run_id = record.get("run_id")
-    if not isinstance(run_id, str) or not os.path.basename(run_id):
-        run_id = f"{record['timestamp']}_{reporter._slugify(record['benchmark'])}"
-    path = os.path.join(RESULTS_DIR, reco.file_name(os.path.basename(run_id), model))
-    text = reco.markdown(
-        record,
-        model,
-        info,
-        result,
-        max_tokens,
-        datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        limit,
-    )
-    with open(path, "w", encoding="utf-8", errors="replace") as f:
-        f.write(text)
-    return path, result, info
+    return result
 
 
 def _asking(console, model, info, errors) -> None:
@@ -769,6 +824,314 @@ def _asking(console, model, info, errors) -> None:
     )
 
 
+def _variants_problem(text, path, original, new_prompts) -> str | None:
+    """What makes ``text`` not the benchmark it must be — the original config
+    (``original``, loaded) plus ``new_prompts`` and nothing else, valid — or
+    ``None``. Loaded as ``load_config`` loads ``path``."""
+    try:
+        config = _config_from_text(text, path)
+    except ValueError as exc:
+        return str(exc)
+    if not isinstance(config, dict):
+        return "it is not a mapping"
+    errors, _ = _validate_config(config)
+    if errors:
+        return errors[0]
+    count = len(original["prompts"])
+    if config.get("test_cases") != original.get("test_cases"):
+        return "its test cases differ from the benchmark's"
+    if config["prompts"][:count] != original["prompts"]:
+        return "its original prompts changed"
+    if config["prompts"][count:] != new_prompts:
+        return "its new prompts differ from the variants"
+
+    def rest(c):
+        return {k: v for k, v in c.items() if k != "prompts"}
+
+    if rest(config) != rest(original):
+        return "its other settings differ from the benchmark's"
+    return None
+
+
+def _write_atomic(path, text) -> None:
+    """Write ``text`` to ``path`` through a temporary file in its directory,
+    so a failure never leaves a half-written benchmark."""
+    folder = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".evalblink-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        mask = os.umask(0)
+        os.umask(mask)
+        os.chmod(tmp, 0o666 & ~mask)  # mkstemp's file is private
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _variants(
+    record,
+    inputs,
+    config,
+    config_path,
+    settings,
+    count,
+    base,
+    max_tokens,
+    use_cache,
+    limit,
+    out_path,
+):
+    """Ask the advisor for ``count`` variants of prompt ``base``, check them,
+    write the new benchmark ``out_path`` (the config with the variants added)
+    and ``results/<run>.variants-<model>.md``.
+
+    Returns the summary :func:`_print_variants` prints. Raises
+    ``reco.RecoError`` with a one-line reason (an unusable reply, no usable
+    variant, a new file that fails its check: nothing written but the report),
+    the call's ``RuntimeError`` / ``httpx.HTTPError``, and ``OSError`` on a
+    read or write.
+    """
+    model = settings["model"]
+    gathered = reco.gather(record, [base])
+    wanted = reco.strategies(count)
+    system, prompt, info = reco.build_variants_request(
+        record,
+        inputs,
+        gathered,
+        base,
+        wanted,
+        settings["max_failures"],
+        settings["instructions"],
+    )
+    # Read the benchmark before paying for the call. Loaded as if it were the
+    # new file: `_base_dir` is then the same however --out spells the folder.
+    with open(config_path, "rb") as f:
+        raw = f.read()
+    try:
+        original = _config_from_text(raw, out_path)
+        raw_data = yaml.safe_load(raw)
+    except (ValueError, yaml.YAMLError) as exc:
+        raise reco.RecoError(f"cannot read {config_path}: {exc}") from None
+
+    result = _call_advisor(config, model, system, prompt, max_tokens, use_cache, limit)
+    md_path = _reco_path(record, reco.variants_file_name, model)
+    generated = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    def report(**kwargs):
+        text = reco.variants_markdown(
+            record,
+            model,
+            info,
+            result,
+            generated,
+            max_tokens=max_tokens,
+            limit=limit,
+            **kwargs,
+        )
+        with open(md_path, "w", encoding="utf-8", errors="replace") as f:
+            f.write(text)
+
+    try:
+        parsed = reco.parse_variants(result["response"], wanted)
+    except reco.RecoError as exc:
+        reason = str(exc)
+        if result.get("finish_reason") == "length":
+            reason += (
+                f" (cut off at {max_tokens} tokens:"
+                f" {reco.budget_hint(model, max_tokens, limit)})"
+            )
+        report(error=reason)
+        raise reco.RecoError(f"{reason}; the reply is saved in {md_path}") from None
+
+    base_prompt = next(p for p in inputs["prompts"] if p["id"] == base)
+    texts = reco.case_texts(record, inputs)
+    ids = reco.variant_ids(base, wanted, [p["id"] for p in original["prompts"]])
+    kept, dropped = [], []
+    for pid, variant in zip(ids, parsed["variants"]):
+        problem = reco.variant_problem(variant, base_prompt, inputs)
+        if problem:
+            dropped.append(
+                {"id": pid, "strategy": variant["strategy"], "reason": problem}
+            )
+            continue
+        change = reco.length_change(variant, base_prompt)
+        entry = {"id": pid, "template": variant["template"]}
+        if variant["system"]:
+            entry["system"] = variant["system"]
+        kept.append(
+            {
+                **variant,
+                "id": pid,
+                "change": change,
+                "length": reco.fmt_length(change),
+                "leaks": reco.leaks(variant, base_prompt, texts),
+                "prompt": entry,
+            }
+        )
+    if not kept:
+        report(parsed=parsed, dropped=dropped)
+        reasons = "; ".join(f"{d['strategy']}: {d['reason']}" for d in dropped)
+        raise reco.RecoError(f"no usable variant ({reasons}); see {md_path}")
+
+    run_label = record.get("run_id") or record["timestamp"]
+    head = variants.header(
+        run_label, model, base, auto=settings["auto"] and bool(settings["variants"])
+    )
+    candidates = []
+    try:
+        inserted = variants.insert(raw.decode("utf-8-sig"), kept, head)
+    except UnicodeDecodeError:  # UTF-16: YAML reads it, the text edit doesn't
+        inserted = None
+    if inserted is not None:
+        candidates.append((inserted, True))
+    if isinstance(raw_data, dict) and isinstance(raw_data.get("prompts"), list):
+        source = os.path.basename(config_path)
+        candidates.append((variants.dump(raw_data, kept, head, source), False))
+    new_prompts = [e["prompt"] for e in kept]
+    problem = "the benchmark's prompts: block could not be read"
+    for text, preserved in candidates:
+        problem = _variants_problem(text, out_path, original, new_prompts)
+        if problem is None:
+            break
+    else:
+        report(parsed=parsed, kept=kept, dropped=dropped)
+        raise reco.RecoError(
+            f"the new benchmark failed its check ({problem}): nothing written;"
+            f" the variants are in {md_path}"
+        )
+    _write_atomic(out_path, text)
+    report(parsed=parsed, kept=kept, dropped=dropped, out_path=out_path)
+    return {
+        "base": base,
+        "tighten": info["tighten"],
+        "kept": kept,
+        "dropped": dropped,
+        "out": out_path,
+        "report": md_path,
+        "preserved": preserved,
+        "config": config_path,
+        "result": result,
+        "run": run_label,
+        "filters": record.get("filters"),
+    }
+
+
+def _print_variants(console, summary) -> None:
+    """One line per variant, the new benchmark and the next steps."""
+    kept = summary["kept"]
+    note = (
+        " (no failed case: the fix variant tightens it)" if summary["tighten"] else ""
+    )
+    print(f"\nVariants of prompt '{summary['base']}'{note}:")
+    width = max(len(v["id"]) for v in kept)
+    for v in kept:
+        line = f"  {v['id']:<{width}}  {v['strategy']:<12}  {v['length']}"
+        if v["leaks"]:
+            line += f"  ⚠ {_plural(len(v['leaks']), 'possible leak')} of test-case text"
+        print(line)
+        for leak in v["leaks"][:3]:
+            print(f'      ⚠ {leak["case"]}: "{leak["text"]}"')
+        if len(v["leaks"]) > 3:
+            print(f"      … {len(v['leaks']) - 3} more in the report")
+    for d in summary["dropped"]:
+        print(f"  ✗ {d['strategy']} dropped: {d['reason']}")
+    if not summary["preserved"]:
+        console.print(
+            f"⚠  The comments and layout of {summary['config']} could not be kept:"
+            " the new benchmark was written again by a YAML dumper.",
+            style="yellow",
+            soft_wrap=True,
+        )
+    print(f"\nNew benchmark: {summary['out']}")
+    print(f"Report: {summary['report']} ({reco.call_summary(summary['result'])})")
+    path = _shell_path(summary["out"])
+    if summary.get("filters"):
+        # Plain `compare` pairs runs with the same filters only: name both.
+        compare_step = (
+            f"evalblink compare {_shell_path(str(summary['run']))} <new run ID>",
+            f"that run used {_fmt_filters(summary['filters'])}: name both runs",
+        )
+    else:
+        compare_step = ("evalblink compare", "against the run the variants came from")
+    steps = [
+        (f"evalblink run {path} --dry-run", "its cost"),
+        (f"evalblink run {path}", "the original prompts' replies come from the cache"),
+        compare_step,
+    ]
+    width = max(len(command) for command, _ in steps)
+    print("\nNext:")
+    for command, why in steps:
+        print(f"  {command:<{width}}   # {why}")
+    print(
+        "The results table shows each variant's score with its 95% interval, and"
+        ' the\nBest value line the best score per dollar. A difference "within'
+        ' noise" is\nnot a real gain. The variants were written from these test'
+        " cases' results:\nconfirm a gain on new inputs before shipping."
+    )
+
+
+def _variants_base(wanted, record, inputs, scope, scope_names, path, source) -> str:
+    """The prompt to vary: ``--prompt`` (any prompt of the run, even one
+    outside ``advanced_reco.prompts``), else the run's best
+    (:func:`reco.pick_base`, within ``scope``: ``advanced_reco.prompts`` that
+    ran, ``None`` for all; ``scope_names`` is the setting, for the message)."""
+    ran = list(dict.fromkeys(c["prompt_id"] for c in record["results"]))
+    if wanted is None:
+        if scope == []:
+            sys.exit(
+                f"None of advanced_reco.prompts ({', '.join(scope_names)}) ran in"
+                f" {path}: pass --prompt ID to vary another prompt of the run."
+            )
+        base = reco.pick_base(record, [p["id"] for p in inputs["prompts"]], scope)
+        if base not in {p["id"] for p in inputs["prompts"]}:
+            sys.exit(f"No template for prompt '{base}' of this run in {source}.")
+        return base
+    if wanted not in ran:
+        sys.exit(
+            f"Prompt '{wanted}' did not run in {path}: pass one of {', '.join(ran)}."
+        )
+    if wanted not in {p["id"] for p in inputs["prompts"]}:
+        sys.exit(f"No template for prompt '{wanted}' of this run in {source}.")
+    return wanted
+
+
+def _variants_out(out, force, config_path) -> str:
+    """The new benchmark's path, checked before any call: ``--out`` (in the
+    config's directory), else ``<stem>.variants.yaml`` next to the config;
+    an existing file needs ``--force``."""
+    if out is None:
+        path = variants.default_path(config_path)
+    else:
+        problem = variants.out_problem(out, config_path)
+        if problem:
+            sys.exit(f"✗  {problem}.")
+        path = out
+    if os.path.isdir(path):
+        sys.exit(f"{path} is a directory — pass a file path with --out.")
+    if os.path.exists(path) and not force:
+        sys.exit(
+            f"{path} already exists: pass --force to overwrite it, or --out to"
+            " write another file."
+        )
+    return path
+
+
+def _asking_variants(console, model, count, base, gathered) -> None:
+    """``Asking <model> for 3 variants of prompt 'v1' (2 failed cases)…``."""
+    failed = len(gathered["failures"])
+    errors = gathered["errors"]
+    left_out = f", {_plural(errors, 'pipeline error')} left out" if errors else ""
+    console.print(
+        f"Asking {model} for {_plural(count, 'variant')} of prompt '{base}'"
+        f" ({_plural(failed, 'failed case')}{left_out})…"
+    )
+
+
 def _cut_off(console, result, model, max_tokens, limit) -> None:
     if result.get("finish_reason") == "length":
         console.print(
@@ -779,7 +1142,7 @@ def _cut_off(console, result, model, max_tokens, limit) -> None:
         )
 
 
-def _auto_reco(json_path, config, limit, use_cache, console) -> None:
+def _auto_reco(json_path, config, limit, use_cache, console, config_path) -> None:
     """``advanced_reco.auto``: the advisor's recommendations after ``run``.
 
     Never changes the run's exit code: a failure is a warning, the run's
@@ -789,7 +1152,14 @@ def _auto_reco(json_path, config, limit, use_cache, console) -> None:
     max_tokens = min(settings["max_tokens"], limit or settings["max_tokens"])
     try:
         _ask_after_run(
-            json_path, config, settings, max_tokens, limit, use_cache, console
+            json_path,
+            config,
+            settings,
+            max_tokens,
+            limit,
+            use_cache,
+            console,
+            config_path,
         )
     except KeyboardInterrupt:
         sys.stdout.flush()
@@ -799,12 +1169,21 @@ def _auto_reco(json_path, config, limit, use_cache, console) -> None:
             file=sys.stderr,
         )
         sys.stderr.flush()
+        awake.release()  # os._exit skips the `with` that holds it
         os._exit(130)
 
 
-def _ask_after_run(json_path, config, settings, max_tokens, limit, use_cache, console):
+def _ask_after_run(
+    json_path, config, settings, max_tokens, limit, use_cache, console, config_path
+):
     """:func:`_auto_reco`'s work, once its Ctrl-C is handled."""
     model = settings["model"]
+    count = settings["variants"]
+    retry = (
+        f"evalblink advanced-reco --variants {count}"
+        if count
+        else ("evalblink advanced-reco")
+    )
     try:
         record = compare.load_record(json_path)
         inputs = reco.stored_inputs(record, json_path)
@@ -816,8 +1195,44 @@ def _ask_after_run(json_path, config, settings, max_tokens, limit, use_cache, co
                 style="dim",
             )
             return
-        gathered = reco.gather(record, scope)
-        if not gathered["failures"]:
+        if count and _generated(config_path):
+            console.print(
+                f"advanced_reco: {config_path} was written by advanced-reco"
+                " --variants — no new variants of it (run `evalblink advanced-reco"
+                f" {_shell_path(config_path)} --variants {count}` to vary it again).",
+                style="dim",
+                soft_wrap=True,
+            )
+            return
+        if count:
+            base = reco.pick_base(record, [p["id"] for p in inputs["prompts"]], scope)
+            gathered = reco.gather(record, [base])
+            if _nothing_scored(gathered):
+                console.print(
+                    f"advanced_reco: no case of prompt '{base}' was scored — no"
+                    " variants.",
+                    style="dim",
+                )
+                return
+            sys.stdout.flush()  # the run's results first, even through a pipe
+            _asking_variants(console, model, count, base, gathered)
+            summary = _variants(
+                record,
+                inputs,
+                config,
+                config_path,
+                settings,
+                count,
+                base,
+                max_tokens,
+                use_cache,
+                limit,
+                variants.numbered_path(config_path),
+            )
+        else:
+            summary = None
+            gathered = reco.gather(record, scope)
+        if summary is None and not gathered["failures"]:
             if any(
                 tc["match_score"] is not None
                 for c in gathered["combos"]
@@ -828,25 +1243,78 @@ def _ask_after_run(json_path, config, settings, max_tokens, limit, use_cache, co
                     style="dim",
                 )
             return
-        _, _, info = reco.build_request(
-            record, inputs, gathered, settings["max_failures"]
-        )
-        sys.stdout.flush()  # the run's results first, even through a pipe
-        _asking(console, model, info, gathered["errors"])
-        path, result, _ = _advise(
-            record, inputs, gathered, config, settings, max_tokens, use_cache, limit
-        )
+        if summary is None:
+            _, _, info = reco.build_request(
+                record, inputs, gathered, settings["max_failures"]
+            )
+            sys.stdout.flush()  # the run's results first, even through a pipe
+            _asking(console, model, info, gathered["errors"])
+            path, result, _ = _advise(
+                record, inputs, gathered, config, settings, max_tokens, use_cache, limit
+            )
     except (RuntimeError, httpx.HTTPError, OSError, ValueError) as exc:
         reason = openrouter.error_text(exc).rstrip(".")
         console.print(
             f"⚠  advanced_reco ({model}): {reason}. The run's results are saved;"
-            " retry with `evalblink advanced-reco`.",
+            f" retry with `{retry}`.",
             style="yellow",
             soft_wrap=True,
         )
         return
+    if summary is not None:
+        _cut_off(console, summary["result"], model, max_tokens, limit)
+        _print_variants(console, summary)
+        return
     _cut_off(console, result, model, max_tokens, limit)
     print(f"Recommendations saved to {path} ({reco.call_summary(result)})")
+
+
+def _generated(config_path) -> bool:
+    """Whether the config is a benchmark ``--variants`` wrote (its header
+    comment): ``auto`` writes no variants of it, so runs never chain files."""
+    try:
+        with open(config_path, "rb") as f:
+            text = f.read().decode("utf-8-sig", errors="replace")
+    except OSError:
+        return False
+    return variants.is_generated(text)
+
+
+def _nothing_scored(gathered) -> bool:
+    return all(
+        tc["match_score"] is None for c in gathered["combos"] for tc in c["test_cases"]
+    )
+
+
+def _ready_advisor(config, model, settings, console):
+    """Before paying for the call, as ``run`` does: the key or the local
+    server, the catalog, ``results/``. Returns ``(max_tokens, limit)``: the
+    advisor's budget, lowered to its catalog output ``limit``."""
+    if providers.is_local(model):
+        _check_local_servers(config, [model], console)
+    elif not (os.getenv("OPENROUTER_API_KEY") or "").strip():
+        console.print(
+            "✗  OPENROUTER_API_KEY is not set — export it or add it to"
+            " a .env file in this directory.",
+            style="red",
+        )
+        sys.exit(1)
+    max_tokens = settings["max_tokens"]
+    limit = _advisor_limit(model, console)
+    if limit and max_tokens > limit:
+        console.print(
+            f"·  {model} writes at most {limit} tokens: max_tokens lowered"
+            f" from {max_tokens}",
+            style="dim",
+        )
+        max_tokens = limit
+    try:
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+    except OSError as exc:
+        sys.exit(f"Cannot create {RESULTS_DIR}/: {exc.strerror or exc}")
+    if not os.access(RESULTS_DIR, os.W_OK | os.X_OK):
+        sys.exit(f"Cannot write to {RESULTS_DIR}/ — the recommendations would be lost.")
+    return max_tokens, limit
 
 
 def cmd_advanced_reco(args):
@@ -911,7 +1379,53 @@ def cmd_advanced_reco(args):
         inputs = reco.config_inputs(config)
         source = config_path
 
+    # --variants 0: the advice, whatever advanced_reco.variants says.
+    count = settings["variants"] if args.variants is None else args.variants
+    if not count and (args.prompt is not None or args.out is not None or args.force):
+        sys.exit(
+            "--prompt, --out and --force go with --variants N (or"
+            " advanced_reco.variants)."
+        )
     scope = _reco_scope(record, settings)
+    if count:
+        # --prompt names any prompt of the run: the scope only picks the best.
+        base = _variants_base(
+            args.prompt, record, inputs, scope, settings["prompts"], path, source
+        )
+        gathered = reco.gather(record, [base])
+        if _nothing_scored(gathered):
+            sys.exit(
+                f"No case of prompt '{base}' in this run was scored — every case hit"
+                " a pipeline error; nothing to analyse."
+            )
+        out_path = _variants_out(args.out, args.force, config_path)
+        max_tokens, limit = _ready_advisor(config, model, settings, console)
+        _asking_variants(console, model, count, base, gathered)
+        try:
+            with awake.keep_awake(_keep_awake(args, config), console):
+                summary = _variants(
+                    record,
+                    inputs,
+                    config,
+                    config_path,
+                    settings,
+                    count,
+                    base,
+                    max_tokens,
+                    not args.no_cache,
+                    limit,
+                    out_path,
+                )
+        except (RuntimeError, httpx.HTTPError) as exc:
+            sys.exit(f"✗  {model}: {openrouter.error_text(exc)}")
+        except reco.RecoError as exc:
+            sys.exit(f"✗  {model}: {exc}.")
+        except (OSError, ValueError) as exc:
+            sys.exit(f"Could not write the variants: {exc}")
+        _cut_off(console, summary["result"], model, max_tokens, limit)
+        _print_variants(console, summary)
+        sys.exit(0)
+
     if scope == []:
         sys.exit(
             "None of advanced_reco.prompts"
@@ -926,11 +1440,7 @@ def cmd_advanced_reco(args):
         )
     errors = gathered["errors"]
     if not gathered["failures"]:
-        if all(
-            tc["match_score"] is None
-            for c in gathered["combos"]
-            for tc in c["test_cases"]
-        ):
+        if _nothing_scored(gathered):
             sys.exit(
                 "No case of this run was scored — every case hit a pipeline error;"
                 " nothing to analyse."
@@ -939,45 +1449,21 @@ def cmd_advanced_reco(args):
         print(f"Nothing to improve: every scored case passed{left_out}.")
         sys.exit(0)
 
-    # Before paying for the call, as `run` does.
-    if providers.is_local(model):
-        _check_local_servers(config, [model], console)
-    elif not (os.getenv("OPENROUTER_API_KEY") or "").strip():
-        console.print(
-            "✗  OPENROUTER_API_KEY is not set — export it or add it to"
-            " a .env file in this directory.",
-            style="red",
-        )
-        sys.exit(1)
-    max_tokens = settings["max_tokens"]
-    limit = _advisor_limit(model, console)
-    if limit and max_tokens > limit:
-        console.print(
-            f"·  {model} writes at most {limit} tokens: max_tokens lowered"
-            f" from {max_tokens}",
-            style="dim",
-        )
-        max_tokens = limit
-    try:
-        os.makedirs(RESULTS_DIR, exist_ok=True)
-    except OSError as exc:
-        sys.exit(f"Cannot create {RESULTS_DIR}/: {exc.strerror or exc}")
-    if not os.access(RESULTS_DIR, os.W_OK | os.X_OK):
-        sys.exit(f"Cannot write to {RESULTS_DIR}/ — the recommendations would be lost.")
-
+    max_tokens, limit = _ready_advisor(config, model, settings, console)
     _, _, info = reco.build_request(record, inputs, gathered, settings["max_failures"])
     _asking(console, model, info, errors)
     try:
-        md_path, result, _ = _advise(
-            record,
-            inputs,
-            gathered,
-            config,
-            settings,
-            max_tokens,
-            not args.no_cache,
-            limit,
-        )
+        with awake.keep_awake(_keep_awake(args, config), console):
+            md_path, result, _ = _advise(
+                record,
+                inputs,
+                gathered,
+                config,
+                settings,
+                max_tokens,
+                not args.no_cache,
+                limit,
+            )
     except (RuntimeError, httpx.HTTPError) as exc:
         sys.exit(f"✗  {model}: {openrouter.error_text(exc)}")
     except (OSError, ValueError) as exc:
@@ -1077,6 +1563,21 @@ def _positive_int(value) -> int:
         number = 0
     if number < 1:
         raise argparse.ArgumentTypeError(f"invalid value {value!r} — use 1 or more")
+    return number
+
+
+def _variants_count(value) -> int:
+    """An ``argparse`` type: a whole number of variants, 1 to ``MAX_VARIANTS``,
+    or 0 for the advice instead (over ``advanced_reco.variants``)."""
+    try:
+        number = int(value)
+    except ValueError:
+        number = -1
+    if not 0 <= number <= reco.MAX_VARIANTS:
+        raise argparse.ArgumentTypeError(
+            f"invalid value {value!r} — use a whole number from 1 to"
+            f" {reco.MAX_VARIANTS} (0: the advice instead)"
+        )
     return number
 
 
@@ -1216,59 +1717,310 @@ def _free_suggestions(models_meta, first=None):
     )[:5]
 
 
-def cmd_init(args):
-    """Write a commented starter benchmark: a few questions, then edit the file."""
-    console = reporter.make_console()
+def _choice(options):
+    """A parser for one of ``options``, by name or by its 1-based number."""
 
+    def parse(raw):
+        raw = raw.strip().lower()
+        if raw.isdigit() and 1 <= int(raw) <= len(options):
+            return options[int(raw) - 1]
+        if raw in options:
+            return raw
+        raise ValueError(raw)
+
+    return parse
+
+
+def _check_names(raw):
+    """Comma-separated checks, by name or number; at least one, none unknown."""
+    names = list(starter.CHECKS)
+    picked = []
+    for part in (p.strip() for p in str(raw).split(",")):
+        if part:
+            picked.append(_choice(names)(part))
+    if not picked:
+        raise ValueError(raw)
+    return starter.ordered(picked)
+
+
+def _gateway_url(raw):
+    """A gateway base URL, or ``None`` (Enter) for ``${GATEWAY_URL}``."""
+    url = raw.strip()
+    if not url:
+        return None
+    if (
+        providers.url_problem(url)
+        or "@" in url.partition("://")[2].partition("/")[0]  # a user:password
+        or url.rstrip("/").endswith(("/chat/completions", "/completions", "/models"))
+    ):
+        raise ValueError(raw)
+    return url.rstrip("/")
+
+
+def _prefixed(prefix):
+    """A parser for comma-separated model names, each written ``prefix:name``."""
+
+    def parse(raw):
+        return list(
+            dict.fromkeys(
+                m if m.startswith(f"{prefix}:") else f"{prefix}:{m}"
+                for m in _model_ids(raw)
+            )
+        )
+
+    return parse
+
+
+def _models_option(parse, raw):
+    try:
+        return parse(raw)
+    except ValueError:
+        sys.exit("--models: model names separated by commas, without spaces.")
+
+
+def _local_models(server):
+    """``(up, names)``: whether ``server`` answers, and the models it lists
+    (``None`` when it lists none)."""
+    endpoint = providers.resolve(f"{server}:x")
+    try:
+        with openrouter.make_client() as client:
+            return True, openrouter.fetch_local_models(client, endpoint)
+    except (RuntimeError, httpx.HTTPError):
+        return False, None
+
+
+def _menu(console, items):
+    for i, (name, about) in enumerate(items, start=1):
+        console.print(f"  {i}. {name:<13} {about}", soft_wrap=True)
+
+
+def _openrouter_models(console, args):
+    """The catalog, the default model, and the models to compare (OpenRouter)."""
+    try:
+        with openrouter.make_client() as client:
+            models_meta = openrouter.fetch_models(client, use_cache=True)
+    except (RuntimeError, httpx.HTTPError) as exc:
+        console.print(
+            f"Could not fetch the OpenRouter model catalog ({exc});"
+            " continuing without suggestions.",
+            style="yellow",
+        )
+        models_meta = {}
+    default_model = starter.DEFAULT_MODEL
+    suggestions = _free_suggestions(models_meta, first=default_model)
+    if models_meta and default_model not in models_meta and suggestions:
+        default_model = suggestions[0][0]  # the shipped default was retired
+    if args.models:
+        return models_meta, _models_option(_model_ids, args.models)
     if args.yes:
-        name, mode = "My benchmark", "exact_match"
+        return models_meta, [default_model]
+    if suggestions:
+        console.print("\nSome free OpenRouter text models:")
+        table = Table(show_header=True, header_style="bold", box=None)
+        table.add_column("Model ID", style="cyan", overflow="fold")
+        table.add_column("Context", justify="right", overflow="fold")
+        for mid, meta in suggestions:
+            table.add_row(mid, _fmt_ctx(meta.get("context_length")))
+        console.print(table)
+        console.print("`evalblink models --free` lists them all.")
+    paid = models_meta.get(starter.PAID_MODEL)
+    if paid:
+        console.print(
+            "Small paid option, no free-tier rate limits:\n"
+            f"  {starter.PAID_MODEL}"
+            f" (${_fmt_price(paid['prompt'])} in / ${_fmt_price(paid['completion'])}"
+            " out per 1M tokens)"
+        )
+    return models_meta, _ask(
+        console,
+        "Models to compare (comma-separated)",
+        _model_ids,
+        "Enter one or more model IDs separated by commas, e.g. a/b, c/d",
+        default=default_model,
+    )
+
+
+def _local_choice(console, args):
+    """``(server, models, up, listed)`` for a local server."""
+    server = args.server
+    if server is None:
+        server = (
+            "ollama"
+            if args.yes
+            else _ask(
+                console,
+                f"Local server ({', '.join(starter.SERVERS)})",
+                _choice(starter.SERVERS),
+                f"Pick one of: {', '.join(starter.SERVERS)}.",
+                default="ollama",
+            )
+        )
+    up, listed = _local_models(server)
+    url = providers.BUILTIN[server]["base_url"]
+    if not up:
+        console.print(
+            f"  {server} doesn't answer at {url} — start it before running"
+            f" ({providers.BUILTIN[server]['start']}).",
+            style="yellow",
+            soft_wrap=True,
+        )
+    elif listed:
+        console.print(
+            f"  ✓ {server} is running — models: {', '.join(listed)}", soft_wrap=True
+        )
     else:
-        console.print("\nevalblink init — write a starter benchmark\n", style="bold")
-        name = _ask(
+        console.print(f"  ✓ {server} is running", soft_wrap=True)
+    # Not an embedding model: it can't answer a chat completion.
+    chat = [m for m in listed or [] if "embed" not in m.lower()]
+    default = (chat or [None])[0] or starter.SERVER_DEFAULT_MODEL.get(server)
+    parse = _prefixed(server)
+    if args.models:
+        models = _models_option(parse, args.models)
+    elif args.yes:
+        if default is None:
+            sys.exit(f"--connection local --server {server} needs --models.")
+        models = parse(default)
+    else:
+        kwargs = {"default": default} if default else {}
+        models = _ask(
+            console,
+            "Models to compare (comma-separated)",
+            parse,
+            "Enter one or more model names separated by commas.",
+            **kwargs,
+        )
+    return server, models, up, listed
+
+
+def _gateway_choice(console, args):
+    """``(base_url or None, models)`` for a company gateway."""
+    if args.url is not None:
+        try:
+            base_url = _gateway_url(args.url)
+        except ValueError:
+            sys.exit(
+                "--url must be the gateway's base URL (http:// or https://, without"
+                " /chat/completions)."
+            )
+    elif args.yes:
+        base_url = None
+    else:
+        console.print(
+            "The gateway's base URL, such as https://llm.mycompany.com/v1."
+            f" Enter: set it later as {starter.GATEWAY_URL_ENV} in .env.",
+            soft_wrap=True,
+        )
+        base_url = _ask(
+            console,
+            "Gateway URL",
+            _gateway_url,
+            "Enter an http:// or https:// base URL (without /chat/completions),"
+            " or nothing.",
+            default="",
+            show_default=False,
+        )
+    parse = _prefixed(starter.GATEWAY)
+    if args.models:
+        return base_url, _models_option(parse, args.models)
+    if args.yes:
+        sys.exit("--connection gateway needs --models: the names your gateway serves.")
+    return base_url, _ask(
+        console,
+        "Models to compare, as the gateway names them (comma-separated)",
+        parse,
+        "Enter one or more model names separated by commas, e.g. gpt-4o-mini.",
+    )
+
+
+def cmd_init(args):
+    """Write a starter benchmark for a connection and checks, then the next steps."""
+    console = reporter.make_console()
+    ask = not args.yes
+    if ask:
+        console.print("\nevalblink init — write a working benchmark\n", style="bold")
+
+    name = (
+        "My benchmark"
+        if not ask
+        else _ask(
             console,
             "Benchmark name",
             _name,
             "A name is required.",
             default="My benchmark",
         )
-        console.print(
-            "exact_match: the reply must equal a label. "
-            "llm_judge: a judge model scores free text against your criteria."
-        )
-        mode = Prompt.ask(
-            "Evaluation mode", choices=list(starter.MODES), default="exact_match"
-        )
-    backend = args.backend
-    if backend is None and not args.yes:
-        console.print(
-            "\nopenrouter: hosted models with one key. "
-            "ollama, lmstudio, llamacpp, vllm: a server on this machine, no key. "
-            "gateway: your company's OpenAI-compatible API."
-        )
-        backend = Prompt.ask(
-            "Where do the models run?",
-            choices=list(starter.BACKENDS),
-            default="openrouter",
-        )
-    backend = backend or "openrouter"
+    )
 
-    gateway = None
-    if backend == "openrouter":
-        models, judge = _openrouter_models(console, args.yes, mode)
-    else:
-        if backend == "gateway":
-            gateway = _gateway_settings(console, args.yes)
-            prefix = gateway["name"]
-        else:
-            prefix = backend
-        endpoint = providers.resolve(
-            f"{prefix}:x", {prefix: _gateway_entry(gateway)} if gateway else None
+    connections = list(starter.CONNECTIONS)
+    connection = args.connection
+    if connection is None and args.server is not None:
+        connection = "local"
+    elif connection is None and args.url is not None:
+        connection = "gateway"
+    if connection is None and ask:
+        console.print("\nHow do you reach the models?")
+        _menu(console, starter.CONNECTIONS.items())
+        connection = _ask(
+            console,
+            "Connection",
+            _choice(connections),
+            f"Pick a number from 1 to {len(connections)}.",
+            default="1",
         )
-        listed = _server_models(console, endpoint, gateway)
-        models, judge = _pick_server_models(console, args.yes, mode, endpoint, listed)
+    connection = connection or "openrouter"
+    for option, needs in (("server", "local"), ("url", "gateway")):
+        if getattr(args, option) is not None and connection != needs:
+            sys.exit(f"--{option} is for --connection {needs}.")
+
+    models_meta, server, base_url, up, listed = {}, None, None, None, None
+    if connection == "openrouter":
+        models_meta, models = _openrouter_models(console, args)
+    elif connection == "local":
+        server, models, up, listed = _local_choice(console, args)
+    else:
+        base_url, models = _gateway_choice(console, args)
+
+    if args.checks is not None:
+        try:
+            checks = _check_names(args.checks)
+        except ValueError:
+            sys.exit(f"--checks: use names from {', '.join(starter.CHECKS)}.")
+    elif ask:
+        console.print("\nWhat should the examples check? (at least one)")
+        _menu(console, ((c, about) for c, (about, *_) in starter.CHECKS.items()))
+        checks = _ask(
+            console,
+            "Checks (numbers, comma-separated)",
+            _check_names,
+            f"Enter numbers from 1 to {len(starter.CHECKS)} separated by commas, e.g. 1,3.",
+            default="1",
+        )
+    else:
+        checks = ["exact_match"]
+
+    if args.reco is not None:
+        auto_reco = args.reco
+    elif ask:
+        auto_reco = Confirm.ask(
+            "\nAsk an advisor for prompt advice after each run (advanced_reco)?",
+            default=False,
+        )
+    else:
+        auto_reco = False
+
+    # Judge and advisor: a capable free model on OpenRouter; elsewhere the
+    # first model, the only one known to be reachable.
+    helper = starter.JUDGE_MODEL if connection == "openrouter" else models[0]
+    if connection == "openrouter":
+        written = models + [helper]
+        for m in dict.fromkeys(written) if models_meta else []:
+            if m not in models_meta:
+                console.print(
+                    f"⚠  {m} is not in the OpenRouter catalog — check the ID.",
+                    style="yellow",
+                )
 
     out_path = args.path or f"benchmarks/{reporter._slugify(name)}.yaml"
-    # --csv: the test cases go next to the YAML, as <name>.csv.
     stem, ext = os.path.splitext(out_path)
     if not os.path.basename(stem):  # `dir/`
         sys.exit(f"{out_path} has no file name — pass a file path.")
@@ -1278,23 +2030,38 @@ def cmd_init(args):
         sys.exit(
             f"{out_path} would be both the benchmark and its CSV — pass a .yaml path."
         )
-    for path in filter(None, (out_path, csv_path)):
+    scorer_path = stem + "_scorers.py" if "python" in checks else None
+    if ext.lower() == ".py" and scorer_path:
+        sys.exit(f"{out_path} would sit next to its scorer file — pass a .yaml path.")
+    for path in filter(None, (out_path, csv_path, scorer_path)):
         _check_writable(path, args.yes)
 
-    where = {"judge": judge, "backend": backend, "gateway": gateway}
-    files = [(out_path, starter.render(name, models, mode, **where))]
+    s = starter.Starter(
+        name=name,
+        connection=connection,
+        models=models,
+        checks=checks,
+        judge=helper,
+        advisor=helper,
+        auto_reco=auto_reco,
+        server=server,
+        base_url=base_url,
+        scorer_file=os.path.basename(scorer_path) if scorer_path else None,
+        csv_file=os.path.basename(csv_path) if csv_path else None,
+    )
+    files = []
     if csv_path:
-        csv_name = os.path.basename(csv_path)
-        files = [
-            (csv_path, starter.cases_csv(mode)),
-            (out_path, starter.render(name, models, mode, csv_name, **where)),
-        ]
+        files.append((csv_path, starter.cases_csv(s)))
+    if scorer_path:
+        files.append((scorer_path, starter.SCORER))
+    files.append((out_path, starter.render(s)))
     # Last line of defence: never write files `validate` would reject.
     try:
-        config = _starter_config(files)
+        errors, warnings = _starter_findings(files)
     except (OSError, ValueError) as exc:  # an unwritable name, a DatasetError
-        sys.exit(f"Cannot write {files[0][0]}: {getattr(exc, 'strerror', None) or exc}")
-    errors, warnings = _validate_config(config)
+        sys.exit(
+            f"Cannot write {files[-1][0]}: {getattr(exc, 'strerror', None) or exc}"
+        )
     _print_findings(console, errors, warnings)
     if errors:
         sys.exit(1)
@@ -1311,346 +2078,197 @@ def cmd_init(args):
 
     # Absolute: relative paths are under the directory init ran in, not the install.
     console.print()
-    for path, _ in files:
+    for path, _ in reversed(files):
         console.print(
             f"✓ Created {os.path.abspath(path)}", style="green", soft_wrap=True
         )
-    console.print()
-    if csv_path:
-        console.print(
-            f"Next: put your test cases in {csv_path}, one row per case.",
-            soft_wrap=True,
-        )
-        console.print(
-            f"  The prompt is in {out_path}, under `prompts:`.", soft_wrap=True
-        )
-    else:
-        console.print(f"Next: open {out_path} and make it yours —")
-        console.print(
-            "  the prompt is under `prompts:`, the examples under `test_cases:`."
-        )
-    _setup_note(console, backend, gateway)
-    console.print("Then:")
-    console.print(f"  evalblink validate {out_path}")
-    console.print(f"  evalblink run {out_path} --dry-run")
-    console.print(f"  evalblink run {out_path}")
+    n = len(starter.cases(checks))
+    console.print(
+        f"  {n} example test cases: {n - 1} meant to pass, 1 meant to fail"
+        f" (tagged {starter.FAIL_TAG}).",
+        soft_wrap=True,
+    )
+    _next_steps(console, s, out_path, csv_path, up, listed)
     sys.exit(0)
 
 
-def _openrouter_models(console, yes, mode):
-    """``(models, judge)`` for OpenRouter: free suggestions from the catalog."""
-    try:
-        with openrouter.make_client() as client:
-            models_meta = openrouter.fetch_models(client, use_cache=True)
-    except (RuntimeError, httpx.HTTPError) as exc:
+def _shell_path(path) -> str:
+    """``path`` as a shell argument: quoted when it holds a space or a quote."""
+    if re.search(r"[\s'\"&;|<>()*?#~]", path):
+        return '"' + path.replace('"', '\\"') + '"'
+    return path
+
+
+def _env_set(name) -> bool:
+    return bool((os.environ.get(name) or "").strip())
+
+
+def _env_lines(console, names, why):
+    """How to set the variables ``names``, for this platform; never a value."""
+    dotenv = find_dotenv(usecwd=True)
+    where = dotenv or ".env in the folder you run evalblink from"
+    console.print(f"Set {why}. Add to {where}:", soft_wrap=True)
+    for n in names:
         console.print(
-            f"Could not fetch the OpenRouter model catalog ({exc});"
-            " continuing without suggestions.",
-            style="yellow",
+            f"       {n}=<{n.lower().replace('_', ' ')}>", style="cyan", soft_wrap=True
         )
-        models_meta = {}
-    default_model = starter.DEFAULT_MODEL
-    suggestions = _free_suggestions(models_meta, first=default_model)
-    if models_meta and default_model not in models_meta and suggestions:
-        default_model = suggestions[0][0]  # the shipped default was retired
-
-    if yes:
-        models = [default_model]
-    else:
-        if suggestions:
-            console.print("\nSome free OpenRouter text models:")
-            table = Table(show_header=True, header_style="bold", box=None)
-            table.add_column("Model ID", style="cyan", overflow="fold")
-            table.add_column("Context", justify="right", overflow="fold")
-            for mid, meta in suggestions:
-                table.add_row(mid, _fmt_ctx(meta.get("context_length")))
-            console.print(table)
-            console.print("`evalblink models --free` lists them all.")
-        paid = models_meta.get(starter.PAID_MODEL)
-        if paid:
-            console.print(
-                "Small paid option, no free-tier rate limits:\n"
-                f"  {starter.PAID_MODEL}"
-                f" (${_fmt_price(paid['prompt'])} in / ${_fmt_price(paid['completion'])}"
-                " out per 1M tokens)"
-            )
-        models = _ask(
-            console,
-            "Models to compare (comma-separated)",
-            _model_ids,
-            "Enter one or more model IDs separated by commas, e.g. a/b, c/d",
-            default=default_model,
+    console.print("     or, for this terminal only:")
+    for n in names:
+        line = (
+            f'$env:{n} = "<{n.lower().replace("_", " ")}>"'
+            if sys.platform == "win32"
+            else f"export {n}=<{n.lower().replace('_', ' ')}>"
         )
-
-    judge = starter.JUDGE_MODEL if mode == "llm_judge" else None
-    for m in [*models, *([judge] if judge else [])] if models_meta else []:
-        if m not in models_meta:
-            console.print(
-                f"⚠  {m} is not in the OpenRouter catalog — check the ID.",
-                style="yellow",
-            )
-    return models, judge
-
-
-def _gateway_settings(console, yes) -> dict:
-    """A gateway's ``name``, ``base_url`` and ``api_key_env`` (or ``None``)."""
-    name = starter.GATEWAY_NAME
-    if not yes:
+        console.print(f"       {line}", style="cyan", soft_wrap=True)
+    if not _git_ignores(dotenv or ".env"):
         console.print(
-            "\nThe provider name is the model prefix: custom:<model name on the gateway>."
-        )
-        name = _ask(
-            console,
-            "Provider name",
-            _provider_name,
-            "Lowercase letters, digits, '-' or '_', and not openrouter or a"
-            f" built-in server ({', '.join(starter.LOCAL)}).",
-            default=name,
-        )
-    var = name.upper().replace("-", "_")
-    base_url, key_env = f"${{{var}_URL}}", f"{var}_API_KEY"
-    if not yes:
-        console.print(
-            "Its URL is the API root, before /chat/completions"
-            " (https://llm.example.com/v1). Keep the default to read it from"
-            f" {var}_URL in .env, out of the YAML."
-        )
-        base_url = _ask(
-            console,
-            "Gateway URL",
-            _gateway_url,
-            "An http(s) URL like https://llm.example.com/v1, without"
-            " /chat/completions, or ${VAR}.",
-            default=base_url,
-        )
-        key_env = _ask(
-            console,
-            "Environment variable holding its API key (none: no key)",
-            _key_env,
-            "A variable name like CUSTOM_API_KEY (letters, digits, _), or none.",
-            default=key_env,
-        )
-    return {"name": name, "base_url": base_url, "api_key_env": key_env}
-
-
-def _gateway_entry(gateway) -> dict:
-    """The ``providers:`` entry :func:`starter.render` writes for ``gateway``."""
-    entry = {"base_url": gateway["base_url"]}
-    if gateway["api_key_env"]:
-        entry["api_key_env"] = gateway["api_key_env"]
-    return entry
-
-
-def _provider_name(raw):
-    name = raw.strip()
-    if (
-        not providers.NAME.match(name)
-        or name == providers.OPENROUTER
-        or name in providers.BUILTIN
-    ):
-        raise ValueError(raw)
-    return name
-
-
-_API_PATH = re.compile(r"/(chat/completions|completions|models)/?$")
-
-
-def _gateway_url(raw):
-    url = raw.strip()
-    if not url or any(c.isspace() for c in url):
-        raise ValueError(raw)
-    if _API_PATH.search(url):
-        raise ValueError(raw)
-    # Only the run can check a ${VAR} URL: the variable may not be set yet.
-    if not providers.VAR.search(url) and providers.url_problem(url.rstrip("/")):
-        raise ValueError(raw)
-    return url
-
-
-def _key_env(raw):
-    name = raw.strip()
-    if name.lower() == "none":
-        return None
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
-        raise ValueError(raw)
-    return name
-
-
-def _server_models(console, endpoint, gateway) -> list[str] | None:
-    """The names the server lists at GET /models, or ``None`` (with a note) when
-    it can't be asked: init goes on without suggestions."""
-    where = endpoint.label()
-    unset = providers.unset(_gateway_vars(gateway)) if gateway else []
-    if unset:
-        console.print(
-            f"Set {' and '.join(unset)} (in .env or the environment) to see the"
-            " gateway's models; continuing without them.",
-            style="dim",
-        )
-        return None
-    why = None
-    try:
-        with openrouter.make_client() as client:
-            listed = openrouter.fetch_local_models(client, endpoint)
-    except openrouter.Rejected as exc:
-        why = openrouter.error_text(exc)
-    except httpx.TransportError as exc:
-        why = openrouter.with_hint(
-            f"not answering ({openrouter.error_text(exc)})",
-            f"Start it: {endpoint.start}." if endpoint.start else "",
-        )
-    except (RuntimeError, httpx.HTTPError, providers.ProviderError) as exc:
-        why = openrouter.error_text(exc)
-    finally:
-        openrouter.close_clients()
-    if why:
-        why = why.rstrip()
-        console.print(
-            f"⚠  {endpoint.provider} ({where}): {why}{'' if why.endswith('.') else '.'}"
-            " Continuing without its model list.",
+            "     ⚠  .env is not ignored by git: add it to .gitignore so a key is"
+            " never committed.",
             style="yellow",
             soft_wrap=True,
         )
-        return None
-    if not listed:
-        return None
-    console.print(f"\nModels on {endpoint.provider} ({where}):")
-    for model in listed[:10]:
-        console.print(f"  {model}", style="cyan")
-    if len(listed) > 10:
-        console.print(f"  … and {len(listed) - 10} more")
-    return listed
 
 
-def _pick_server_models(console, yes, mode, endpoint, listed):
-    """``(models, judge)`` on a local server or a gateway, as ``<prefix>:<name>``."""
-    prefix = endpoint.provider
-    default = (listed or [None])[0] or starter.LOCAL_DEFAULTS.get(prefix)
-    names = _server_names(prefix)
-    if yes:
-        if default is None:
-            sys.exit(
-                f"--yes needs a model name, and {prefix} listed none: run"
-                " `evalblink init` without --yes, or set the gateway's variables"
-                " in .env first."
-            )
-        models = [f"{prefix}:{default}"]
-    else:
-        models = _ask(
-            console,
-            f"Models to compare (names on {prefix}, comma-separated)",
-            names,
-            "Enter one or more model names separated by commas, e.g. a, b",
-            **({"default": default} if default else {}),
+def _git_ignores(path) -> bool:
+    """False only when ``path`` is in a git work tree and not ignored."""
+    try:
+        result = subprocess.run(
+            ["git", "check-ignore", "-q", path],
+            cwd=os.path.dirname(os.path.abspath(path)),
+            capture_output=True,
+            check=False,
+            timeout=10,
         )
-    judge = None
-    if mode == "llm_judge":
-        chosen = {m.split(":", 1)[1] for m in models}
-        spare = [
-            m
-            for m in listed or []
-            if not any(_is_listed(c, [m], prefix) for c in chosen)
-        ]
-        judge_default = spare[0] if spare else models[0].split(":", 1)[1]
-        if yes:
-            judge = f"{prefix}:{judge_default}"
-        else:
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return result.returncode != 1  # 0 ignored, 128 not a repository
+
+
+def _next_steps(console, s, out_path, csv_path, up, listed):
+    console.print("\nNext steps", style="bold")
+    step = 1
+    if s.connection == "openrouter":
+        if _env_set(starter.OPENROUTER_KEY_ENV):
             console.print(
-                f"The judge runs on {prefix} too: best a model you don't benchmark,"
-                " at least as capable as them."
+                f"  {step}. {starter.OPENROUTER_KEY_ENV} is set.", soft_wrap=True
             )
-            judge = _ask(
+        else:
+            console.print(f"  {step}. ", end="")
+            _env_lines(
                 console,
-                "Judge model",
-                lambda raw: _one(names(raw), raw),
-                "Enter one model name.",
-                default=judge_default,
-            )[0]
-    if listed and not endpoint.any_model:
-        for model in [*models, *([judge] if judge else [])]:
-            if not _is_listed(model.split(":", 1)[1], listed, prefix):
-                hint = (
-                    f" Get it: {endpoint.pull.format(model=model.split(':', 1)[1])}."
-                    if endpoint.pull
-                    else ""
-                )
+                [starter.OPENROUTER_KEY_ENV],
+                "your OpenRouter key (https://openrouter.ai/keys)",
+            )
+        step += 1
+    elif s.connection == "local":
+        builtin = providers.BUILTIN[s.server]
+        names = [m.split(":", 1)[1] for m in s.models]
+        if not up:
+            console.print(
+                f"  {step}. Start {s.server}: {builtin['start']}", soft_wrap=True
+            )
+            step += 1
+        # As `run` checks: Ollama's `x` is `x:latest`, in any case.
+        served = {n.casefold() for n in listed or []}
+        missing = [
+            m
+            for m in names
+            if listed is not None
+            and not builtin.get("any_model")
+            and m.casefold() not in served
+            and f"{m}:latest".casefold() not in served
+        ]
+        if not up and builtin.get("pull"):
+            missing = names  # unknown: say how to get them
+        for m in missing:
+            if builtin.get("pull"):
+                how = builtin["pull"].format(model=m)
+                console.print(f"  {step}. Get {m}: {how}", soft_wrap=True)
+            else:
                 console.print(
-                    f"⚠  {model}: {prefix} doesn't list it — check the name.{hint}",
-                    style="yellow",
+                    f"  {step}. {s.server} doesn't serve {m}: start it with that"
+                    " model, or fix the name in the file.",
                     soft_wrap=True,
                 )
-    return models, judge
-
-
-def _server_names(prefix):
-    """A parser of comma-separated names on ``prefix``, with or without it."""
-
-    def parse(raw):
-        names = _model_ids(raw)
-        return list(
+            step += 1
+        if up and not missing:
+            console.print(
+                f"  {step}. Nothing to set up: {s.server} runs on this machine, no key"
+                " needed.",
+                soft_wrap=True,
+            )
+            step += 1
+    else:
+        url_vars = re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", s.base_url or "")
+        needed = list(
             dict.fromkeys(
-                n if n.startswith(f"{prefix}:") else f"{prefix}:{n}" for n in names
+                ([starter.GATEWAY_URL_ENV] if s.base_url is None else url_vars)
+                + [starter.GATEWAY_KEY_ENV]
             )
         )
-
-    return parse
-
-
-def _one(names, raw):
-    if len(names) != 1:
-        raise ValueError(raw)
-    return names
-
-
-def _is_listed(name, listed, prefix) -> bool:
-    """Whether the server lists ``name`` (Ollama resolves ``x`` to ``x:latest``,
-    in any case)."""
-    if name in listed:
-        return True
-    if prefix == "ollama":
-        wanted = {name.lower(), f"{name.lower()}:latest"}
-        return any(m.lower() in wanted for m in listed)
-    return False
-
-
-def _gateway_vars(gateway) -> list[str]:
-    """The environment variables a gateway's starter reads."""
-    key = [gateway["api_key_env"]] if gateway["api_key_env"] else []
-    return providers.variables(gateway["base_url"]) + key
-
-
-def _setup_note(console, backend, gateway) -> None:
-    """What to set up before the first run, for a local server or a gateway."""
-    if backend in starter.LOCAL:
-        start = providers.BUILTIN[backend].get("start")
-        if start:
-            console.print(f"Start {backend} if it isn't running: {start}")
-    elif gateway:
-        unset = providers.unset(_gateway_vars(gateway))
+        unset = [n for n in needed if not _env_set(n)]
         if unset:
-            console.print(
-                f"Set {' and '.join(unset)} in .env (in this folder or a parent)"
-                " or export them; the YAML never holds the key."
+            console.print(f"  {step}. ", end="")
+            what = " and ".join(
+                "key" if n == starter.GATEWAY_KEY_ENV else "URL" for n in unset
             )
+            _env_lines(
+                console, unset, f"your gateway {what}".replace("URL and URL", "URL")
+            )
+        else:
+            verb = "is" if len(needed) == 1 else "are"
+            console.print(
+                f"  {step}. {' and '.join(needed)} {verb} set.", soft_wrap=True
+            )
+        step += 1
+    if csv_path:
+        console.print(
+            f"  {step}. Put your test cases in {csv_path}, one row per case; the"
+            f" prompt is in {out_path}, under `prompts:`.",
+            soft_wrap=True,
+        )
+    else:
+        console.print(
+            f"  {step}. Make {out_path} yours: the prompt is under `prompts:`, the"
+            " examples under `test_cases:`.",
+            soft_wrap=True,
+        )
+    if s.scorer_file:
+        console.print(
+            f"     The python check's scorer is {s.scorer_file}, next to it.",
+            soft_wrap=True,
+        )
+    step += 1
+    console.print(f"  {step}. Check and run it:")
+    console.print(f"       evalblink validate {_shell_path(out_path)}", soft_wrap=True)
+    console.print(
+        f"       evalblink run {_shell_path(out_path)} --dry-run", soft_wrap=True
+    )
+    console.print(f"       evalblink run {_shell_path(out_path)}", soft_wrap=True)
+    if s.connection != "openrouter":
+        console.print(
+            "  Several connections in one benchmark (OpenRouter and a local model):"
+            " see https://github.com/alexandre-darmon/evalblink/blob/main/examples/mixed.yaml",
+            style="dim",
+            soft_wrap=True,
+        )
 
 
-def _starter_config(files):
-    """The config ``files`` (``[(path, text)]``, YAML last) would load to.
-
-    A CSV is expanded from a scratch copy, exactly as ``load_config`` will
-    read it once written.
-    """
+def _starter_findings(files):
+    """``validate``'s ``(errors, warnings)`` for ``files`` (``[(path, text)]``,
+    YAML last) as they will load once written: the other files (a CSV, a
+    scorer) are written to a scratch directory and the YAML loaded from there,
+    as ``load_config`` does."""
     config = yaml.safe_load(files[-1][1])
-    if len(files) == 1:
-        return config
-    csv_path, csv_text = files[0]
     with tempfile.TemporaryDirectory() as scratch:
-        with open(
-            os.path.join(scratch, os.path.basename(csv_path)), "w", encoding="utf-8"
-        ) as f:
-            f.write(csv_text)
+        for path, text in files[:-1]:
+            with open(
+                os.path.join(scratch, os.path.basename(path)), "w", encoding="utf-8"
+            ) as f:
+                f.write(text)
         config, _ = dataset.expand(config, scratch)
-    return config
+        config["_base_dir"] = scratch
+        return _validate_config(config)  # while the scorer file exists
 
 
 def _check_writable(path, yes) -> None:
@@ -1702,9 +2320,11 @@ YAML CONFIG KEYS
                                 lmstudio:…, llamacpp:…, vllm:…
   providers                     {name: {base_url, api_key_env, api_key_header,
                                 api_key_prefix, headers, ca_bundle, check_models,
-                                concurrency, timeout, request_interval}}: move a
-                                built-in server or add an OpenAI-compatible one (a
-                                company gateway); ${VAR} reads the environment
+                                concurrency, timeout, request_interval, pricing}}:
+                                move a built-in server or add an OpenAI-compatible
+                                one (a company gateway); ${VAR} reads the
+                                environment; pricing: {model or "*": {input,
+                                output}}, USD per million tokens
   prompts[].id                  prompt identifier             (required)
   prompts[].template            Jinja2 — use {{ var }}        (required)
   prompts[].system              optional system message
@@ -1742,8 +2362,10 @@ YAML CONFIG KEYS
   test_cases[].tags             list of strings for per-category breakdown
   max_cost_usd                  --dry-run exits 1 if the estimate exceeds this
   advanced_reco                 {model, auto, instructions, max_failures, max_tokens,
-                                prompts}: the advisor of `evalblink advanced-reco`;
-                                auto: true asks it after each run with a failure
+                                prompts, variants}: the advisor of `evalblink
+                                advanced-reco`; auto: true asks it after each run
+                                with a failure; variants: N writes N prompt
+                                variants as a new benchmark instead
 
 EXAMPLES
   evalblink run                                  # the only YAML in benchmarks/
@@ -1811,26 +2433,43 @@ CONFIG KEYS (advanced_reco: block of the benchmark YAML)
                 (default: 30)
   max_tokens    the advisor's output budget (default: 8192)
   prompts       only these prompt ids
+  variants      1-5: write that many prompt variants as a new benchmark instead
+                of the advice (--variants replaces it; --variants 0: the advice)
 
 The advice is kept general: the test cases are a sample, and a prompt tuned to
 them would overfit. Pipeline errors (API, judge or scorer failures) are not
 prompt failures: they are counted, never sent. The recommendations are printed
 and saved as results/<run>.reco-<model>.md, with the call's tokens and cost.
 
+PROMPT VARIANTS (--variants N)
+N rewrites (1-5) of one prompt — the run's best, or --prompt ID — by strategy,
+in this order: fix (minimal general edits), concise (about half the length or
+less), restructured, then alternatives. They are written into a copy of the
+benchmark, <config>.variants.yaml next to it (--out: another name in that
+directory; --force: overwrite), with its comments and test cases unchanged; a
+report goes to results/<run>.variants-<model>.md. A variant that drops a
+variable of the base, or uses one the test cases don't provide, is dropped;
+text it shares with a test case is flagged as a possible leak. They come from
+these test cases' results: confirm a gain on new inputs before shipping.
+
 EXAMPLES
   evalblink advanced-reco                         # the only YAML in benchmarks/, its latest run
   evalblink advanced-reco benchmarks/my.yaml --run 2026-10-30_0814
   evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b   # another advisor
+  evalblink advanced-reco benchmarks/my.yaml --variants 3         # → benchmarks/my.variants.yaml
+  evalblink run benchmarks/my.variants.yaml                       # each variant against the original
 """
 
 
 EXAMPLES_INIT = """\
 EXAMPLES
   evalblink init                         # a few questions, Enter = defaults
-  evalblink init --backend ollama        # models on a local server (or lmstudio, llamacpp, vllm, gateway)
   evalblink init evals/support.yaml      # choose the file
-  evalblink init --yes                   # no questions
+  evalblink init --yes                   # no questions: OpenRouter, exact_match
   evalblink init --csv                   # test cases in a spreadsheet, next to the YAML
+  evalblink init --yes --connection local --server ollama --models llama3.2 \\
+      --checks contains,llm_judge --reco
+  evalblink init --yes --connection gateway --models gpt-4o-mini --checks regex
 """
 
 
@@ -1917,7 +2556,17 @@ def build_parser():
     run_p.add_argument(
         "--dry-run",
         action="store_true",
-        help="estimate cost from the OpenRouter pricing catalog without running the benchmark",
+        help=(
+            "estimate cost from the OpenRouter pricing catalog (local and"
+            " gateway models: providers.<name>.pricing, else $0) without"
+            " running the benchmark"
+        ),
+    )
+    run_p.add_argument(
+        "--no-keep-awake",
+        action="store_true",
+        help="let the machine idle-sleep during the run (by default evalblink keeps"
+        " it awake while it calls models)",
     )
     run_p.set_defaults(func=cmd_run)
 
@@ -2010,9 +2659,43 @@ def build_parser():
         " provider:model",
     )
     reco_p.add_argument(
+        "--variants",
+        metavar="N",
+        type=_variants_count,
+        help=f"write N variants (1–{reco.MAX_VARIANTS}) of one prompt as a new"
+        " benchmark instead of the advice: fix, concise, restructured, then"
+        " alternatives (default: advanced_reco.variants; 0: the advice even"
+        " when that is set)",
+    )
+    reco_p.add_argument(
+        "-p",
+        "--prompt",
+        metavar="ID",
+        help="with --variants: the prompt to vary, any prompt of the run"
+        " (default: the run's best, within advanced_reco.prompts)",
+    )
+    reco_p.add_argument(
+        "-o",
+        "--out",
+        metavar="PATH",
+        help="with --variants: the new benchmark, in the config's directory"
+        " (default: <config>.variants.yaml next to it)",
+    )
+    reco_p.add_argument(
+        "--force",
+        action="store_true",
+        help="with --variants: overwrite the new benchmark if it exists",
+    )
+    reco_p.add_argument(
         "--no-cache",
         action="store_true",
         help="bypass the local cache and force a fresh call",
+    )
+    reco_p.add_argument(
+        "--no-keep-awake",
+        action="store_true",
+        help="let the machine idle-sleep during the advisor call (kept awake by"
+        " default)",
     )
     reco_p.set_defaults(func=cmd_advanced_reco)
 
@@ -2031,11 +2714,12 @@ def build_parser():
     # --- init ---
     init_p = subparsers.add_parser(
         "init",
-        help="write a commented starter benchmark YAML (a few questions)",
-        description="Ask a name, an evaluation mode, where the models run and which "
-        "ones, then write a "
-        "complete, commented benchmark that validates and runs as-is. Edit its "
-        "example test cases in your editor.",
+        help="write a working starter benchmark (a few questions)",
+        description="Ask a name, how the models are reached (OpenRouter, a local"
+        " server, a company gateway), the models, the checks to show and whether"
+        " to ask an advisor after each run; then write a commented benchmark that"
+        " validates and runs as-is, with four example test cases (three meant to"
+        " pass, one meant to fail), and print what is left to set up.",
         epilog=EXAMPLES_INIT,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -2048,14 +2732,41 @@ def build_parser():
         "-y",
         "--yes",
         action="store_true",
-        help="no questions: write the exact_match starter with the default model",
+        help="no questions: the answers come from the options below, else the"
+        " defaults (OpenRouter, the default model, exact_match, no advisor)",
     )
     init_p.add_argument(
-        "--backend",
-        choices=starter.BACKENDS,
-        help="where the models run, without asking: openrouter (the default with"
-        " --yes), a local server (ollama, lmstudio, llamacpp, vllm) or gateway"
-        " (an OpenAI-compatible API, its URL read from CUSTOM_URL)",
+        "--connection",
+        choices=list(starter.CONNECTIONS),
+        help="how the models are reached (default: asked, or openrouter)",
+    )
+    init_p.add_argument(
+        "--server",
+        choices=list(starter.SERVERS),
+        help="with --connection local: the server (default: asked, or ollama)",
+    )
+    init_p.add_argument(
+        "--url",
+        help="with --connection gateway: its base URL (default: asked, or"
+        " ${GATEWAY_URL} from the environment)",
+    )
+    init_p.add_argument(
+        "--models",
+        help="comma-separated models to compare (local and gateway: their own"
+        " names, without the prefix)",
+    )
+    init_p.add_argument(
+        "--checks",
+        help="comma-separated checks for the examples: "
+        + ", ".join(starter.CHECKS)
+        + " (default: asked, or exact_match)",
+    )
+    init_p.add_argument(
+        "--reco",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="ask an advisor model for prompt advice after each run"
+        " (advanced_reco.auto; default: asked, or no)",
     )
     init_p.add_argument(
         "--csv",
@@ -2184,6 +2895,7 @@ def main(argv=None):
         sys.stderr.flush()
         # Skip joining worker threads still blocked in an HTTP read (up to the
         # 120 s timeout); there is nothing left to write.
+        awake.release()
         os._exit(130)
     except EOFError:  # `init` with stdin closed
         sys.exit("\nNo input — aborted.")

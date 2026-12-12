@@ -611,6 +611,19 @@ def _usage_value(usage: dict, key: str, endpoint: Endpoint):
     return 0 if value is None else value
 
 
+def _priced(result: dict, endpoint: Endpoint) -> dict:
+    """``result`` with its cost from the provider's ``pricing`` when it prices
+    this model: prompt tokens × input + completion tokens × output. The price
+    the user configured (their contract price) wins over a cost the server
+    reports. Applied on the way out, to a fresh reply and a cache hit alike,
+    so the cache keeps the server's figures and a price change needs no refetch."""
+    if endpoint.price is None:
+        return result
+    price_in, price_out = endpoint.price
+    cost = result["prompt_tokens"] * price_in + result["completion_tokens"] * price_out
+    return {**result, "cost": cost}
+
+
 def openrouter_request(
     client: httpx.Client,
     prompt: str,
@@ -632,7 +645,9 @@ def openrouter_request(
     by a provider from ``providers.BUILTIN`` or the config's ``providers:``
     block (``providers_config``). A local server's missing usage fields count
     as 0 (so its reply costs 0 unless it reports a cost), and it gets its own
-    ``timeout`` and ``concurrency`` from the provider settings.
+    ``timeout`` and ``concurrency`` from the provider settings. A provider whose
+    ``pricing`` prices the model sets the cost from the tokens instead
+    (``_priced``), on a cache hit too; the cache key never includes it.
 
     ``latency_s`` is the wall time of the attempt that succeeded, in seconds:
     request sent → reply parsed, without the retries and backoff waits before
@@ -696,13 +711,16 @@ def openrouter_request(
         # stale-format entry is a miss (refetched and overwritten), not a crash.
         if cached is not None and _result_problem(cached) is None:
             latency = cached.get("latency_s")
-            return {
-                **{k: cached[k] for k in _RESULT_KEYS},
-                "response": clean_text(cached["response"]),
-                "latency_s": _latency(latency),
-                "finish_reason": _finish(cached.get("finish_reason")),
-                "from_cache": True,
-            }
+            return _priced(
+                {
+                    **{k: cached[k] for k in _RESULT_KEYS},
+                    "response": clean_text(cached["response"]),
+                    "latency_s": _latency(latency),
+                    "finish_reason": _finish(cached.get("finish_reason")),
+                    "from_cache": True,
+                },
+                endpoint,
+            )
 
     headers = _endpoint_headers(endpoint)
     label = _label(endpoint)
@@ -844,7 +862,7 @@ def openrouter_request(
     request_result["response"] = clean_text(request_result["response"])
     if use_cache:
         _cache_set(key, request_result)
-    return {**request_result, "from_cache": False}
+    return _priced({**request_result, "from_cache": False}, endpoint)
 
 
 def _finish(value) -> str | None:

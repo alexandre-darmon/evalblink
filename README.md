@@ -4,11 +4,11 @@ Vendor-neutral Python CLI to benchmark LLM prompts and models on your own data: 
 
 ```bash
 pipx install evalblink        # or: uv tool install evalblink
-evalblink init                # a few questions (Enter = defaults) → a starter benchmark that runs as-is
+evalblink init                # a few questions (Enter = defaults) → a benchmark that runs as-is
 evalblink run benchmarks/my-benchmark.yaml
 ```
 
-`init` asks where the models run: OpenRouter, a local server (Ollama, LM Studio, llama.cpp, vLLM) or your company's gateway, and lists the models the server has. Rather keep your test cases in a spreadsheet? `evalblink init --csv` writes them as `benchmarks/my-benchmark.csv`, next to the YAML.
+Rather keep your test cases in a spreadsheet? `evalblink init --csv` writes them as `benchmarks/my-benchmark.csv`, next to the YAML.
 
 Ready-made configs, one per setup, in [`examples/`](https://github.com/alexandre-darmon/evalblink/tree/main/examples): [OpenRouter](https://github.com/alexandre-darmon/evalblink/blob/main/examples/openrouter.yaml), [local models](https://github.com/alexandre-darmon/evalblink/blob/main/examples/local.yaml), a [company gateway](https://github.com/alexandre-darmon/evalblink/blob/main/examples/company_gateway.yaml), [local and hosted in one table](https://github.com/alexandre-darmon/evalblink/blob/main/examples/mixed.yaml), and [prompt recommendations](https://github.com/alexandre-darmon/evalblink/blob/main/examples/advanced_reco.yaml).
 
@@ -43,7 +43,7 @@ New to prompt evaluation? Four short [methodology guides](https://github.com/ale
 | Latency | p50 / p95 per combo, and its change in `compare` |
 | Per-category breakdown | Tags, with automatic warnings |
 | Run comparison | `compare`, per-case transitions with `--detailed`, a CI regression gate |
-| Prompt advice | `advanced-reco`: a model of your choice reads the failed cases and proposes general prompt edits and a revised template |
+| Prompt advice | `advanced-reco`: a model of your choice reads the failed cases and proposes general prompt edits and a revised template; `--variants N` writes N rewrites of a prompt (one much more concise) into a new benchmark, ready to run on the same test cases |
 | CI | Exit codes, a quality gate, a GitHub Action |
 | Reports | Terminal, JSON, Markdown |
 | Cache | Every reply cached locally: a rerun is reproducible and makes no new paid call |
@@ -269,6 +269,7 @@ max_cost_usd: 1.00                      # `run --dry-run` exits 1 when the estim
 concurrency: 5                          # default 5: requests at a time, 1–100
 request_interval: 0                     # default 0: seconds between two requests to a server (rate limits)
 repeats: 1                              # default 1: runs of each case; above 1, flaky cases are reported
+keep_awake: true                        # default true: no idle sleep while `run` calls models
 
 advanced_reco:                          # optional: prompt advice from failed cases (see Prompt recommendations)
   model: "openai/gpt-oss-20b"           # the advisor: OpenRouter or provider:model
@@ -277,6 +278,7 @@ advanced_reco:                          # optional: prompt advice from failed ca
   max_failures: 30                      # default 30: failed cases sent at most
   max_tokens: 8192                      # default 8192: the advisor's output budget
   # prompts: [v1]                       # default: every prompt of the run
+  # variants: 3                         # write 3 prompt variants as a new benchmark instead (1-5)
 
 variables:                              # shared by every prompt; a test case's own variables win
   labels: "billing, bug, account, other"
@@ -322,6 +324,7 @@ test_cases:                             # this list, or {file: cases.csv, evalua
 | `request_interval` | `0` | Seconds between two requests to one server |
 | `repeats` | `1` | Runs of each case, to measure flakiness |
 | `advanced_reco` | off | The advisor model for `evalblink advanced-reco` |
+| `keep_awake` | `true` | Keep the machine from idle-sleeping while `run` and `advanced-reco` call models |
 
 Every key, its accepted values and what `validate` checks: [Configuration reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#configuration-reference).
 
@@ -408,7 +411,6 @@ models:
 ```bash
 ollama pull llama3.2
 evalblink run benchmarks/local_models.yaml
-evalblink init --backend ollama     # or a starter of your own, with the models Ollama has
 ```
 
 Details: [Local and self-hosted models](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#local-and-self-hosted-models). A company gateway: see the next section.
@@ -418,8 +420,6 @@ Details: [Local and self-hosted models](https://github.com/alexandre-darmon/eval
 ## Company LLM gateways
 
 A company gateway that speaks the OpenAI chat completions API (an internal "LLM as a service", LiteLLM, a proxy in front of Azure OpenAI or vLLM) is a provider you declare under `providers:`. When every model and the judge use its prefix, nothing goes to openrouter.ai and no OpenRouter key is needed.
-
-`evalblink init --backend gateway` writes a starter for it: it asks the provider name, the URL (default: read from `CUSTOM_URL`) and the key's variable, then lists the gateway's models once those variables are set. By hand:
 
 **1. Put the address and the key in the environment.** The YAML holds no secret, so one file serves a test and a production gateway:
 
@@ -448,6 +448,8 @@ providers:
     timeout: 300                       # seconds per attempt (default 600)
     concurrency: 4                     # requests at a time to this gateway (default: the run's)
     # request_interval: 3              # seconds between two requests to it (default: the run's, 0)
+    pricing:                           # USD per million tokens, for --dry-run and the run's costs
+      "*": {input: 1.00, output: 4.00}   # every model of this gateway (or one entry per model name)
 
 models:                                # names as the gateway knows them
   - "custom:mistral-large"
@@ -501,7 +503,7 @@ Before the first call, `run` checks that every variable is set and asks the gate
 
 With `check_models: false`, refused credentials are only a warning and model names aren't checked.
 
-The prompt advisor can run there too (`advanced_reco: {model: "custom:gpt-4.1"}`), so a run, its judge and its [recommendations](https://github.com/alexandre-darmon/evalblink#prompt-recommendations) never leave the gateway. Calls through the gateway are retried, cached and timed like OpenRouter ones. They cost $0 unless the gateway reports `usage.cost` in its replies, and `--dry-run` counts them at $0. Gateway models and OpenRouter or local ones can share one table. Request parameters (`response_format`, `seed`, `top_p`, `extra_body`) go under `inference:`.
+The prompt advisor can run there too (`advanced_reco: {model: "custom:gpt-4.1"}`), so a run, its judge and its [recommendations](https://github.com/alexandre-darmon/evalblink#prompt-recommendations) never leave the gateway. Calls through the gateway are retried, cached and timed like OpenRouter ones. Their cost comes from the provider's `pricing` (USD per million input and output tokens, per model name or `"*"` for all; it wins over a cost the gateway reports): `--dry-run`, `max_cost_usd` and the results' costs use it. Without `pricing` they cost $0 unless the gateway reports `usage.cost` in its replies, and `--dry-run` counts them at $0. Gateway models and OpenRouter or local ones can share one table. Request parameters (`response_format`, `seed`, `top_p`, `extra_body`) go under `inference:`.
 
 Details: [Company LLM gateways](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#company-llm-gateways) (proxies, TLS, `${VAR}` rules, URL masking). The same with every setting commented: [`examples/company_gateway.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/company_gateway.yaml). Another example: [`benchmarks/custom_labeling.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/custom_labeling.yaml), with test cases from a CSV.
 
@@ -549,7 +551,7 @@ Estimate only — completion tokens assume max_tokens (capped at each model's ou
 
 </details>
 
-The estimate is a ceiling (every reply assumed to use `max_tokens`), from OpenRouter's public price list, with no key and no completion call. With `max_cost_usd` set, it exits 1 over budget; a misspelled model ID exits 1 with a `did you mean`. Every response is cached, so rerunning after a prompt change only pays for the new calls.
+The estimate is a ceiling (every reply assumed to use `max_tokens`), from OpenRouter's public price list, with no key and no completion call; a gateway or local model is priced from its provider's [`pricing`](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#token-prices-for-a-gateway) (unknown if that `pricing` has no price for it), else $0. With `max_cost_usd` set, it exits 1 over budget; a misspelled model ID exits 1 with a `did you mean`. Every response is cached, so rerunning after a prompt change only pays for the new calls.
 
 ---
 
@@ -599,6 +601,7 @@ advanced_reco:
   max_failures: 30              # default 30: failed cases sent at most, in turn from each model × prompt
   max_tokens: 8192              # default 8192: the advisor's answer budget; raise it if the answer is cut
   prompts: [v1]                 # default: every prompt of the run
+  # variants: 3                 # optional, 1-5: write prompt variants as a new benchmark (below)
 ```
 
 **2. Pick where the advisor runs.** It reads your test cases' inputs, so put it where your data may go:
@@ -622,6 +625,16 @@ evalblink compare                            # 5. is the gain beyond noise?
 ```
 
 With `auto: true`, step 2 happens at the end of every `run` that has a failed case: `run` checks the advisor before it starts, prints the path of the recommendations and their cost after the results, and `--dry-run` adds the advisor's worst-case cost to the estimate. A failed advisor call is only a warning: it never changes `run`'s exit code. Each run then pays for one more call, so keep `auto: false` in CI.
+
+**Prompt variants, ready to run.** `--variants N` (1 to 5) asks the advisor for N rewrites of one prompt instead of advice, and writes a new benchmark next to the config: the same file, comments and test cases untouched, with the variants added as new prompts.
+
+```bash
+evalblink advanced-reco bench.yaml --variants 3      # → bench.variants.yaml (+ results/<run>.variants-<advisor>.md)
+evalblink run bench.variants.yaml                    # the original prompt comes from the cache; each variant is scored
+evalblink compare                                    # the variants against the run they came from (a filtered run: name both)
+```
+
+The strategies come in this order: `fix` (minimal general edits for the failure patterns), `concise` (about half the length or less, for production cost; with 2 variants or more it is always one of them), `restructured` (role, rules, output format, definitions), then `alternative` approaches. The base prompt is the run's best (`--prompt ID` picks another); with no failed case, `fix` tightens it instead. No test case is added or changed. The advisor is told never to copy a test case into a prompt, and each variant is checked: one that drops a variable of the base or uses one no test case provides is dropped, and text it shares with a test case (6 words in a row, a code like `STAFF50`) is flagged as a possible leak. The variants were written from these same test cases' results, so a gain on them may not carry over: confirm it on new inputs before shipping, and remember that a difference "within noise" is not a gain. `advanced_reco.variants: 3` does the same without the flag (`--variants 0` then gives the advice), and after every run with `auto: true` (not of a generated file: running it never writes more variants).
 
 <details>
 <summary>What the advisor gets, and an example of what you get</summary>
@@ -695,6 +708,7 @@ Settings for common situations. Each goes in the benchmark YAML unless said othe
 | Cap spending | `max_cost_usd: 2.00`, and `evalblink run bench.yaml --dry-run` before each run |
 | Iterate on a slice | `evalblink run bench.yaml -m <model> -p v2 -t edge_case -n 10` |
 | Keep confidential data in-house | every model, the judge and the advisor on a gateway (`custom:…`) or local (`ollama:…`): nothing goes to openrouter.ai |
+| Run a long benchmark on a laptop | Nothing: `run` keeps the machine from idle-sleeping until it ends (`--no-keep-awake` or `keep_awake: false` to allow it). Closing the lid still sleeps it, so keep it open and plugged in |
 | Separate two prompts that score alike | more test cases: the 95 % interval narrows with their number, not with repeats |
 
 ---
@@ -743,6 +757,7 @@ Or call the CLI in any CI: `evalblink run` exits 1 on the gate, and `evalblink c
 | `… refused the credentials (HTTP 401)` | Check the key's variable, `api_key_header` and `api_key_prefix` |
 | A local model seems to ignore the end of a long input | The server's context window is too small and it truncates silently: raise it in the server (Ollama: `OLLAMA_CONTEXT_LENGTH=8192 ollama serve`) |
 | A local run is slow | A built-in local server gets one request at a time, so latency isn't inflated by its queue; if it serves requests in parallel, raise `providers.<name>.concurrency` |
+| The machine slept in the middle of a long run | `run` prevents idle sleep (macOS `caffeinate`, Windows, Linux with `systemd-inhibit`), not the sleep of a closed lid or a low battery: keep the lid open and the laptop plugged in |
 | `advanced-reco` answer cut off | Raise `advanced_reco.max_tokens`, or send fewer cases (`max_failures`, `prompts`) |
 | `Nothing to improve: every scored case passed.` | `advanced-reco` has no failed case to analyse: add harder test cases |
 
@@ -758,6 +773,7 @@ evalblink run benchmarks/classification.yaml
 evalblink run benchmarks/classification.yaml -v          # verbose: per-case detail
 evalblink run benchmarks/classification.yaml --no-cache  # bypass the response cache (candidate and judge calls)
 evalblink run benchmarks/classification.yaml --dry-run   # estimate cost, no completion calls, no API key needed
+evalblink run benchmarks/classification.yaml --no-keep-awake  # let the machine idle-sleep (kept awake by default)
 evalblink run my_benchmark.yaml -m openai/gpt-4o-mini -p v2   # one model, one prompt (repeatable)
 evalblink run my_benchmark.yaml --tag edge_case --limit 5     # a slice of the test cases
 evalblink run my_benchmark.yaml -t edge_case -t billing -n 5  # short flags; cases with any of the tags, then the first 5
@@ -780,6 +796,7 @@ evalblink report results/<run>.json
 evalblink advanced-reco                                  # the only YAML in benchmarks/, its latest run
 evalblink advanced-reco benchmarks/my.yaml --run <run>   # a run ID (prefix) or a results path
 evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b --no-cache   # another advisor, a fresh call
+evalblink advanced-reco benchmarks/my.yaml --variants 3 --prompt v1 --out benchmarks/my_v2.yaml --force   # 3 variants of v1 as a new benchmark
 
 # List past runs
 evalblink history
@@ -792,11 +809,12 @@ evalblink models --free --text     # text in, text-only out (drops audio/image g
 evalblink models --min-context 100k
 evalblink models --no-cache          # refetch instead of using the 24h catalog cache
 
-# Write a commented starter benchmark (a few questions; --yes for none)
+# Write a working starter benchmark: connection, models, checks, advisor (--yes for no questions)
 evalblink init
 evalblink init my-eval.yaml --yes
-evalblink init --backend gateway     # where the models run: openrouter, ollama, lmstudio, llamacpp, vllm, gateway
 evalblink init --csv                 # its test cases in a CSV next to it (my-benchmark.csv)
+evalblink init --yes --connection local --server ollama --models llama3.2 --checks contains,llm_judge --reco
+evalblink init --yes --connection gateway --models gpt-4o-mini --checks regex,json_schema --no-reco
 
 # Cache management
 evalblink cache stats
