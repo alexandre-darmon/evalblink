@@ -524,6 +524,48 @@ def test_distinctive_tokens_are_flagged_but_short_numbers_are_not():
     assert {"case": "c2", "text": "staff50"} not in reco.leaks(variant, base, TEXTS)
 
 
+def test_numbers_with_separators_are_single_distinctive_tokens():
+    """A price, a percentage or a grouped number copied from a case is one
+    token, flagged when it has 3 digits or more; its parts are not."""
+    assert reco._words("Costs 9.90 euros, 1,200 items, 12.5% off.") == [
+        "costs",
+        "9.90",
+        "euros",
+        "1,200",
+        "items",
+        "12.5",
+        "off",
+    ]
+    texts = {"lj": ["Gives the exact price of express delivery: 9.90 euros."]}
+    texts["n"] = ["1,200 items get 12.5% off; 1.5 days"]
+    variant = _variant(
+        "{{ q }}",
+        system="Express delivery costs 9.90 euros. Orders over 1,200 items get"
+        " 12.5% off, in 1.5 days.",
+    )
+    assert reco.leaks(variant, BASE, texts) == [
+        {"case": "lj", "text": "9.90"},
+        {"case": "n", "text": "1,200"},
+        {"case": "n", "text": "12.5"},
+    ]
+    # in the base prompt already, or a short plain number: not a leak
+    base = {**BASE, "template": "Express costs 9.90 euros. {{ q }}"}
+    assert {"case": "lj", "text": "9.90"} not in reco.leaks(variant, base, texts)
+    assert reco.leaks(_variant("Up to 90 items. {{ q }}"), BASE, {"c": ["90"]}) == []
+    # a generic numeric rule (2 digits with a separator) is no leak
+    base = _variant("Split the budget. Reply as JSON.")
+    variant = _variant("Split the budget. Percents must sum to 1.0. Reply as JSON.")
+    texts = {"c1": ["1.0", "0.5", "web"]}
+    assert reco.leaks(variant, base, texts) == []
+    variant = _variant("Percents must sum to 1.00, steps of 0.25. {{ q }}")
+    assert reco.leaks(variant, BASE, {"c1": ["1.00", "0.25"]}) == [
+        {"case": "c1", "text": "0.25"},
+        {"case": "c1", "text": "1.00"},
+    ]
+    # a sentence ending in a number is no decimal
+    assert reco._words("order 42. Then") == ["order", "42", "then"]
+
+
 def test_long_leaks_are_truncated():
     words = " ".join(f"word{chr(97 + i)}" for i in range(20))
     found = reco.leaks(_variant(words), BASE, {"c9": [words]})
@@ -969,8 +1011,13 @@ def test_prompt_option_picks_the_base(http, tmp_path, capsys):
     assert _cli(argv) == 0
     user = calls[0]["json"]["messages"][-1]["content"]
     assert "Prompt `v1` failed no scored case" in user and "tighten" in user
-    assert "(no failed case: the fix variant tightens it)" in capsys.readouterr().out
-    [md] = (tmp_path / "results").glob("*.variants-m-advisor.md")
+    out = capsys.readouterr().out
+    assert "(no failed case: the fix variant tightens it)" in out
+    # a second report on the same run and advisor: numbered, never overwritten
+    [first] = (tmp_path / "results").glob("*.variants-m-advisor.md")
+    [md] = (tmp_path / "results").glob("*.variants-m-advisor-2.md")
+    assert f"Report: results/{md.name} (" in out
+    assert "v2-fix" in first.read_text() and "v1-fix" not in first.read_text()
     assert (
         "> No case of the base prompt failed: the `fix` variant tightens and"
         " clarifies it instead." in md.read_text()
@@ -1002,7 +1049,7 @@ def test_prompt_option_may_name_a_prompt_outside_the_scope(http, tmp_path, capsy
         ["advanced-reco", "bench.yaml", "--variants", "1", "--force"]
     )
     assert message.startswith("None of advanced_reco.prompts (v1) ran in results/")
-    assert message.endswith("pass --prompt ID to vary another prompt of the run.")
+    assert message.endswith("pass --prompt ID to vary another prompt of the config.")
     assert len(calls) == 1
     # the advice keeps its own scope check
     message = _exit_message(["advanced-reco", "bench.yaml"])
@@ -1039,8 +1086,72 @@ def test_unknown_prompt_option_lists_the_prompts_of_the_run(http, tmp_path):
     message = _exit_message(
         ["advanced-reco", "bench.yaml", "--variants", "1", "-p", "v9"]
     )
-    assert message.startswith("Prompt 'v9' did not run in results/")
+    assert message == (
+        "Prompt 'v9' is not in bench.yaml: pass one of v1, or run advanced-reco on"
+        " the config that holds it."
+    )
+    assert calls == []
+
+
+def test_a_prompt_of_the_config_that_did_not_run_is_refused(http, tmp_path):
+    http(_reply("no"))
+    _bench(tmp_path, TWO_PROMPTS.replace("  prompts: [v1]\n", ""))
+    assert _cli(["run", "bench.yaml", "-p", "v1"]) in (0, 1)
+    calls = http(_reply(THREE))
+    message = _exit_message(
+        ["advanced-reco", "bench.yaml", "--variants", "1", "-p", "v2"]
+    )
+    assert message.startswith("Prompt 'v2' did not run in results/")
     assert message.endswith("pass one of v1.")
+    assert calls == []
+
+
+def _run_the_variants_file(http, tmp_path):
+    """bench.yaml (v1, which fails) → bench.variants.yaml (v1, v1-fix) → its
+    run, the newest of the benchmark, where v1-fix scores best."""
+    _run(http, tmp_path, _reply("no"))
+    http(_reply(_answer(_variant("A {{ q }}"))))
+    assert _cli(["advanced-reco", "bench.yaml", "--variants", "1"]) == 0
+    http(_reply("no"), _reply("yes"))  # v1 fails, v1-fix passes
+    assert _cli(["run", "bench.variants.yaml", "--limit", "1"]) in (0, 1)
+
+
+def test_the_base_is_a_prompt_of_the_config_not_of_a_newer_variants_run(
+    http, tmp_path, capsys
+):
+    """The newest run is the variants file's, where v1-fix is best: the base
+    of bench.yaml's variants is still v1, so the new file holds its base."""
+    _run_the_variants_file(http, tmp_path)
+    capsys.readouterr()
+    calls = http(_reply(_answer(_variant("B {{ q }}"))))
+    argv = ["advanced-reco", "bench.yaml", "--variants", "1", "--out", "y.yaml"]
+    assert _cli(argv) == 0
+    assert (
+        "Write 1 variant of prompt `v1`" in calls[0]["json"]["messages"][-1]["content"]
+    )
+    prompts = [p["id"] for p in _load(tmp_path / "y.yaml")["prompts"]]
+    assert prompts == ["v1", "v1-fix"]
+    assert "base prompt 'v1'" in (tmp_path / "y.yaml").read_text()
+
+    # --prompt may not name the variant: it is not in bench.yaml
+    message = _exit_message(
+        ["advanced-reco", "bench.yaml", "--variants", "1", "-p", "v1-fix"]
+    )
+    assert message.startswith("Prompt 'v1-fix' is not in bench.yaml: pass one of v1")
+    assert len(calls) == 1
+
+
+def test_a_run_with_none_of_the_configs_prompts_is_refused(http, tmp_path):
+    _run(http, tmp_path, _reply("no"))
+    other = BENCH.replace("  - id: v1\n", "  - id: w1\n")
+    _bench(tmp_path, other, name="other.yaml")
+    calls = http(_reply(THREE))
+    message = _exit_message(["advanced-reco", "other.yaml", "--variants", "1"])
+    assert message.startswith("None of the prompts of other.yaml (w1) ran in results/")
+    assert message.endswith(
+        "it is a run of another config of 'Reco'. Run other.yaml first, or pass its"
+        " run with --run."
+    )
     assert calls == []
 
 
@@ -1473,6 +1584,7 @@ def test_auto_variants_use_the_whole_config_despite_run_filters(http, tmp_path, 
     run_id = json.loads(record.read_text())["run_id"]
     assert f"evalblink compare {run_id} <new run ID>" in out
     assert "that run used --limit 1: name both runs" in out
+    assert "the original prompts didn't move" in out
     assert "  evalblink compare   " not in out
 
 
@@ -1483,7 +1595,11 @@ def test_unfiltered_runs_get_plain_compare(http, tmp_path, capsys):
     assert _cli(["advanced-reco", "bench.yaml", "--variants", "1"]) == 0
     out = capsys.readouterr().out
     assert "evalblink compare" in out and "<new run ID>" not in out
-    assert "against the run the variants came from" in out
+    assert "# the original prompts didn't move" in out
+    assert "variants came from" not in out
+    # the variants are judged in the new run's table, not by compare
+    assert "The new run's results table compares the variants" in out
+    assert "only as new combos" in out
 
 
 def test_running_a_generated_file_with_auto_writes_no_new_variants(

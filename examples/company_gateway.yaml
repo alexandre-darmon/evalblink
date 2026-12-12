@@ -98,5 +98,6 @@ test_cases:
       The reply is the label "bug": the freeze is what needs fixing, the slow
       support is a side issue. Any other label, or more than the label, fails.
 
-# Cost reads $0 unless the gateway reports a numeric `usage.cost` in its replies;
-# `--dry-run` always counts gateway models at $0.
+# Cost comes from `pricing` above (USD per million tokens; it replaces a `usage.cost`
+# the gateway reports), in `--dry-run` and in the run. Without `pricing`, it reads $0
+# unless the gateway reports a numeric `usage.cost`, and `--dry-run` counts it at $0.

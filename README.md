@@ -247,6 +247,7 @@ models:                                 # one row per model × prompt
 #     timeout: 600                      # seconds per attempt
 #     concurrency: 4                    # requests at a time to this server (built-in local servers: 1)
 #     request_interval: 0               # seconds between two requests to this server
+#     pricing: {"*": {input: 1.00, output: 4.00}}  # USD per million tokens, for --dry-run and the run's costs (default: none: $0 unless the server reports usage.cost)
 
 inference:                              # the same for every candidate call (not the judge)
   temperature: 0                        # default 0: with the cache, a rerun is reproducible
@@ -631,10 +632,12 @@ With `auto: true`, step 2 happens at the end of every `run` that has a failed ca
 ```bash
 evalblink advanced-reco bench.yaml --variants 3      # → bench.variants.yaml (+ results/<run>.variants-<advisor>.md)
 evalblink run bench.variants.yaml                    # the original prompt comes from the cache; each variant is scored
-evalblink compare                                    # the variants against the run they came from (a filtered run: name both)
+evalblink compare                                    # the original prompt didn't move (a filtered run: name both)
 ```
 
-The strategies come in this order: `fix` (minimal general edits for the failure patterns), `concise` (about half the length or less, for production cost; with 2 variants or more it is always one of them), `restructured` (role, rules, output format, definitions), then `alternative` approaches. The base prompt is the run's best (`--prompt ID` picks another); with no failed case, `fix` tightens it instead. No test case is added or changed. The advisor is told never to copy a test case into a prompt, and each variant is checked: one that drops a variable of the base or uses one no test case provides is dropped, and text it shares with a test case (6 words in a row, a code like `STAFF50`) is flagged as a possible leak. The variants were written from these same test cases' results, so a gain on them may not carry over: confirm it on new inputs before shipping, and remember that a difference "within noise" is not a gain. `advanced_reco.variants: 3` does the same without the flag (`--variants 0` then gives the advice), and after every run with `auto: true` (not of a generated file: running it never writes more variants).
+The new run's results table is where the variants are compared with their base: each score with its 95 % interval, `within noise` when a difference isn't real, and the **Best value** line. `evalblink compare` lists the variants only as new combos (`only in B`): it checks that the prompts both runs share didn't move.
+
+The strategies come in this order: `fix` (minimal general edits for the failure patterns), `concise` (about half the length or less, for production cost; with 2 variants or more it is always one of them), `restructured` (role, rules, output format, definitions), then `alternative` approaches. The base prompt is the run's best among the config's prompts (`--prompt ID` picks another of them); with no failed case, `fix` tightens it instead. No test case is added or changed. The advisor is told never to copy a test case into a prompt, and each variant is checked: one that drops a variable of the base or uses one no test case provides is dropped, and text it shares with a test case (6 words in a row, a code like `STAFF50`, a number like `9.90` or `1,200`) is flagged as a possible leak. The variants were written from these same test cases' results, so a gain on them may not carry over: confirm it on new inputs before shipping, and remember that a difference "within noise" is not a gain. `advanced_reco.variants: 3` does the same without the flag (`--variants 0` then gives the advice), and after every run with `auto: true` (not of a generated file: running it never writes more variants).
 
 <details>
 <summary>What the advisor gets, and an example of what you get</summary>
