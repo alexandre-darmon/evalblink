@@ -526,7 +526,7 @@ def test_distinctive_tokens_are_flagged_but_short_numbers_are_not():
 
 def test_numbers_with_separators_are_single_distinctive_tokens():
     """A price, a percentage or a grouped number copied from a case is one
-    token, flagged whatever its digit count; its parts are not."""
+    token, flagged when it has 3 digits or more; its parts are not."""
     assert reco._words("Costs 9.90 euros, 1,200 items, 12.5% off.") == [
         "costs",
         "9.90",
@@ -546,13 +546,22 @@ def test_numbers_with_separators_are_single_distinctive_tokens():
     assert reco.leaks(variant, BASE, texts) == [
         {"case": "lj", "text": "9.90"},
         {"case": "n", "text": "1,200"},
-        {"case": "n", "text": "1.5"},
         {"case": "n", "text": "12.5"},
     ]
     # in the base prompt already, or a short plain number: not a leak
     base = {**BASE, "template": "Express costs 9.90 euros. {{ q }}"}
     assert {"case": "lj", "text": "9.90"} not in reco.leaks(variant, base, texts)
     assert reco.leaks(_variant("Up to 90 items. {{ q }}"), BASE, {"c": ["90"]}) == []
+    # a generic numeric rule (2 digits with a separator) is no leak
+    base = _variant("Split the budget. Reply as JSON.")
+    variant = _variant("Split the budget. Percents must sum to 1.0. Reply as JSON.")
+    texts = {"c1": ["1.0", "0.5", "web"]}
+    assert reco.leaks(variant, base, texts) == []
+    variant = _variant("Percents must sum to 1.00, steps of 0.25. {{ q }}")
+    assert reco.leaks(variant, BASE, {"c1": ["1.00", "0.25"]}) == [
+        {"case": "c1", "text": "0.25"},
+        {"case": "c1", "text": "1.00"},
+    ]
     # a sentence ending in a number is no decimal
     assert reco._words("order 42. Then") == ["order", "42", "then"]
 

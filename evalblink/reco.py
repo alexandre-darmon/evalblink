@@ -871,13 +871,12 @@ def case_texts(record, inputs) -> dict:
 
 
 def _distinctive(token) -> bool:
-    """A number of 3+ digits, any number with a decimal or thousands separator
-    (``9.90``, ``1,200``, ``12.5``), or a token of 4+ characters mixing letters
-    and digits (``staff50``): too specific to be a general rule."""
-    if _NUMBER.fullmatch(token):
-        return True
-    if token.isdigit():
-        return len(token) >= 3
+    """A number of 3+ digits, separators aside (``123``, ``9.90``, ``1,200``,
+    ``12.5`` — not ``1.0`` or ``0.5``, which state general rules), or a token
+    of 4+ characters mixing letters and digits (``staff50``): too specific to
+    be a general rule."""
+    if token.isdigit() or _NUMBER.fullmatch(token):
+        return sum(c.isdigit() for c in token) >= 3
     return (
         len(token) >= 4
         and any(c.isdigit() for c in token)
