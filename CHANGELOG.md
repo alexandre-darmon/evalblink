@@ -4,6 +4,8 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.2.3] — 2026-12-12
+
 ### Added
 - **Methodology guides** in `docs/guides/`: [design your test set](docs/guides/01_design_your_test_set.md) (real inputs, unambiguous expected outputs, how many cases for the precision you need, 50/30/20 difficulty, tags, a holdout split, contamination), [write a testable prompt](docs/guides/02_write_a_testable_prompt.md) (checkable outputs, variables, one change per version, judge criteria, anti-patterns), [read your results](docs/guides/03_read_your_results.md) (pipeline errors first, intervals and noise, per-tag scores, sorting failures) and [refine your prompt](docs/guides/04_refine_your_prompt.md) (the run → read → change → compare loop, `compare --detailed`, when to grow the test set, locking it in CI). Linked from the README and the reference; their YAML examples are validated by the docs tests.
 - The roadmap folds the `evalblink suggest` vision into `advanced-reco`, which already does most of it: planned for V1.1, a subgroup diagnosis (per-tag failure rates, cases every model fails, replies cut off at `max_tokens`) computed before the advisor call, advice aimed at each group, and the command that tests each recommendation.
@@ -156,7 +158,8 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 First release: `run`, `validate`, `compare` (`--detailed`), `report`, `history`, `models`, `init` and `cache`, with exact-match, weighted-match and LLM-as-judge scoring through OpenRouter.
 
-[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/alexandre-darmon/evalblink/compare/v0.1.5...v0.2.0
