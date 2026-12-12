@@ -536,10 +536,20 @@ def _connection(s: Starter) -> str:
         )
     if s.connection == "local":
         url = BUILTIN[s.server]["base_url"]
+        if BUILTIN[s.server].get("any_model"):  # llama.cpp: names never checked
+            check = (
+                "# `evalblink run` checks the server is up before any call;"
+                f" {s.server} serves\n# whatever model it loaded, whatever the"
+                " name.\n"
+            )
+        else:
+            check = (
+                "# `evalblink run` checks the server is up and has them before"
+                " any call.\n"
+            )
         return (
             f"\n# Models on your local {s.server} server ({url}), written"
-            f" {s.server}:<model>.\n# `evalblink run` checks the server is up and"
-            " has them before any call.\n"
+            f" {s.server}:<model>.\n{check}"
             f"{models}\n"
         )
     url = s.base_url or f"${{{GATEWAY_URL_ENV}}}"

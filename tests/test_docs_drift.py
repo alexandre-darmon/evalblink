@@ -182,3 +182,48 @@ def _options():
 def test_every_cli_option_is_documented(name, option):
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert option in REFERENCE or option in readme, f"evalblink {name} {option}"
+
+
+# ── Key lists that claim to be complete ──────────────────────────────────────
+
+
+def _every_key_block() -> str:
+    """README's annotated `# benchmark.yaml — every key` config."""
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    start = text.index("# benchmark.yaml — every key")
+    return text[start : text.index("```", start)]
+
+
+@pytest.mark.parametrize("key", sorted(validator.KNOWN_KEYS[""]))
+def test_readme_every_key_block_lists_every_top_level_key(key):
+    assert re.search(rf"^#? ?{key}:", _every_key_block(), flags=re.MULTILINE), key
+
+
+@pytest.mark.parametrize("key", sorted(validator.KNOWN_KEYS["providers.*"]))
+def test_readme_every_key_block_lists_every_provider_key(key):
+    block = _every_key_block()
+    providers_part = block[block.index("# providers:") : block.index("\ninference:")]
+    assert re.search(rf"^#\s+{key}:", providers_part, flags=re.MULTILINE), key
+
+
+@pytest.mark.parametrize("key", sorted(validator.KNOWN_KEYS[""]))
+def test_run_help_lists_every_top_level_key(key):
+    keys = main._RUN_EPILOG.split("YAML CONFIG KEYS\n", 1)[1].split("\n\n", 1)[0]
+    assert re.search(rf"^  {key}\b", keys, flags=re.MULTILINE), key
+
+
+@pytest.mark.parametrize("path", BENCHMARKS, ids=lambda p: p.name)
+def test_a_priced_example_does_not_say_its_models_cost_nothing(path):
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not any(
+        isinstance(p, dict) and p.get("pricing")
+        for p in (config.get("providers") or {}).values()
+    ):
+        return
+    comments = " ".join(
+        line.strip().lstrip("#").strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.lstrip().startswith("#")
+    )
+    assert "always counts" not in comments
+    assert not re.search(r"Cost reads \$0 unless", comments)

@@ -830,13 +830,17 @@ def variant_problem(variant, base, inputs) -> str | None:
     return None
 
 
-_WORD = re.compile(r"\w+")
+# A number keeps its decimal or thousands separators (9.90, 1,200, 12.5):
+# one token, as a price or a count is one value.
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)+")
+_WORD = re.compile(rf"{_NUMBER.pattern}|\w+")
 LEAK_WORDS = 6  # a run of this many words shared with a test case is a leak
 LEAK_SHOWN = 60  # characters of the shared text shown
 
 
 def _words(text) -> list:
-    """Casefolded word tokens: punctuation and whitespace drop out."""
+    """Casefolded word tokens: punctuation and whitespace drop out, except a
+    number's inner ``.`` / ``,`` (``9.90`` is one token)."""
     return _WORD.findall(text.casefold())
 
 
@@ -867,8 +871,11 @@ def case_texts(record, inputs) -> dict:
 
 
 def _distinctive(token) -> bool:
-    """A number of 3+ digits, or a token of 4+ characters mixing letters and
-    digits (``staff50``): too specific to be a general rule."""
+    """A number of 3+ digits, any number with a decimal or thousands separator
+    (``9.90``, ``1,200``, ``12.5``), or a token of 4+ characters mixing letters
+    and digits (``staff50``): too specific to be a general rule."""
+    if _NUMBER.fullmatch(token):
+        return True
     if token.isdigit():
         return len(token) >= 3
     return (
@@ -975,7 +982,8 @@ def variant_ids(base, wanted, taken) -> list:
 
 
 def variants_file_name(run_id, model) -> str:
-    """``<run_id>.variants-<model>.md``: one report per run and advisor."""
+    """``<run_id>.variants-<model>.md``: the first report of a run and advisor
+    (``main`` numbers the next ones ``-2``, ``-3`` …, never overwriting)."""
     return f"{run_id}.variants-{reporter._slugify(model)}.md"
 
 

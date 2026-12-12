@@ -774,6 +774,18 @@ def _reco_path(record, name, model) -> str:
     return os.path.join(RESULTS_DIR, name(os.path.basename(run_id), model))
 
 
+def _variants_report_path(record, model) -> str:
+    """The first free ``results/<run_id>.variants-<model>[-N].md``: each
+    variants file keeps the report that explains it."""
+    first = _reco_path(record, reco.variants_file_name, model)
+    stem = os.path.basename(first).removesuffix(".md")
+    path, n = first, 1
+    while os.path.lexists(path):
+        n += 1
+        path = os.path.join(RESULTS_DIR, f"{stem}-{n}.md")
+    return path
+
+
 def _call_advisor(config, model, system, prompt, max_tokens, use_cache, limit):
     """One advisor call (temperature 0, the config's providers and
     request_interval); an empty reply out of tokens names
@@ -919,7 +931,7 @@ def _variants(
         raise reco.RecoError(f"cannot read {config_path}: {exc}") from None
 
     result = _call_advisor(config, model, system, prompt, max_tokens, use_cache, limit)
-    md_path = _reco_path(record, reco.variants_file_name, model)
+    md_path = _variants_report_path(record, model)
     generated = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     def report(**kwargs):
@@ -1054,10 +1066,13 @@ def _print_variants(console, summary) -> None:
         # Plain `compare` pairs runs with the same filters only: name both.
         compare_step = (
             f"evalblink compare {_shell_path(str(summary['run']))} <new run ID>",
-            f"that run used {_fmt_filters(summary['filters'])}: name both runs",
+            (
+                "the original prompts didn't move (that run used"
+                f" {_fmt_filters(summary['filters'])}: name both runs)"
+            ),
         )
     else:
-        compare_step = ("evalblink compare", "against the run the variants came from")
+        compare_step = ("evalblink compare", "the original prompts didn't move")
     steps = [
         (f"evalblink run {path} --dry-run", "its cost"),
         (f"evalblink run {path}", "the original prompts' replies come from the cache"),
@@ -1068,32 +1083,56 @@ def _print_variants(console, summary) -> None:
     for command, why in steps:
         print(f"  {command:<{width}}   # {why}")
     print(
-        "The results table shows each variant's score with its 95% interval, and"
-        ' the\nBest value line the best score per dollar. A difference "within'
-        ' noise" is\nnot a real gain. The variants were written from these test'
-        " cases' results:\nconfirm a gain on new inputs before shipping."
+        "The new run's results table compares the variants with their base: each"
+        " score\nwith its 95% interval, and the Best value line the best score per"
+        ' dollar.\nA difference "within noise" is not a real gain. `compare` shows'
+        " the variants\nonly as new combos: it checks the prompts both runs share."
+        " The variants were\nwritten from these test cases' results: confirm a gain"
+        " on new inputs before\nshipping."
     )
 
 
-def _variants_base(wanted, record, inputs, scope, scope_names, path, source) -> str:
-    """The prompt to vary: ``--prompt`` (any prompt of the run, even one
-    outside ``advanced_reco.prompts``), else the run's best
+def _variants_base(
+    wanted, record, inputs, scope, scope_names, path, source, config_ids, config_path
+) -> str:
+    """The prompt to vary, always one of the config's prompts (``config_ids``:
+    the new benchmark must hold its base): ``--prompt`` (any of them that ran,
+    even one outside ``advanced_reco.prompts``), else the run's best
     (:func:`reco.pick_base`, within ``scope``: ``advanced_reco.prompts`` that
     ran, ``None`` for all; ``scope_names`` is the setting, for the message)."""
     ran = list(dict.fromkeys(c["prompt_id"] for c in record["results"]))
+    mine = [p for p in ran if p in config_ids]  # the config's prompts that ran
+    if not mine:
+        sys.exit(
+            f"None of the prompts of {config_path} ({', '.join(config_ids)}) ran"
+            f" in {path}: it is a run of another config of '{record['benchmark']}'."
+            f" Run {config_path} first, or pass its run with --run."
+        )
     if wanted is None:
         if scope == []:
             sys.exit(
                 f"None of advanced_reco.prompts ({', '.join(scope_names)}) ran in"
-                f" {path}: pass --prompt ID to vary another prompt of the run."
+                f" {path}: pass --prompt ID to vary another prompt of the config."
             )
-        base = reco.pick_base(record, [p["id"] for p in inputs["prompts"]], scope)
+        within = mine if scope is None else [p for p in scope if p in config_ids]
+        if not within:
+            sys.exit(
+                f"None of advanced_reco.prompts ({', '.join(scope_names)}) is a"
+                f" prompt of {config_path} that ran in {path}: pass --prompt with"
+                f" one of {', '.join(mine)}."
+            )
+        base = reco.pick_base(record, [p["id"] for p in inputs["prompts"]], within)
         if base not in {p["id"] for p in inputs["prompts"]}:
             sys.exit(f"No template for prompt '{base}' of this run in {source}.")
         return base
+    if wanted not in config_ids:
+        sys.exit(
+            f"Prompt '{wanted}' is not in {config_path}: pass one of"
+            f" {', '.join(mine)}, or run advanced-reco on the config that holds it."
+        )
     if wanted not in ran:
         sys.exit(
-            f"Prompt '{wanted}' did not run in {path}: pass one of {', '.join(ran)}."
+            f"Prompt '{wanted}' did not run in {path}: pass one of {', '.join(mine)}."
         )
     if wanted not in {p["id"] for p in inputs["prompts"]}:
         sys.exit(f"No template for prompt '{wanted}' of this run in {source}.")
@@ -1388,9 +1427,18 @@ def cmd_advanced_reco(args):
         )
     scope = _reco_scope(record, settings)
     if count:
-        # --prompt names any prompt of the run: the scope only picks the best.
+        # --prompt names any prompt of the config that ran: the scope only
+        # picks the best.
         base = _variants_base(
-            args.prompt, record, inputs, scope, settings["prompts"], path, source
+            args.prompt,
+            record,
+            inputs,
+            scope,
+            settings["prompts"],
+            path,
+            source,
+            [p["id"] for p in config["prompts"]],
+            config_path,
         )
         gathered = reco.gather(record, [base])
         if _nothing_scored(gathered):
@@ -1681,12 +1729,20 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
+class _Refused(ValueError):
+    """An answer refused for a reason of its own: ``_ask`` prints it instead of
+    the question's usual hint."""
+
+
 def _ask(console, question, parse, hint, **kwargs):
     """``Prompt.ask`` until ``parse(answer)`` accepts it (raises ``ValueError``
-    to reject), so every value ``init`` writes is one ``validate`` accepts."""
+    to reject, ``_Refused`` with its own message), so every value ``init``
+    writes is one ``validate`` accepts."""
     while True:
         try:
             return parse(Prompt.ask(question, **kwargs))
+        except _Refused as exc:
+            console.print(str(exc), style="yellow", soft_wrap=True)
         except ValueError:
             console.print(hint, style="yellow")
 
@@ -1743,15 +1799,25 @@ def _check_names(raw):
     return starter.ordered(picked)
 
 
+_URL_CREDENTIALS = (
+    "can't hold a user:password: put the key in {key} (in .env), or use ${{VAR}}"
+    " in the provider's headers."
+)
+
+
 def _gateway_url(raw):
-    """A gateway base URL, or ``None`` (Enter) for ``${GATEWAY_URL}``."""
+    """A gateway base URL, or ``None`` (Enter) for ``${GATEWAY_URL}``.
+    ``_Refused`` for a user:password in it (the secret would be written to the
+    YAML); ``ValueError`` for any other problem."""
     url = raw.strip()
     if not url:
         return None
-    if (
-        providers.url_problem(url)
-        or "@" in url.partition("://")[2].partition("/")[0]  # a user:password
-        or url.rstrip("/").endswith(("/chat/completions", "/completions", "/models"))
+    if "@" in url.partition("://")[2].partition("/")[0]:  # a user:password
+        raise _Refused(
+            "A gateway URL " + _URL_CREDENTIALS.format(key=starter.GATEWAY_KEY_ENV)
+        )
+    if providers.url_problem(url) or url.rstrip("/").endswith(
+        ("/chat/completions", "/completions", "/models")
     ):
         raise ValueError(raw)
     return url.rstrip("/")
@@ -1897,6 +1963,8 @@ def _gateway_choice(console, args):
     if args.url is not None:
         try:
             base_url = _gateway_url(args.url)
+        except _Refused:
+            sys.exit("--url " + _URL_CREDENTIALS.format(key=starter.GATEWAY_KEY_ENV))
         except ValueError:
             sys.exit(
                 "--url must be the gateway's base URL (http:// or https://, without"
@@ -2336,10 +2404,14 @@ YAML CONFIG KEYS
   variables                     global key/value pairs injected into templates
   quality_threshold             CI gate 0–100; exit 1 if the best score (unscored
                                 cases counted as failures) is below
+  gate                          {model, prompt}, either optional: the combos the
+                                gate checks instead of the run's best
   concurrency                   parallel requests, 1–100 (default: 5)
   repeats                       runs of each case, 1–100 (default: 1); flags flaky cases
   request_interval              seconds between two requests to a server, 0–3600
                                 (default: 0); a provider's own value replaces it
+  keep_awake                    default: true; false lets the machine idle-sleep
+                                during the run (= --no-keep-awake)
   evaluation.judge_model        required for llm_judge
   evaluation.judge_threshold    default: 0.70
   evaluation.judge_max_tokens   judge output budget (default: 4096)
@@ -2671,8 +2743,8 @@ def build_parser():
         "-p",
         "--prompt",
         metavar="ID",
-        help="with --variants: the prompt to vary, any prompt of the run"
-        " (default: the run's best, within advanced_reco.prompts)",
+        help="with --variants: the prompt to vary, any prompt of the config"
+        " that ran (default: the run's best, within advanced_reco.prompts)",
     )
     reco_p.add_argument(
         "-o",

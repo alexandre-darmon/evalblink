@@ -706,6 +706,21 @@ def test_a_malformed_models_option_is_a_one_line_error(monkeypatch, tmp_path, ar
     assert not (tmp_path / "x.yaml").exists()
 
 
+@pytest.mark.parametrize("server", ["llamacpp", "ollama"])
+def test_the_local_comment_promises_only_the_checks_run_makes(
+    monkeypatch, tmp_path, server
+):
+    """llama.cpp serves whatever it loaded: `run` checks it is up, never the
+    model names."""
+    out = tmp_path / "x.yaml"
+    argv = [str(out), "-y", "--server", server, "--models", "default"]
+    assert _init(monkeypatch, argv) == 0
+    text = out.read_text()
+    checks_names = "checks the server is up and has them" in text
+    assert checks_names == (server != "llamacpp")
+    assert "checks the server is up" in text
+
+
 def test_server_implies_a_local_connection(monkeypatch, tmp_path):
     out = tmp_path / "x.yaml"
     assert _init(monkeypatch, [str(out), "-y", "--server", "ollama"]) == 0
@@ -790,6 +805,31 @@ def test_prefixed_names_are_deduplicated(monkeypatch, tmp_path):
 def test_a_gateway_url_with_credentials_is_refused():
     with pytest.raises(ValueError):
         main._gateway_url("https://user:pass@llm.example.com/v1")
+
+
+def test_a_gateway_url_option_with_credentials_says_why(monkeypatch, tmp_path):
+    url = "http://user:secretpw@x/v1"
+    argv = [str(tmp_path / "g.yaml"), "-y", "--url", url, "--models", "m"]
+    code = _init(monkeypatch, argv)
+    assert code == (
+        "--url can't hold a user:password: put the key in GATEWAY_API_KEY (in"
+        " .env), or use ${VAR} in the provider's headers."
+    )
+    assert "secretpw" not in code
+    assert not (tmp_path / "g.yaml").exists()
+
+
+def test_an_answered_gateway_url_with_credentials_says_why(
+    monkeypatch, tmp_path, capsys
+):
+    out = tmp_path / "g.yaml"
+    answers = ["G", "3", "http://user:secretpw@x/v1", "https://x/v1", "m", "1"]
+    assert _init(monkeypatch, [str(out)], answers, [False]) == 0
+    shown = capsys.readouterr().out
+    assert "A gateway URL can't hold a user:password: put the key in" in shown
+    assert "GATEWAY_API_KEY" in shown and "without /chat/completions" not in shown
+    assert "secretpw" not in shown
+    assert _load(out)["providers"]["gateway"]["base_url"] == "https://x/v1"
 
 
 def test_variables_in_a_gateway_url_are_in_the_next_steps(
