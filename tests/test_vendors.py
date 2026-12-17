@@ -26,7 +26,7 @@ CATALOG = {
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
-    monkeypatch.setattr(openrouter, "_fixed_temperature", set())
+    monkeypatch.setattr(openrouter, "_refused_by", {})
     monkeypatch.setattr(openrouter.time, "sleep", lambda s: None)
     for name, env in KEYS.items():
         monkeypatch.setenv(env, f"{name}-test-key")
@@ -120,7 +120,7 @@ def test_the_param_field_is_enough(client_factory):
     "model, temperature, config",
     [
         ("openai:m", 3, None),  # out of range: the user's mistake
-        ("gw:m", 0, {"gw": {"base_url": "https://gw.example/v1"}}),  # not a vendor
+        ("openai/m", 0, None),  # OpenRouter adapts the request itself
     ],
 )
 def test_other_temperature_errors_are_shown(client_factory, model, temperature, config):
@@ -260,3 +260,64 @@ def test_the_judge_warning_knows_the_vendors():
     assert "shares vendor 'openai'" in judge_vendor_warning("openai:a", ["openai/b"])
     assert "mistralai" in judge_vendor_warning("mistralai/a", ["mistral:b"])
     assert judge_vendor_warning("openai:a", ["anthropic:b"]) is None
+
+
+# --- the same refusals behind a gateway ---------------------------------------
+
+GW = {"gw": {"base_url": "https://gw.example/v1"}}
+WANTS_NEW_NAME = (
+    "Unsupported parameter: 'max_tokens' is not supported with this model."
+    " Use 'max_completion_tokens' instead."
+)
+
+
+def _ask(client, model="gw:m", config=GW, **kwargs):
+    return openrouter_request(
+        client, "p", model, use_cache=False, providers_config=config, **kwargs
+    )
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        _refusal(),
+        httpx.Response(422, json={"detail": "temperature: only 1 is supported"}),
+        httpx.Response(400, json={"error": "Bad Request", "message": "Temperature!"}),
+    ],
+)
+def test_a_gateway_model_that_refuses_the_temperature(client_factory, capsys, refusal):
+    client = client_factory([refusal, _reply(), _reply()])
+    assert _ask(client)["response"] == _ask(client)["response"] == "ok"
+    assert ["temperature" in c["json"] for c in client.calls] == [True, False, False]
+    assert capsys.readouterr().err.count("gw:m doesn't accept temperature 0") == 1
+
+
+def test_a_gateway_model_that_wants_max_completion_tokens(client_factory, capsys):
+    """An OpenAI reasoning model refuses one field, then the other."""
+    client = client_factory(
+        [_refusal(WANTS_NEW_NAME, "max_tokens"), _refusal(), _reply(), _reply()]
+    )
+    _ask(client, max_tokens=7)
+    _ask(client, max_tokens=9)
+    sent = [c["json"] for c in client.calls]
+    assert [b.get("max_tokens") for b in sent] == [7, None, None, None]
+    assert [b.get("max_completion_tokens") for b in sent] == [None, 7, 7, 9]
+    assert ["temperature" in b for b in sent] == [True, True, False, False]
+    assert "max_" not in capsys.readouterr().err  # same limit: nothing to say
+
+
+def test_an_unrelated_error_that_mentions_temperature_is_not_remembered(
+    client_factory, capsys
+):
+    """A gateway may quote the prompt back: only an answer proves the refusal."""
+    quoted = _refusal("Blocked content: 'what is the temperature in Paris'")
+    with pytest.raises(RuntimeError, match="Blocked content"):
+        _ask(client_factory([quoted]))
+    assert openrouter._refused_by == {} and "accept" not in capsys.readouterr().err
+
+
+def test_what_one_gateway_refuses_is_not_assumed_of_another(client_factory):
+    _ask(client_factory([_refusal(), _reply()]))
+    other = client_factory([_reply()])
+    _ask(other, config={"gw": {"base_url": "https://other.example/v1"}})
+    assert other.calls[0]["json"]["temperature"] == 0

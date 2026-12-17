@@ -722,35 +722,57 @@ def _content_text(content):
     return content
 
 
-# (provider, model) of the vendor models that only run at their own temperature.
-_fixed_temperature: set = set()
-_fixed_lock = threading.Lock()
+# (provider, address, model) → the request fields that model refuses.
+_refused_by: dict = {}
+_refused_lock = threading.Lock()
 
 
-def _refuses_temperature(endpoint: Endpoint, status, error, body: dict) -> bool:
-    """Whether a vendor's 400 is about the temperature itself: recent Claude
-    models and OpenAI's reasoning models accept only their default. A value
-    outside 0–1 may just be out of range: that error is the user's to see."""
-    sent = body.get("temperature")
-    if not (endpoint.cloud and status == 400 and is_number(sent) and 0 <= sent <= 1):
-        return False
+def _served(endpoint: Endpoint) -> tuple:
+    return endpoint.provider, endpoint.base_url, endpoint.model
+
+
+def _refused_field(endpoint: Endpoint, status, error, full, body: dict) -> str | None:
+    """The field of ``body`` a vendor or gateway says its model doesn't take:
+    ``temperature`` (recent Claude models and OpenAI's reasoning models accept
+    only their default) or ``max_tokens`` (OpenAI's reasoning models want
+    ``max_completion_tokens``). OpenRouter adapts the request itself."""
+    if not endpoint.local or status not in (400, 422):
+        return None
+    said = _error_detail(error, full) or _message_of(full)
     param = error.get("param") if isinstance(error, dict) else None
-    return param == "temperature" or "temperature" in _error_detail(error).lower()
+    if "max_tokens" in body and "max_completion_tokens" in said:
+        return "max_tokens"
+    # A value outside 0–1 may just be out of range: the user's error to see.
+    sent = body.get("temperature")
+    in_range = is_number(sent) and 0 <= sent <= 1
+    if in_range and (param == "temperature" or "temperature" in said.lower()):
+        return "temperature"
+    return None
 
 
-def _note_fixed_temperature(endpoint: Endpoint, model: str, temperature) -> None:
-    """Remember it, and say so once per model."""
-    key = (endpoint.provider, endpoint.model)
-    with _fixed_lock:
-        if key in _fixed_temperature:
+def _without(body: dict, refused: str) -> dict:
+    """``body`` without ``refused``; ``max_tokens`` under its newer name."""
+    kept = {k: v for k, v in body.items() if k != refused}
+    if refused == "max_tokens" and refused in body:
+        kept.setdefault("max_completion_tokens", body[refused])
+    return kept
+
+
+def _remember_refusal(endpoint: Endpoint, refused: str, model, temperature) -> None:
+    """Spare the model's next calls the refusal; a dropped temperature changes
+    the replies, so it is said, once per model."""
+    with _refused_lock:
+        known = _refused_by.get(_served(endpoint), ())
+        if refused in known:
             return
-        _fixed_temperature.add(key)
-    print(
-        f"⚠  {model} doesn't accept temperature {temperature:g}: it runs at its own"
-        " default, so its replies may vary from one run to the next",
-        file=sys.stderr,
-        flush=True,
-    )
+        _refused_by[_served(endpoint)] = (*known, refused)
+    if refused == "temperature":
+        print(
+            f"⚠  {model} doesn't accept temperature {temperature:g}: it runs at its"
+            " own default, so its replies may vary from one run to the next",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def _priced(result: dict, endpoint: Endpoint) -> dict:
@@ -867,11 +889,12 @@ def openrouter_request(
     headers = _endpoint_headers(endpoint)
     label = _label(endpoint)
     # What is sent: the payload under the vendor's field names (the cache key
-    # keeps ours), without a temperature the model is known to refuse.
+    # keeps ours), minus what this model is known to refuse (`_adapted`).
     names = dict(endpoint.rename)
     body = {names.get(k, k): v for k, v in payload.items()}
-    if endpoint.cloud and (endpoint.provider, endpoint.model) in _fixed_temperature:
-        del body["temperature"]
+    for refused in _refused_by.get(_served(endpoint), ()):
+        body = _without(body, refused)
+    adapted = []  # what this call leaves out after a refusal
     if endpoint.local:
         url = _endpoint_url(endpoint, "chat/completions")
         timeout = endpoint.timeout
@@ -951,9 +974,10 @@ def openrouter_request(
         )
         failed = status >= 400 or full is None or error is not None
         rate_limited = 429 in (status, code)
-        if not last and _refuses_temperature(endpoint, status, error, body):
-            body = {k: v for k, v in body.items() if k != "temperature"}
-            _note_fixed_temperature(endpoint, model, temperature)
+        refused = _refused_field(endpoint, status, error, full, body)
+        if refused and not last:
+            body = _without(body, refused)
+            adapted.append(refused)
             continue
         if failed and transient and not last:
             headers_in = getattr(response, "headers", None) or {}
@@ -999,6 +1023,8 @@ def openrouter_request(
     if status >= 400:
         said = _masked(str(full), headers)[:ERROR_DETAIL_MAX]
         raise RuntimeError(with_hint(f"{label} HTTP {status}: {said}", hint))
+    for refused in adapted:  # it answered without them: they were the problem
+        _remember_refusal(endpoint, refused, model, temperature)
     try:
         usage = full["usage"] if not endpoint.local else full.get("usage") or {}
         request_result = {

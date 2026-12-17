@@ -591,6 +591,10 @@ inference:
 
 Example: [`benchmarks/custom_labeling.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/custom_labeling.yaml) labels support conversations on a gateway, two prompts × two models, test cases from a CSV.
 
+#### Models that refuse a parameter
+
+Some recent models accept only their own temperature, and OpenAI's reasoning models want `max_completion_tokens` instead of `max_tokens`. Some gateways adapt the request; others pass the model's refusal on (HTTP 400 or 422). When the error names the parameter, evalblink repeats the call without `temperature` (if it is between 0 and 1), or with the limit under its new name, then does the same for the model's next calls in the run. A dropped temperature is said once, since replies may then vary between runs: `⚠  custom:gpt-x doesn't accept temperature 0: it runs at its own default…`. The same goes for [vendor APIs](#vendor-apis) and local servers.
+
 #### Token prices for a gateway
 
 A gateway that bills you per token, at prices OpenRouter's catalog doesn't know, gets them under its provider's `pricing`, in **USD per million tokens** (the unit gateways and vendors publish). Any provider may set it, a built-in one included:
