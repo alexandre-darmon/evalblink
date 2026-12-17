@@ -211,7 +211,7 @@ class Endpoint:
     concurrency: int | None = None  # None: only the run's `concurrency`
     timeout: float = OPENROUTER_TIMEOUT
     request_interval: float = 0  # seconds between two requests to this server
-    check_models: bool = True  # the `check_models` setting
+    check_models: bool = True  # `run` asks GET /models first (see `resolve`)
     any_model: bool = False  # a built-in server that serves whatever it loaded
     # `pricing`: (input, output) USD per token for this model, or None.
     price: tuple | None = None
@@ -401,6 +401,9 @@ def resolve(model: str, providers=None, request_interval=None) -> Endpoint:
     concurrency = settings.get("concurrency")
     if not concurrency:
         concurrency = DEFAULT_CONCURRENCY if name in BUILTIN else None
+    check_models = settings.get("check_models")
+    if check_models is None:  # absent or null: only a built-in server is asked
+        check_models = name in BUILTIN
     return Endpoint(
         provider=name,
         model=rest,
@@ -415,7 +418,7 @@ def resolve(model: str, providers=None, request_interval=None) -> Endpoint:
         concurrency=concurrency,
         timeout=settings.get("timeout") or DEFAULT_TIMEOUT,
         request_interval=interval or 0,
-        check_models=settings.get("check_models", True) is not False,
+        check_models=check_models,
         any_model=bool(BUILTIN.get(name, {}).get("any_model")),
         price=_per_token(price_entry(pricing, rest)),
         has_pricing=isinstance(pricing, dict),

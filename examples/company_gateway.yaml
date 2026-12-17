@@ -10,12 +10,12 @@
 #   evalblink validate examples/company_gateway.yaml
 #   evalblink run examples/company_gateway.yaml
 #
-# Before the first call, `run` checks that each variable is set and asks the
-# gateway for its models (GET /models): an untrusted certificate, a host that
-# doesn't resolve (VPN?), a proxy in the way (NO_PROXY), refused credentials or
-# a model name it doesn't serve stop the run with the cause and the fix (with
-# `check_models: false`, refused credentials are only a warning and model names
-# aren't checked).
+# Before the first call, `run` checks that each variable is set. An untrusted
+# certificate, a host that doesn't resolve (VPN?), a proxy in the way (NO_PROXY),
+# refused credentials or a model name the gateway doesn't serve then show on each
+# case, with the cause and the fix: try `run --limit 1` first. With
+# `check_models: true`, `run` asks the gateway for its models (GET /models) and
+# stops on these before any call.
 # Reference: docs/reference.md#company-llm-gateways
 name: "Ticket triage (company gateway)"
 
@@ -31,7 +31,7 @@ providers:
       # X-App-Id: "${CUSTOM_APP_ID}"
     # ca_bundle: certs/company-ca.pem     # your company's CA (PEM), relative to this file; or `system`
     #                                     # for the OS certificates (pip install "evalblink[truststore]")
-    # check_models: false                 # if the gateway's /models list is incomplete
+    # check_models: true                  # ask GET /models for the model names before the run (default: no request)
     timeout: 300                          # seconds per attempt (default 600)
     concurrency: 4                        # requests at a time to the gateway (default: the run's)
     # request_interval: 3                 # seconds between two requests to it, if it rate-limits

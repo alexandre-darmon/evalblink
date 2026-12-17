@@ -572,7 +572,9 @@ def test_preflight_shows_the_real_cause(monkeypatch):
     def fail(client, endpoint):
         raise _tls_failure()
 
-    message, ran = _run(monkeypatch, _config(), fail)
+    message, ran = _run(
+        monkeypatch, _config(providers=_gateway(check_models=True)), fail
+    )
     assert not ran
     assert message.startswith("✗  Can't reach custom at https://custom.corp.example/v1")
     assert "CERTIFICATE_VERIFY_FAILED" in message and "ca_bundle" in message
@@ -593,7 +595,7 @@ def test_preflight_shows_a_trust_store_reason_as_text(monkeypatch):
         exc.__cause__ = middle
         raise exc
 
-    config = _config(providers=_gateway(ca_bundle="system"))
+    config = _config(providers=_gateway(check_models=True, ca_bundle="system"))
     message, ran = _run(monkeypatch, config, fail)
     assert not ran
     assert message.startswith(
@@ -613,7 +615,9 @@ def test_preflight_timeout_names_the_setting(monkeypatch):
         )
         raise httpx.ConnectTimeout("timed out", request=request)
 
-    message, ran = _run(monkeypatch, _config(providers=_gateway(timeout=0.001)), fail)
+    message, ran = _run(
+        monkeypatch, _config(providers=_gateway(check_models=True, timeout=0.001)), fail
+    )
     assert not ran
     assert "(timed out after 0.001 s). No answer while connecting." in message
     assert "VPN" in message and "providers.custom.timeout" in message
@@ -636,7 +640,9 @@ def test_preflight_timeout_names_its_30_s_cap(monkeypatch):
     def fail(client, endpoint):
         return fetch(Slow(), endpoint)
 
-    message, ran = _run(monkeypatch, _config(providers=_gateway(timeout=600)), fail)
+    message, ran = _run(
+        monkeypatch, _config(providers=_gateway(check_models=True, timeout=600)), fail
+    )
     assert not ran and seen["timeout"] == openrouter.MODELS_CHECK_TIMEOUT == 30
     assert message.endswith(
         "(timed out after 30 s). The server took longer to answer: the model-list"
@@ -644,20 +650,56 @@ def test_preflight_timeout_names_its_30_s_cap(monkeypatch):
     )
 
 
-def test_preflight_stops_on_refused_credentials_unless_models_are_unchecked(
-    monkeypatch, capsys
-):
+def test_preflight_stops_on_refused_credentials(monkeypatch):
     monkeypatch.setenv("CUSTOM_API_KEY", "k")
 
     def refuse(client, endpoint):
         raise openrouter.Rejected("it refused the credentials (HTTP 401).")
 
-    message, ran = _run(monkeypatch, _config(), refuse)
+    message, ran = _run(
+        monkeypatch, _config(providers=_gateway(check_models=True)), refuse
+    )
     assert not ran and "refused the credentials (HTTP 401)" in message
-    unchecked = _config(providers=_gateway(check_models=False))
-    code, ran = _run(monkeypatch, unchecked, refuse)
+
+
+@pytest.mark.parametrize(
+    "settings", [{}, {"check_models": None}, {"check_models": False}]
+)
+def test_a_provider_you_add_is_not_asked_for_its_models(monkeypatch, capsys, settings):
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
+    config = _config(providers=_gateway(**settings))
+    code, ran = _run(monkeypatch, config, lambda c, e: pytest.fail("fetched"))
     assert (code, ran) == (0, True)
-    assert "⚠  custom at https://custom.corp.example/v1" in capsys.readouterr().err
+    assert capsys.readouterr().err == ""  # nothing in the log about it
+
+
+@pytest.mark.parametrize(
+    "settings, reason",
+    [
+        ({"base_url": "${CUSTOM_URL}"}, "base_url"),
+        ({"ca_bundle": "/no/such/ca.pem"}, "ca_bundle"),
+        ({"headers": {"X-App": "${CUSTOM_URL}"}}, "providers.custom.headers.X-App"),
+    ],
+)
+def test_unusable_settings_still_stop_the_run_without_a_request(
+    monkeypatch, settings, reason
+):
+    monkeypatch.setenv("CUSTOM_API_KEY", "k")
+    monkeypatch.setenv("CUSTOM_URL", "not a url\x07")
+    monkeypatch.setattr(main, "_validate_config", lambda config: ([], []))
+    config = _config(providers=_gateway(**settings))
+    message, ran = _run(monkeypatch, config, lambda c, e: pytest.fail("fetched"))
+    assert not ran and message.startswith("✗  custom: ") and reason in message
+
+
+def test_only_builtin_servers_are_checked_by_default():
+    moved = {"ollama": {"base_url": "http://gpu-box.local:11434/v1"}}
+    assert providers.resolve("ollama:m").check_models
+    assert providers.resolve("ollama:m", moved).check_models
+    off = {"ollama": {"check_models": False}}
+    assert not providers.resolve("ollama:m", off).check_models
+    assert not providers.resolve("custom:m", GATEWAY).check_models
+    assert providers.resolve("custom:m", _gateway(check_models=True)).check_models
 
 
 def test_preflight_names_every_unset_variable(monkeypatch):
@@ -674,7 +716,9 @@ def test_preflight_names_every_unset_variable(monkeypatch):
 
 def test_preflight_says_when_model_names_are_not_checked(monkeypatch, capsys):
     monkeypatch.setenv("CUSTOM_API_KEY", "k")
-    code, ran = _run(monkeypatch, _config(), lambda c, e: None)
+    code, ran = _run(
+        monkeypatch, _config(providers=_gateway(check_models=True)), lambda c, e: None
+    )
     assert (code, ran) == (0, True)
     assert "doesn't list its models" in capsys.readouterr().err
 

@@ -156,6 +156,87 @@ def with_hint(text: str, hint: str) -> str:
     return f"{text} {hint}" if text else hint
 
 
+# The most of a server's own error text a message quotes, and a retry line.
+ERROR_DETAIL_MAX = 500
+RETRY_DETAIL_MAX = 200
+# Where servers put an error's text, the most specific first; `error` nests
+# (an upstream body passed on as is).
+_MESSAGE_KEYS = ("message", "detail", "details", "error_description", "msg", "error")
+
+
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _message_of(value, depth: int = 0) -> str:
+    """The text of an error value, on one line: a string (read as JSON when it
+    holds some: OpenRouter passes a provider's body on as text), the message
+    field of a mapping, each item of a list (FastAPI's ``detail``). A mapping
+    without a message is shown as JSON; nothing to say is ``""``."""
+    if value is None or depth > 5:
+        return ""
+    if isinstance(value, str):
+        text = " ".join(clean_text(value).split())
+        if text.startswith(("{", "[")):
+            with contextlib.suppress(ValueError, RecursionError):
+                return _message_of(json.loads(text), depth + 1) or text
+        return text
+    if isinstance(value, list):
+        found = (_message_of(item, depth + 1) for item in value)
+        return "; ".join(dict.fromkeys(text for text in found if text))
+    if isinstance(value, dict):
+        for key in _MESSAGE_KEYS:
+            text = _message_of(value.get(key), depth + 1)
+            if text:
+                return text
+        # The code and OpenRouter's metadata are shown on their own.
+        rest = {
+            k: v
+            for k, v in value.items()
+            if k not in ("code", "metadata") and v not in (None, "", [], {})
+        }
+        return clean_text(json.dumps(rest, ensure_ascii=False)) if rest else ""
+    return clean_text(str(value))
+
+
+def _error_detail(error, body=None) -> str:
+    """Everything the server says about ``error`` (a body's ``error`` field, or
+    a choice's): its message, then what a generic one ("Provider returned
+    error", "Bad Request") leaves out — the upstream provider's own message and
+    the moderation reasons in OpenRouter's ``metadata``, and the message next to
+    ``error`` in ``body``."""
+    text = _message_of(error)
+    more = []
+    metadata = error.get("metadata") if isinstance(error, dict) else None
+    if isinstance(metadata, dict):
+        raw = _message_of(metadata.get("raw"))
+        name = _message_of(metadata.get("provider_name"))
+        if raw:
+            more.append(f"{name}: {raw}" if name and name not in raw else raw)
+        elif name:
+            more.append(f"Provider: {name}")
+        reasons = _message_of(metadata.get("reasons"))
+        if reasons:
+            more.append(f"Reasons: {reasons}")
+    if isinstance(body, dict):
+        more += [_message_of(body.get(k)) for k in _MESSAGE_KEYS if k != "error"]
+    for extra in more:
+        text = with_hint(text, _cut(extra, ERROR_DETAIL_MAX))
+    return text
+
+
+def _masked(text: str, headers: dict) -> str:
+    """``text`` without the request's secrets, should the server quote them
+    back: the values of ``headers`` (the key with and without its prefix)."""
+    for name, value in headers.items():
+        if name in ("HTTP-Referer", "X-OpenRouter-Title"):  # evalblink's own
+            continue
+        for secret in {str(value), str(value).rpartition(" ")[2]}:
+            if len(secret) >= 8:  # shorter: a word like "risk", not a secret
+                text = text.replace(secret, "***")
+    return text
+
+
 # The fields of a completion result, as returned and as cached.
 _RESULT_KEYS = ("response", "prompt_tokens", "completion_tokens", "cost")
 
@@ -780,6 +861,13 @@ def openrouter_request(
                 ):
                     message += "."
                 raise RuntimeError(message) from exc
+            print(
+                f"{label} request failed for {model} (attempt"
+                f" {attempt + 1}/{MAX_RETRIES}); retrying in {2**attempt}s:"
+                f" {_cut(error_text(exc), RETRY_DETAIL_MAX)}",
+                file=sys.stderr,
+                flush=True,
+            )
             time.sleep(2**attempt)
             continue
 
@@ -796,9 +884,13 @@ def openrouter_request(
         if failed and transient and not last:
             headers_in = getattr(response, "headers", None) or {}
             wait = _backoff(attempt, rate_limited, headers_in.get("retry-after"))
+            said = _error_detail(error, full)
+            if error is None and not said:  # no message field: the body itself
+                said = _message_of(full or response.text)
+            said = _cut(_masked(said, headers), RETRY_DETAIL_MAX)
             print(
                 f"{label} {code or status} for {model} (attempt {attempt + 1}/{MAX_RETRIES});"
-                f" retrying in {wait:.0f}s...",
+                f" retrying in {wait:.0f}s" + (f": {said}" if said else "..."),
                 file=sys.stderr,
                 flush=True,
             )
@@ -814,8 +906,7 @@ def openrouter_request(
     if status in refused or code in refused:
         hint = auth_hint(endpoint)
     if error is not None:
-        message = error.get("message") if isinstance(error, dict) else error
-        message = "" if message is None else clean_text(str(message)).strip()
+        message = _masked(_error_detail(error, full), headers)
         # The body's own code only when it says more than the status line
         # (local servers send `"code": null`).
         shown = f" {code}" if code is not None and str(code) != str(status) else ""
@@ -827,12 +918,13 @@ def openrouter_request(
         raise RuntimeError(
             with_hint(
                 f"{label} returned a non-JSON response (HTTP {status}):"
-                f" {response.text[:200]!r}",
+                f" {_masked(response.text, headers)[:ERROR_DETAIL_MAX]!r}",
                 hint,
             )
         )
     if status >= 400:
-        raise RuntimeError(with_hint(f"{label} HTTP {status}: {str(full)[:200]}", hint))
+        said = _masked(str(full), headers)[:ERROR_DETAIL_MAX]
+        raise RuntimeError(with_hint(f"{label} HTTP {status}: {said}", hint))
     try:
         usage = full["usage"] if not endpoint.local else full.get("usage") or {}
         request_result = {
@@ -846,16 +938,18 @@ def openrouter_request(
     except (KeyError, IndexError, TypeError, AttributeError) as exc:
         raise RuntimeError(
             f"{label} returned a malformed response (HTTP {status},"
-            f" {type(exc).__name__}: {exc}): {str(full)[:200]}"
+            f" {type(exc).__name__}: {exc}):"
+            f" {_masked(str(full), headers)[:ERROR_DETAIL_MAX]}"
         ) from exc
     problem = _result_problem(request_result)
     if problem:
-        finish = None
-        try:
-            finish = full["choices"][0].get("finish_reason")
-        except (KeyError, IndexError, TypeError, AttributeError):
-            pass
+        finish = full["choices"][0].get("finish_reason")
         reason = f" (finish_reason: {finish})" if finish else ""
+        # The provider failed midway: OpenRouter puts the error in the choice.
+        failure = full["choices"][0].get("error")
+        if failure:
+            said = _masked(_error_detail(failure), headers)
+            raise RuntimeError(f"{label} returned {problem}{reason}: {said}")
         raise RuntimeError(
             f"{label} returned {problem}.{_empty_hint(problem, finish)}{reason}"
         )
@@ -1008,6 +1102,16 @@ def fetch_models(client: httpx.Client, use_cache: bool = True) -> dict:
     return models
 
 
+def check_settings(client: httpx.Client, endpoint: Endpoint) -> None:
+    """Raise ``RuntimeError`` for settings no request could be sent with (an
+    expanded URL that isn't usable, a bad key or header, an unusable
+    ``ca_bundle``). Sends nothing: what ``run`` checks of a server it doesn't
+    ask for its models (``check_models`` false)."""
+    client_for(client, endpoint)
+    _endpoint_url(endpoint, "models")
+    _endpoint_headers(endpoint)
+
+
 def fetch_local_models(client: httpx.Client, endpoint: Endpoint) -> list[str] | None:
     """The model names a local server lists at ``GET {base_url}/models``.
 
@@ -1037,7 +1141,14 @@ def fetch_local_models(client: httpx.Client, endpoint: Endpoint) -> list[str] | 
             if response.status_code == 407
             else auth_hint(endpoint)
         )
-        raise Rejected(with_hint(f"{what} (HTTP {response.status_code})", hint))
+        try:
+            body = response.json()
+        except ValueError:  # an HTML page, an empty body
+            body = None
+        said = ""
+        if isinstance(body, dict):
+            said = _masked(_error_detail(body.get("error"), body), headers)
+        raise Rejected(with_hint(f"{what} (HTTP {response.status_code}): {said}", hint))
     try:
         data = response.json().get("data") if response.status_code < 400 else None
     except (ValueError, AttributeError):

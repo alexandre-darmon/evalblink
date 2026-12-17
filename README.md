@@ -243,7 +243,7 @@ models:                                 # one row per model × prompt
 #     api_key_prefix: ""                # default: "Bearer" in Authorization, nothing elsewhere
 #     headers: {X-Team: "evals"}        # sent with every request
 #     ca_bundle: certs/company-ca.pem   # your company's CA (PEM, relative to this file), or `system`
-#     check_models: true                # false: don't check model names against GET /models
+#     check_models: false               # true: check model names against GET /models first (built-in servers: true)
 #     timeout: 600                      # seconds per attempt
 #     concurrency: 4                    # requests at a time to this server (built-in local servers: 1)
 #     request_interval: 0               # seconds between two requests to this server
@@ -445,7 +445,7 @@ providers:
     headers:                           # sent with every request
       X-Team: "evals"
     # ca_bundle: certs/company-ca.pem  # your company's CA (PEM), relative to this file; or `system`
-    # check_models: false              # if the gateway's /models list is incomplete
+    # check_models: true               # ask GET /models for the model names before the run (default: no request)
     timeout: 300                       # seconds per attempt (default 600)
     concurrency: 4                     # requests at a time to this gateway (default: the run's)
     # request_interval: 3              # seconds between two requests to it (default: the run's, 0)
@@ -494,15 +494,15 @@ evalblink validate gateway_benchmark.yaml   # offline: settings, base_url shape,
 evalblink run gateway_benchmark.yaml
 ```
 
-Before the first call, `run` checks that every variable is set and asks the gateway for its models (`GET {base_url}/models`). When something is wrong, it stops with the cause and the fix:
+Before the first call, `run` checks that every variable is set. It doesn't ask the gateway for its models, so a problem with the gateway shows on each case as an API error with the cause and the fix: try a new gateway with `run --limit 1` first. The usual ones:
 
 - **An untrusted certificate** (`CERTIFICATE_VERIFY_FAILED`): set `ca_bundle` to your company's CA, or `system` for the operating system's certificates (`pip install "evalblink[truststore]"`).
 - **A host name that doesn't resolve:** you may need the VPN.
 - **A proxy in the way:** add the gateway's host to `NO_PROXY`.
 - **Refused credentials (401 / 403):** check the key's variable, `api_key_header` and `api_key_prefix`.
-- **A model name the gateway doesn't serve:** the message lists the names it has.
+- **A model name the gateway doesn't serve:** the message is the gateway's own.
 
-With `check_models: false`, refused credentials are only a warning and model names aren't checked.
+With `check_models: true`, `run` first asks the gateway for its models (`GET {base_url}/models`) and stops before any call on these problems; for an unknown model name, it lists the names the gateway has.
 
 The prompt advisor can run there too (`advanced_reco: {model: "custom:gpt-4.1"}`), so a run, its judge and its [recommendations](https://github.com/alexandre-darmon/evalblink#prompt-recommendations) never leave the gateway. Calls through the gateway are retried, cached and timed like OpenRouter ones. Their cost comes from the provider's `pricing` (USD per million input and output tokens, per model name or `"*"` for all; it wins over a cost the gateway reports): `--dry-run`, `max_cost_usd` and the results' costs use it. Without `pricing` they cost $0 unless the gateway reports `usage.cost` in its replies, and `--dry-run` counts them at $0. Gateway models and OpenRouter or local ones can share one table. Request parameters (`response_format`, `seed`, `top_p`, `extra_body`) go under `inference:`.
 

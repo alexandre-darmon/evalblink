@@ -227,8 +227,10 @@ def _check_local_servers(config, called, console):
     """Exit before any call when a local server is down, rejects the
     credentials, lacks a model, or misses an environment variable it reads.
 
-    Each server is asked once for its model list (``GET /models``); a server
-    that doesn't list models is trusted. Ollama's ``llama3.2`` matches its
+    Each server with ``check_models`` on (the default for a built-in server
+    only) is asked once for its model list (``GET /models``); a server that
+    doesn't list models is trusted. The others get no request: only their
+    settings are checked. Ollama's ``llama3.2`` matches its
     listed ``llama3.2:latest``, in any case (Ollama resolves names that way);
     another server's name listed only in another case gets "Did you mean".
     """
@@ -257,6 +259,9 @@ def _check_local_servers(config, called, console):
             first = endpoints[0]
             base_url = first.label()
             try:
+                if not first.check_models:
+                    openrouter.check_settings(client, first)
+                    continue
                 listed = openrouter.fetch_local_models(client, first)
             except httpx.HTTPError as exc:
                 detail = openrouter.error_text(exc)
@@ -266,19 +271,15 @@ def _check_local_servers(config, called, console):
                     + (f" {hint[0].upper()}{hint[1:]}." if hint else "")
                 )
             except openrouter.Rejected as exc:
-                if first.check_models:
-                    sys.exit(f"✗  {name} at {base_url}: {exc}")
-                console.print(f"⚠  {name} at {base_url}: {exc}", style="yellow")
-                continue
+                sys.exit(f"✗  {name} at {base_url}: {exc}")
             except RuntimeError as exc:  # a bad key or URL, an unusable ca_bundle
                 sys.exit(f"✗  {name}: {exc}")
-            if listed is None or first.any_model or not first.check_models:
-                if listed is None:
-                    note = "doesn't list its models"
-                elif first.any_model:
-                    note = "serves the model it loaded"
-                else:
-                    note = "check_models: false"
+            if listed is None or first.any_model:
+                note = (
+                    "doesn't list its models"
+                    if listed is None
+                    else "serves the model it loaded"
+                )
                 console.print(
                     f"·  {name} at {base_url} answers ({note}): model names not checked",
                     style="dim",

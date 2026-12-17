@@ -9,8 +9,8 @@
 #   evalblink validate benchmarks/custom_labeling.yaml
 #   evalblink run benchmarks/custom_labeling.yaml
 #
-# Before the first call, `run` checks the gateway (GET /models): an unknown
-# model name stops the run and lists the names the gateway serves.
+# With `check_models: true`, `run` first asks the gateway for its models
+# (GET /models): an unknown model name stops the run and lists those it serves.
 # Reference: docs/reference.md#company-llm-gateways
 name: "Conversation Labeling (company gateway)"
 
@@ -22,7 +22,7 @@ providers:
     # api_key_prefix: ""
     # headers: {X-App-Id: "${CUSTOM_APP_ID}"}
     # ca_bundle: certs/company-ca.pem  # company CA (PEM), or `system` (pip install "evalblink[truststore]")
-    # check_models: false              # if the gateway's /models list is incomplete
+    # check_models: true               # ask GET /models for the model names before the run (default: no request)
     # pricing:                         # USD per million tokens, for --dry-run and the run's costs
     #   "*": {input: 1.00, output: 4.00}
 
