@@ -100,7 +100,9 @@ class ProviderConfig(TypedDict, total=False):
     api_key_prefix: str  # default "Bearer" in Authorization, none elsewhere
     headers: dict[str, str]  # sent with every request
     ca_bundle: str  # a PEM file (relative to the YAML) or "system"
-    check_models: bool  # default true: `run` checks GET /models lists each model
+    # `run` checks GET /models lists each model: default true for a built-in
+    # server, false (no request) for a provider you add
+    check_models: bool
     concurrency: int  # default 1 for a built-in server, the run's for others
     timeout: float  # seconds per request (default 600)
     request_interval: float  # seconds between two requests (default: the run's)

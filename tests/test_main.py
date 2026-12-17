@@ -1278,6 +1278,37 @@ def test_run_filters_name_what_exists(fake_http, tmp_path, argv, message):
     assert code == message
 
 
+@pytest.mark.parametrize(
+    "argv, calls_made, note, filters",
+    [
+        (["-n", "2"], 2, None, {"limit": 2}),
+        (["-n", "5"], 5, None, None),  # exactly every case: a whole run
+        (["-n", "99"], 5, "--limit 99 is above the 5 test cases: running all.", None),
+        (
+            ["-n", "9", "-t", "even"],
+            2,
+            "--limit 9 is above the 2 test cases with the given tag(s): running all.",
+            {"tag": ["even"]},
+        ),
+    ],
+)
+def test_a_limit_above_the_cases_runs_them_all(
+    fake_http, tmp_path, capsys, argv, calls_made, note, filters
+):
+    calls = fake_http(_ok("yes"))
+    argv = ["run", str(_filter_config(tmp_path)), "-m", "m/b", "-p", "v1", *argv]
+    assert _run_cli(argv) == 0
+    assert len(calls) == calls_made
+    err = capsys.readouterr().err
+    assert (note in err) if note else ("--limit" not in err)
+    [record] = (tmp_path / "results").glob("*.json")
+    assert json.loads(record.read_text())["filters"] == {
+        "model": ["m/b"],
+        "prompt": ["v1"],
+        **(filters or {}),
+    }
+
+
 @pytest.mark.parametrize("value", ["0", "-1", "two"])
 def test_limit_must_be_positive(tmp_path, value, capsys):
     assert _run_cli(["run", "x.yaml", "--limit", value]) == 2

@@ -219,6 +219,8 @@ def estimate(config, models_meta) -> dict:
     local = [m for m in called if providers.is_local(m)]
     # Local models priced by their provider's `pricing`, and those at $0.
     priced = [m for m in local if _configured_price(m, providers_config)]
+    # A vendor's model at its OpenRouter price: `main` has said so already.
+    from_catalog = config.get("_catalog_priced") or []
     max_cost_usd = config.get("max_cost_usd")
     over_budget = max_cost_usd is not None and total_cost > max_cost_usd
     return {
@@ -235,5 +237,5 @@ def estimate(config, models_meta) -> dict:
         # Local models at $0 (their provider sets no `pricing`), and those
         # priced from `providers.<name>.pricing`.
         "local_models": [m for m in local if m not in priced and m not in missing],
-        "priced_local_models": priced,
+        "priced_local_models": [m for m in priced if m not in from_catalog],
     }

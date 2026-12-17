@@ -35,7 +35,7 @@ New to prompt evaluation? Four short [methodology guides](https://github.com/ale
 | | evalblink |
 |---|---|
 | Install | `pip` / `pipx` / `uv tool`, Python 3.10+ |
-| Models | Every OpenRouter model with one key, local ones (Ollama, LM Studio, llama.cpp, vLLM) and any OpenAI-compatible server or company gateway, side by side in one table |
+| Models | Every OpenRouter model with one key, OpenAI, Anthropic, Google and Mistral directly with theirs, local ones (Ollama, LM Studio, llama.cpp, vLLM) and any OpenAI-compatible server or company gateway, side by side in one table |
 | Scoring | `exact_match`, `contains` / `not_contains` / `regex`, `json_match`, `json_schema`, `weighted_match`, Python scorers and an LLM judge, mixed in one benchmark |
 | LLM judge | Reference-guided, bias guardrails, self-preference warning |
 | Statistics | A 95 % interval on every score, the combos within noise of the best, `repeats` with a flaky-case report |
@@ -233,6 +233,7 @@ name: "Ticket triage"                   # shown in reports; `compare` pairs runs
 models:                                 # one row per model × prompt
   - "openai/gpt-4o-mini"                # OpenRouter: vendor/model (needs OPENROUTER_API_KEY)
   - "ollama:qwen3:8b"                   # local: ollama: / lmstudio: / llamacpp: / vllm: (no key)
+  # - "anthropic:claude-haiku-5-5"      # a vendor's own API: openai: / anthropic: / google: / mistral: (its key)
   # - "custom:mistral-large"            # a server you declare under providers: (a company gateway)
 
 # providers:                            # only for a server that isn't built in, or a built-in one that moved
@@ -243,7 +244,7 @@ models:                                 # one row per model × prompt
 #     api_key_prefix: ""                # default: "Bearer" in Authorization, nothing elsewhere
 #     headers: {X-Team: "evals"}        # sent with every request
 #     ca_bundle: certs/company-ca.pem   # your company's CA (PEM, relative to this file), or `system`
-#     check_models: true                # false: don't check model names against GET /models
+#     check_models: false               # true: check model names against GET /models first (built-in servers: true)
 #     timeout: 600                      # seconds per attempt
 #     concurrency: 4                    # requests at a time to this server (built-in local servers: 1)
 #     request_interval: 0               # seconds between two requests to this server
@@ -311,7 +312,7 @@ test_cases:                             # this list, or {file: cases.csv, evalua
 | Key | Default | What it does |
 |---|---|---|
 | `name` | required | The benchmark's name, in reports and results file names; `compare` pairs runs of the same name |
-| `models` | required | The models to compare: `vendor/model` on OpenRouter, `provider:model` for a local server or a gateway |
+| `models` | required | The models to compare: `vendor/model` on OpenRouter, `provider:model` for a vendor's own API, a local server or a gateway |
 | `providers` | built-in local servers | Where a `provider:` prefix points: a company gateway, a server on another machine or port |
 | `prompts` | required | The prompt versions to compare: `id`, `template`, optional `system` |
 | `variables` | none | Values every template can use; a test case's own `variables` override them |
@@ -336,6 +337,7 @@ Secrets never go in the YAML. evalblink reads them from the environment or from 
 | Variable | When you need it |
 |---|---|
 | `OPENROUTER_API_KEY` | Any OpenRouter model, judge or advisor. Not for `validate`, `--dry-run`, or a run whose models are all local or on a gateway |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY` | The vendor's own API: `openai:`, `anthropic:`, `google:` or `mistral:` models |
 | The variables your `providers:` name | A gateway's key (`api_key_env: CUSTOM_API_KEY`) and every `${VAR}` in `base_url`, `headers` or `ca_bundle` |
 | `HTTPS_PROXY`, `NO_PROXY` | Behind a corporate proxy: put an internal gateway's host in `NO_PROXY` |
 | `SSL_CERT_FILE` | A CA bundle for every request (or `ca_bundle` for one provider) |
@@ -396,6 +398,22 @@ Every mode, its options and its edge cases: [Evaluation modes](https://github.co
 
 ---
 
+## Vendor APIs without OpenRouter
+
+Have a key from OpenAI, Anthropic, Google or Mistral? Call the vendor directly: prefix its model name with `openai:`, `anthropic:`, `google:` or `mistral:`.
+
+```yaml
+models:
+  - "openai:gpt-5.4-mini"             # OPENAI_API_KEY
+  - "anthropic:claude-haiku-5-5"      # ANTHROPIC_API_KEY
+  - "google:gemini-3.5-flash-lite"    # GEMINI_API_KEY
+  - "mistral:mistral-small-2603"      # MISTRAL_API_KEY
+```
+
+A colon calls the vendor, a slash (`openai/gpt-4o-mini`) goes through OpenRouter; both work in one run, and as the judge or the advisor. Costs use the list prices of OpenRouter's public catalog unless you set `pricing`. Example: [`examples/vendors.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/vendors.yaml). Details: [Vendor APIs](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#vendor-apis).
+
+---
+
 ## Local models
 
 Benchmark models on your own machine next to hosted ones: the data stays on it, local calls cost nothing, and a run of local models needs no OpenRouter key. Prefix the model with its server:
@@ -445,7 +463,7 @@ providers:
     headers:                           # sent with every request
       X-Team: "evals"
     # ca_bundle: certs/company-ca.pem  # your company's CA (PEM), relative to this file; or `system`
-    # check_models: false              # if the gateway's /models list is incomplete
+    # check_models: true               # ask GET /models for the model names before the run (default: no request)
     timeout: 300                       # seconds per attempt (default 600)
     concurrency: 4                     # requests at a time to this gateway (default: the run's)
     # request_interval: 3              # seconds between two requests to it (default: the run's, 0)
@@ -494,15 +512,15 @@ evalblink validate gateway_benchmark.yaml   # offline: settings, base_url shape,
 evalblink run gateway_benchmark.yaml
 ```
 
-Before the first call, `run` checks that every variable is set and asks the gateway for its models (`GET {base_url}/models`). When something is wrong, it stops with the cause and the fix:
+Before the first call, `run` checks that every variable is set. It doesn't ask the gateway for its models, so a problem with the gateway shows on each case as an API error with the cause and the fix: try a new gateway with `run --limit 1` first. The usual ones:
 
 - **An untrusted certificate** (`CERTIFICATE_VERIFY_FAILED`): set `ca_bundle` to your company's CA, or `system` for the operating system's certificates (`pip install "evalblink[truststore]"`).
 - **A host name that doesn't resolve:** you may need the VPN.
 - **A proxy in the way:** add the gateway's host to `NO_PROXY`.
 - **Refused credentials (401 / 403):** check the key's variable, `api_key_header` and `api_key_prefix`.
-- **A model name the gateway doesn't serve:** the message lists the names it has.
+- **A model name the gateway doesn't serve:** the message is the gateway's own.
 
-With `check_models: false`, refused credentials are only a warning and model names aren't checked.
+With `check_models: true`, `run` first asks the gateway for its models (`GET {base_url}/models`) and stops before any call on these problems; for an unknown model name, it lists the names the gateway has.
 
 The prompt advisor can run there too (`advanced_reco: {model: "custom:gpt-4.1"}`), so a run, its judge and its [recommendations](https://github.com/alexandre-darmon/evalblink#prompt-recommendations) never leave the gateway. Calls through the gateway are retried, cached and timed like OpenRouter ones. Their cost comes from the provider's `pricing` (USD per million input and output tokens, per model name or `"*"` for all; it wins over a cost the gateway reports): `--dry-run`, `max_cost_usd` and the results' costs use it. Without `pricing` they cost $0 unless the gateway reports `usage.cost` in its replies, and `--dry-run` counts them at $0. Gateway models and OpenRouter or local ones can share one table. Request parameters (`response_format`, `seed`, `top_p`, `extra_body`) go under `inference:`.
 
@@ -778,6 +796,7 @@ evalblink run benchmarks/classification.yaml --no-cache  # bypass the response c
 evalblink run benchmarks/classification.yaml --dry-run   # estimate cost, no completion calls, no API key needed
 evalblink run benchmarks/classification.yaml --no-keep-awake  # let the machine idle-sleep (kept awake by default)
 evalblink run my_benchmark.yaml -m openai/gpt-4o-mini -p v2   # one model, one prompt (repeatable)
+evalblink run my_benchmark.yaml --limit 10                    # only the first 10 test cases (all of them if fewer)
 evalblink run my_benchmark.yaml --tag edge_case --limit 5     # a slice of the test cases
 evalblink run my_benchmark.yaml -t edge_case -t billing -n 5  # short flags; cases with any of the tags, then the first 5
 python -m evalblink run …                                 # same CLI when `evalblink` isn't on PATH

@@ -963,3 +963,154 @@ def test_a_cache_entry_without_finish_reason_still_hits(
     hit = openrouter_request(client_factory([]), "p", "m")
     assert hit["from_cache"] is True
     assert hit["finish_reason"] is None
+
+
+# --- the server's own error message -------------------------------------------
+
+
+def _error_of(client_factory, response, model="m/x", **kwargs):
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(
+            client_factory([response]), "p", model, use_cache=False, **kwargs
+        )
+    return str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "body, said",
+    [
+        # OpenRouter: the provider's body, passed on as text, JSON or not.
+        (
+            {
+                "error": {
+                    "message": "Provider returned error",
+                    "code": 400,
+                    "metadata": {
+                        "raw": '{"error": {"message": "max_tokens is too large"}}',
+                        "provider_name": "Azure",
+                    },
+                }
+            },
+            "Provider returned error. Azure: max_tokens is too large",
+        ),
+        (
+            {
+                "error": {
+                    "message": "Provider returned error",
+                    "metadata": {"raw": "m/x is busy\nupstream"},
+                }
+            },
+            "Provider returned error. m/x is busy upstream",
+        ),
+        (
+            {
+                "error": {
+                    "message": "Input was flagged",
+                    "metadata": {"reasons": ["violence", "hate"]},
+                }
+            },
+            "Input was flagged. Reasons: violence; hate",
+        ),
+        # A gateway: the real message next to a generic `error`.
+        (
+            {"error": "Bad Request", "message": "unknown model 'm1'"},
+            "Bad Request. unknown model 'm1'",
+        ),
+        ({"error": {"detail": "quota exceeded"}}, "quota exceeded"),
+        ({"error": {"type": "overloaded", "param": None}}, '{"type": "overloaded"}'),
+        # Said once, even when the server repeats it.
+        ({"error": {"message": "bad"}, "message": "bad"}, "bad"),
+    ],
+)
+def test_the_servers_message_follows_the_generic_one(client_factory, body, said):
+    message = _error_of(client_factory, httpx.Response(400, json=body))
+    assert message == f"OpenRouter error (HTTP 400): {said}"
+
+
+def test_a_long_upstream_message_is_cut(client_factory):
+    error = {"message": "Provider returned error", "metadata": {"raw": "x" * 9000}}
+    message = _error_of(client_factory, httpx.Response(400, json={"error": error}))
+    assert message.endswith("x…") and len(message) < 600
+
+
+@pytest.mark.parametrize("raw", ["[" * 5000, "{", "[1, 2", {"a": {"b": 1}}, 7, [None]])
+def test_odd_upstream_bodies_never_crash(client_factory, raw):
+    error = {"message": "Provider returned error", "metadata": {"raw": raw}}
+    message = _error_of(client_factory, httpx.Response(400, json={"error": error}))
+    assert "Provider returned error" in message
+
+
+def test_an_error_inside_the_choice_is_shown(client_factory):
+    body = {
+        "choices": [
+            {
+                "message": {"content": None},
+                "finish_reason": "error",
+                "error": {"code": 502, "message": "upstream connection reset"},
+            }
+        ],
+        "usage": _USAGE,
+    }
+    assert _error_of(client_factory, httpx.Response(200, json=body)) == (
+        "OpenRouter returned null content (finish_reason: error):"
+        " upstream connection reset"
+    )
+
+
+@pytest.mark.parametrize(
+    "response, said",
+    [
+        (
+            httpx.Response(
+                503,
+                json={"error": {"message": "Failed", "metadata": {"raw": "no GPU"}}},
+            ),
+            ": Failed. no GPU",
+        ),
+        (httpx.Response(503, json={"detail": "warming up"}), ": warming up"),
+        (httpx.Response(503, json={"state": "down"}), ': {"state": "down"}'),
+        (httpx.Response(503, text="<h1>Down</h1>\n"), ": <h1>Down</h1>"),
+        (httpx.Response(503, json={"error": {"code": 503}}), "..."),
+        (httpx.Response(503, text=""), "..."),
+        (httpx.ConnectError("[Errno 61] refused"), ": [Errno 61] refused"),
+    ],
+)
+def test_a_retry_says_why(
+    client_factory, completion, monkeypatch, capsys, response, said
+):
+    _sleeps(monkeypatch)
+    client = client_factory([response, completion("ok")])
+    openrouter_request(client, "p", "m/x", use_cache=False)
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1 and "m/x (attempt 1/4); retrying in 1s" in lines[0]
+    assert lines[0].endswith("1s" + said)
+
+
+def test_a_secret_quoted_by_the_server_is_masked(
+    client_factory, completion, monkeypatch, capsys
+):
+    _sleeps(monkeypatch)
+    key = "sk-test-0123456789"
+    monkeypatch.setenv("GW_KEY", key)
+    config = {"gw": {"base_url": "https://gw.example/v1", "api_key_env": "GW_KEY"}}
+    bodies = [
+        httpx.Response(401, json={"error": {"message": f"Bad key {key}"}}),
+        httpx.Response(400, json={"got": f"Bearer {key}"}),
+        httpx.Response(400, text=f"<p>Bearer {key}</p>"),
+        httpx.Response(200, json={"got": key}),
+    ]
+    for body in bodies:
+        message = _error_of(client_factory, body, "gw:m", providers_config=config)
+        assert key not in message and "***" in message
+    busy = httpx.Response(503, json={"error": f"key {key} throttled"})
+    client = client_factory([busy, completion("ok")])
+    openrouter_request(client, "p", "gw:m", use_cache=False, providers_config=config)
+    err = capsys.readouterr().err
+    assert key not in err and "key *** throttled" in err
+
+
+def test_a_refused_model_list_gives_the_servers_reason(client_factory):
+    endpoint = openrouter.providers.resolve("ollama:m")
+    refused = httpx.Response(403, json={"error": "Forbidden", "message": "IP blocked"})
+    with pytest.raises(openrouter.Rejected, match="403\\): Forbidden. IP blocked. The"):
+        openrouter.fetch_local_models(client_factory([refused]), endpoint)

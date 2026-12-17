@@ -1,4 +1,5 @@
-"""Where a model runs: OpenRouter, or a local / self-hosted OpenAI-compatible server.
+"""Where a model runs: OpenRouter, a vendor's own API, or a local / self-hosted
+OpenAI-compatible server.
 
 A model id names its provider before the first colon — ``ollama:llama3.2``,
 ``lmstudio:qwen/qwen3-8b``, ``vllm:Qwen/Qwen2.5-7B-Instruct`` — and is sent to
@@ -6,7 +7,8 @@ that server's ``/chat/completions`` with the prefix removed. Every other id goes
 to OpenRouter: its ids always have a ``vendor/`` before any colon
 (``openai/gpt-4o:free``), so a prefix without ``/`` is never one of them.
 
-Four servers are built in at their default local address; the config's
+``openai:``, ``anthropic:``, ``google:`` and ``mistral:`` (``CLOUD``) call the
+vendor directly with its key. Four servers are built in at their default local address; the config's
 ``providers:`` block moves one (``ollama: {base_url: http://gpu-box:11434/v1}``)
 or adds any other OpenAI-compatible endpoint — a company LLM gateway included,
 with its own auth header, extra headers, CA bundle and ``${VAR}`` references to
@@ -48,6 +50,36 @@ BUILTIN = {
     "vllm": {
         "base_url": "http://localhost:8000/v1",
         "start": "vllm serve <model>",
+    },
+}
+
+# Vendors' own APIs, called directly with the user's key through their
+# OpenAI-compatible endpoint. `catalog` is the vendor's prefix in OpenRouter's
+# catalog, which prices a model `pricing` doesn't; the others are the ways the
+# API departs from the request evalblink builds.
+CLOUD = {
+    "openai": {
+        "base_url": "https://api.openai.com/v1",
+        "api_key_env": "OPENAI_API_KEY",
+        "catalog": "openai",
+        # `max_tokens` is deprecated, and refused by the reasoning models.
+        "rename": {"max_tokens": "max_completion_tokens"},
+    },
+    "anthropic": {
+        "base_url": "https://api.anthropic.com/v1",
+        "api_key_env": "ANTHROPIC_API_KEY",
+        "catalog": "anthropic",
+    },
+    "google": {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api_key_env": "GEMINI_API_KEY",
+        "catalog": "google",
+    },
+    "mistral": {
+        "base_url": "https://api.mistral.ai/v1",
+        "api_key_env": "MISTRAL_API_KEY",
+        "catalog": "mistralai",
+        "rename": {"seed": "random_seed"},
     },
 }
 
@@ -211,13 +243,15 @@ class Endpoint:
     concurrency: int | None = None  # None: only the run's `concurrency`
     timeout: float = OPENROUTER_TIMEOUT
     request_interval: float = 0  # seconds between two requests to this server
-    check_models: bool = True  # the `check_models` setting
+    check_models: bool = True  # `run` asks GET /models first (see `resolve`)
     any_model: bool = False  # a built-in server that serves whatever it loaded
     # `pricing`: (input, output) USD per token for this model, or None.
     price: tuple | None = None
     has_pricing: bool = False  # the provider sets `pricing` (priced model or not)
     start: str | None = None
     pull: str | None = None
+    cloud: bool = False  # a vendor's own API (CLOUD), at its own address
+    rename: tuple = ()  # ((our request field, the vendor's), …)
 
     @property
     def local(self) -> bool:
@@ -263,13 +297,20 @@ class Endpoint:
         """``"CUSTOM_API_KEY is not set (providers.custom.api_key_env reads
         it)"`` for every environment variable this endpoint reads that is unset."""
         where = f"providers.{self.provider}"
+        if self.cloud and self.api_key_env == CLOUD[self.provider]["api_key_env"]:
+            key = [
+                f"{name} is not set ({self.provider}: models need it)"
+                for name in unset([self.api_key_env])
+            ]
+        else:
+            key = None
         reads = []
-        if self.api_key_env:
+        if self.api_key_env and key is None:
             reads.append(("api_key_env", [self.api_key_env]))
         fields = [("base_url", self.base_url), ("ca_bundle", self.ca_bundle)]
         fields += [(f"headers.{name}", value) for name, value in self.headers]
         reads += [(field, variables(text)) for field, text in fields]
-        return [
+        return (key or []) + [
             f"{name} is not set ({where}.{field} reads it)"
             for field, names in reads
             for name in unset(names)
@@ -372,7 +413,28 @@ def price_entry(pricing, model: str):
 
 def known(providers=None) -> list[str]:
     """Every provider name a model id may use."""
-    return sorted(set(BUILTIN) | {str(n) for n in _entries(providers)})
+    return sorted(set(BUILTIN) | set(CLOUD) | {str(n) for n in _entries(providers)})
+
+
+def is_cloud(name, settings) -> bool:
+    """Whether provider ``name`` is a vendor's own API (``CLOUD``). An entry
+    with its own ``base_url`` is a server of yours that happens to be called
+    ``openai``: it gets none of the vendor's defaults, so the vendor's key is
+    never sent to another host."""
+    own = isinstance(settings, dict) and settings.get("base_url") is not None
+    return name in CLOUD and not own
+
+
+def catalog_id(endpoint: Endpoint) -> str | None:
+    """The OpenRouter id of a ``CLOUD`` model, to look up its list price:
+    ``claude-haiku-4-5-20251001`` → ``anthropic/claude-haiku-4.5``."""
+    if not endpoint.cloud:
+        return None
+    model = endpoint.model
+    if endpoint.provider == "anthropic":  # no date, and a dotted version
+        model = re.sub(r"-\d{8}$", "", model)
+        model = re.sub(r"(?<=-\d)-(?=\d+(-|$))", ".", model)
+    return f"{CLOUD[endpoint.provider]['catalog']}/{model}"
 
 
 def resolve(model: str, providers=None, request_interval=None) -> Endpoint:
@@ -389,7 +451,9 @@ def resolve(model: str, providers=None, request_interval=None) -> Endpoint:
             "https://openrouter.ai/api/v1",
             request_interval=request_interval or 0,
         )
-    settings = {**BUILTIN.get(name, {}), **_entries(providers).get(name, {})}
+    entry = _entries(providers).get(name, {})
+    cloud = is_cloud(name, entry)
+    settings = {**(CLOUD[name] if cloud else BUILTIN.get(name, {})), **entry}
     interval = settings.get("request_interval")
     if interval is None:  # absent or null: the run's
         interval = request_interval
@@ -401,6 +465,9 @@ def resolve(model: str, providers=None, request_interval=None) -> Endpoint:
     concurrency = settings.get("concurrency")
     if not concurrency:
         concurrency = DEFAULT_CONCURRENCY if name in BUILTIN else None
+    check_models = settings.get("check_models")
+    if check_models is None:  # absent or null: only a built-in server is asked
+        check_models = name in BUILTIN
     return Endpoint(
         provider=name,
         model=rest,
@@ -415,12 +482,14 @@ def resolve(model: str, providers=None, request_interval=None) -> Endpoint:
         concurrency=concurrency,
         timeout=settings.get("timeout") or DEFAULT_TIMEOUT,
         request_interval=interval or 0,
-        check_models=settings.get("check_models", True) is not False,
+        check_models=check_models,
         any_model=bool(BUILTIN.get(name, {}).get("any_model")),
         price=_per_token(price_entry(pricing, rest)),
         has_pricing=isinstance(pricing, dict),
         start=settings.get("start"),
         pull=settings.get("pull"),
+        cloud=cloud,
+        rename=tuple(CLOUD[name].get("rename", {}).items()) if cloud else (),
     )
 
 

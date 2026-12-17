@@ -662,6 +662,8 @@ def _vendor(model):
     if not isinstance(model, str) or not model.strip():
         return ""
     provider, name = providers.split(model.strip())
+    if provider in providers.CLOUD:  # openai:gpt-… is OpenAI's, as openai/gpt-… is
+        return providers.CLOUD[provider]["catalog"]
     if provider is not None and "/" not in name:
         return ""
     return name.split("/", 1)[0].strip().lower()
