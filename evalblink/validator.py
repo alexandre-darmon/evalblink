@@ -187,7 +187,7 @@ def _provider_problem(model: str, config: dict) -> str | None:
     hint = f" — did you mean '{close[0]}:'?" if close else "."
     return (
         f"'{model}' names an unknown provider '{name}'{hint} Built in:"
-        f" {', '.join(sorted(providers.BUILTIN))}; add others under `providers:`"
+        f" {', '.join(sorted({*providers.BUILTIN, *providers.CLOUD}))}; add others under `providers:`"
         " (an OpenRouter id has a vendor/ before any colon)"
     )
 
@@ -560,6 +560,8 @@ def _check_pricing(
         )
     if pricing.get(providers.ANY_MODEL) is not None:
         return
+    if providers.is_cloud(name, (config.get("providers") or {}).get(name)):
+        return  # priced from OpenRouter's catalog; `run` says when it can't be
     for model in _provider_models(providers.called_models(config), name):
         if pricing.get(model) is None:
             warnings.append(
@@ -597,7 +599,7 @@ def _check_providers(config: dict, errors: list[str], warnings: list[str]) -> No
             errors.append(f"{where} must be a mapping (got {settings!r})")
             continue
         base_url = settings.get("base_url")
-        if base_url is None and name not in providers.BUILTIN:
+        if base_url is None and name not in {**providers.BUILTIN, **providers.CLOUD}:
             errors.append(
                 f"{where}: base_url is required, e.g. http://localhost:8000/v1"
             )
@@ -663,6 +665,10 @@ def _check_providers(config: dict, errors: list[str], warnings: list[str]) -> No
             errors,
             warnings,
         )
+        # A vendor's API has its key variable without the entry naming it.
+        cloud = providers.CLOUD[name] if providers.is_cloud(name, settings) else {}
+        if cloud and settings.get("api_key_env") is None:
+            settings = {**settings, "api_key_env": cloud["api_key_env"]}
         _check_gateway(where, settings, config, errors, warnings)
         if settings.get("pricing") is not None:
             _check_pricing(where, name, settings["pricing"], config, errors, warnings)

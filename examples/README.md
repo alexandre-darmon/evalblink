@@ -5,6 +5,7 @@ One benchmark per way of running evalblink. They all label the same support tick
 | File | Where the models run | You need | Run it |
 |---|---|---|---|
 | [`openrouter.yaml`](openrouter.yaml) | OpenRouter (hosted) | `OPENROUTER_API_KEY` | `evalblink run examples/openrouter.yaml` |
+| [`vendors.yaml`](vendors.yaml) | OpenAI, Anthropic, Google and Mistral, called directly | each vendor's key | `evalblink run examples/vendors.yaml` |
 | [`local.yaml`](local.yaml) | Your machine (Ollama; LM Studio, llama.cpp and vLLM in comments) | `ollama pull qwen3:4b`, no key | `evalblink run examples/local.yaml` |
 | [`company_gateway.yaml`](company_gateway.yaml) | A company gateway (LiteLLM, an internal "LLM as a service", Azure OpenAI behind a proxy) | `CUSTOM_URL` and `CUSTOM_API_KEY` | `evalblink run examples/company_gateway.yaml` |
 | [`mixed.yaml`](mixed.yaml) | OpenRouter and your machine in one table | both of the above | `evalblink run examples/mixed.yaml` |
@@ -13,6 +14,7 @@ One benchmark per way of running evalblink. They all label the same support tick
 Each file shows more than its setup:
 
 - **`openrouter.yaml`:** two prompts, `exact_match`, `contains` and `llm_judge` cases, tags, `repeats`, a CI gate on one model and a cost budget.
+- **`vendors.yaml`:** one model per vendor, each with its own key, and how to set a price.
 - **`local.yaml`:** the four built-in local servers, and how to move one or add a server under `providers:`.
 - **`company_gateway.yaml`:** every gateway setting: the key header and prefix, extra headers, `${VAR}`, CA bundle, timeout, concurrency, request parameters, and a judge through the gateway.
 - **`mixed.yaml`:** a local model next to hosted ones, and how the model order decides which results come first.

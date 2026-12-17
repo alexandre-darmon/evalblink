@@ -8,6 +8,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 - [Choosing models and a judge](#choosing-models-and-a-judge)
 - [Test cases from a CSV or JSONL file](#test-cases-from-a-csv-or-jsonl-file)
 - [Evaluation modes](#evaluation-modes)
+- [Vendor APIs](#vendor-apis)
 - [Local and self-hosted models](#local-and-self-hosted-models)
   - [Company LLM gateways](#company-llm-gateways)
 - [Latency](#latency)
@@ -30,7 +31,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 | Field | Required | Description |
 |---|---|---|
 | `name` | ✅ | Benchmark display name |
-| `models` | ✅ | List of model IDs: OpenRouter ones (`openai/gpt-4o-mini`), or `provider:model` for a local or self-hosted server (`ollama:llama3.2`). See [Local and self-hosted models](#local-and-self-hosted-models) |
+| `models` | ✅ | List of model IDs: OpenRouter ones (`openai/gpt-4o-mini`), or `provider:model` for a vendor's own API (`openai:gpt-5.4-mini`, see [Vendor APIs](#vendor-apis)) or a local or self-hosted server (`ollama:llama3.2`). See [Local and self-hosted models](#local-and-self-hosted-models) |
 | `providers` | — | Where local / self-hosted servers listen: `{name: {base_url, api_key_env?, api_key_header?, api_key_prefix?, headers?, ca_bundle?, check_models?, concurrency?, timeout?, request_interval?, pricing?}}`, to move a built-in one or add your own, a company gateway included (see [Company LLM gateways](#company-llm-gateways)) |
 | `quality_threshold` | — | Top-level CI/CD gate, a percentage (0–100): `evalblink run` exits 1 when the fail-safe pass rate — passed cases / all cases, so a case that could not be scored (a pipeline error) counts as a failure — falls below it. The best combo decides: the best of the combos `gate` names, or of every combo without a `gate`. See [Exit codes](#exit-codes) |
 | `max_cost_usd` | — | `--dry-run` exits 1 if the estimated cost exceeds this amount |
@@ -410,6 +411,41 @@ Returns a weighted score, 0.0–1.0 when the weights sum to 1. Cases scoring bel
 
 The case score is `use_case × its weight + percent × its weight + order × its weight`. Nothing checks that the weights sum to 1, and they are not rescaled, but `evaluation.quality_threshold` is on a 0–1 scale: weights summing to 3 let a perfect reply score 3.0, and weights summing to 0.6 cap every score at 0.6. Make them sum to 1. A reply that isn't JSON, or isn't a list of objects with `use_case`, `percent` (a number) and `order`, scores 0.0: a task failure, not a pipeline error.
 
+## Vendor APIs
+
+Four vendors can be called directly, with your key and no OpenRouter account. Name the model `vendor:model`, with the name the vendor's API uses:
+
+| Prefix | Key | `base_url` |
+|---|---|---|
+| `openai:` | `OPENAI_API_KEY` | `https://api.openai.com/v1` |
+| `anthropic:` | `ANTHROPIC_API_KEY` | `https://api.anthropic.com/v1` |
+| `google:` | `GEMINI_API_KEY` (Google AI Studio) | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| `mistral:` | `MISTRAL_API_KEY` | `https://api.mistral.ai/v1` |
+
+`openai:gpt-5.4-mini` (colon) calls OpenAI; `openai/gpt-5.4-mini` (slash) goes through OpenRouter. They work for candidates, the judge and the advisor, and mix with any other model in a run. evalblink uses each vendor's OpenAI-compatible endpoint and handles the differences:
+
+- **Temperature.** Recent Claude models and OpenAI's reasoning models accept only their default. When the API refuses the temperature evalblink sends (0 by default, and for the judge), the call is repeated without it, and so are the model's next ones; one warning says so. Replies may then vary between runs: the cache still replays them, and `repeats` measures how much.
+- **Output limit.** `inference.max_tokens` is sent to OpenAI as `max_completion_tokens`. Reasoning counts in it: too low, the reply comes back empty.
+- **Seed.** `inference.seed` is sent to Mistral as `random_seed`. Anthropic ignores it.
+- **`response_format`.** Anthropic accepts only `json_schema` with `strict: true`; `json_object` and `text` are refused, and each case shows the error. Leave it out for a run that mixes vendors, and ask for JSON in the prompt.
+- **Cost.** These APIs report tokens, not cost. evalblink prices them at the same model's price in OpenRouter's public catalog (fetched without a key, cached 24 hours) and prints which models it priced that way. A price under [`pricing`](#token-prices-for-a-gateway) replaces it, and with all of them priced the catalog isn't fetched. A model with neither is `unknown` in `--dry-run`, and a run counts it as $0 with a warning: aliases such as `mistral-large-latest` are usually in that case. Batch, cached-input and long-context prices are not applied.
+- **Before the run**, only the key's presence is checked. A wrong key or model name shows on each case as an API error with the vendor's message: try `run --limit 1` first.
+
+Every [provider setting](#local-and-self-hosted-models) works under the vendor's name. Without a `base_url`, an entry keeps the vendor's address and key:
+
+```yaml
+providers:
+  openai:
+    api_key_env: TEAM_OPENAI_KEY      # another variable
+    concurrency: 2                    # requests at a time to OpenAI
+    pricing:
+      gpt-5.4-mini: {input: 0.75, output: 4.50}   # USD per million tokens
+```
+
+With a `base_url`, the entry is a server of your own that happens to have that name: it gets none of the defaults above, so your vendor key is never sent to another host. Leave `check_models` off for `anthropic`, whose model list comes in pages.
+
+Another vendor with an OpenAI-compatible API (Groq, DeepSeek, xAI…) goes under `providers:` with its `base_url` and `api_key_env`, like a [gateway](#company-llm-gateways).
+
 ## Local and self-hosted models
 
 A model can run on your own machine or network instead of through OpenRouter: the test data never leaves it, nothing is billed, and a run of local models needs no OpenRouter key. Name it `provider:model`; the part after the first colon is the name the server knows, colons included (`ollama:llama3.2:3b`).
@@ -624,7 +660,7 @@ Estimate only — completion tokens assume max_tokens (capped at each model's ou
 
 Per combo, **Est completion tok** is `max_tokens` (or the model's output limit, if lower) × the number of test cases × `repeats` (a ceiling — real outputs are usually shorter), and **Est cost** includes that combo's share of judge calls. The `Judge cost` line appears only when the estimated judge cost is non-zero or unknown — so not with a free (`:free`) judge model. A model that isn't in the catalog at all is almost always a typo: `--dry-run` prints `✗ Unknown model 'openai/gpt-4o-mni': not in the OpenRouter catalog — did you mean 'openai/gpt-4o-mini'?` and exits 1. A model listed with a negative or non-numeric price (such as the `openrouter/*` routers) has unknown pricing: its cost is never shown as $0. Its row reads `unknown` (a priced candidate with an unpriced judge shows the known part, `$0.000060 + judge ?`, and an unpriced candidate with a priced judge `? + judge $0.000022`), and the total leaves it out and says so: `The total leaves out <model>: no price, cost unknown.` With `max_cost_usd`, the budget line then reads `Within budget without the unpriced models: …` instead of a ✓. A model missing from the catalog is shown the same way before the `Unknown model` error.
 
-Local and gateway models (`provider:model`) are not in the catalog. A model whose provider sets [`pricing`](#token-prices-for-a-gateway) is estimated at those prices (USD per million tokens), counts in the total and against `max_cost_usd`, and is listed on a `Priced from providers.<name>.pricing (USD per million tokens): …` line naming the provider. A provider with `pricing` but no price for the model (no entry, no `"*"`) leaves it `unknown`, as above, with a yellow `Price <model> under providers.<name>.pricing (by model name, or a "*" entry for every model).` hint. A provider without `pricing` counts its models at $0 (`Local and self-hosted models count $0 here (no OpenRouter price): …`). Each budget is capped at the model's own output limit from the catalog (`top_provider.max_completion_tokens`); when `inference.max_tokens` or `evaluation.judge_max_tokens` is above it, `--dry-run` warns: `inference.max_tokens (5000) is above <model>'s output limit (2048 tokens) — lower it to 2048 or less.`
+Local and gateway models (`provider:model`) are not in the catalog ([vendor models](#vendor-apis) are looked up there under their OpenRouter name). A model whose provider sets [`pricing`](#token-prices-for-a-gateway) is estimated at those prices (USD per million tokens), counts in the total and against `max_cost_usd`, and is listed on a `Priced from providers.<name>.pricing (USD per million tokens): …` line naming the provider. A provider with `pricing` but no price for the model (no entry, no `"*"`) leaves it `unknown`, as above, with a yellow `Price <model> under providers.<name>.pricing (by model name, or a "*" entry for every model).` hint. A provider without `pricing` counts its models at $0 (`Local and self-hosted models count $0 here (no OpenRouter price): …`). Each budget is capped at the model's own output limit from the catalog (`top_provider.max_completion_tokens`); when `inference.max_tokens` or `evaluation.judge_max_tokens` is above it, `--dry-run` warns: `inference.max_tokens (5000) is above <model>'s output limit (2048 tokens) — lower it to 2048 or less.`
 
 Set `max_cost_usd` in the YAML to enforce a budget: `--dry-run` exits 1 if the estimate exceeds it, which makes it safe to gate in CI before committing to a full run. Costs show 6 decimals, and `<$0.000001` for a paid amount too small for them; the budget line shows `max_cost_usd` as written (`$0.0000004`, never rounded to `$0.000000`) and the estimate to as many decimals as the budget, exactly if even that would show the same figure, so the two never read the other way from the verdict (`estimate $0.0000014 exceeds max_cost_usd $0.0000012`, `estimate $1.0000001 exceeds max_cost_usd $1.000000`).
 
@@ -768,6 +804,7 @@ evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b       # another ad
 | Advisor | `model:` | The failed cases go to | Needs |
 |---|---|---|---|
 | Hosted | an OpenRouter ID (`openai/gpt-oss-20b`) | OpenRouter and the model's vendor | `OPENROUTER_API_KEY` |
+| Vendor API | `openai:…`, `anthropic:…`, `google:…`, `mistral:…` | the vendor | its key |
 | Company gateway | `<provider>:<model>` of a provider under `providers:` (`custom:gpt-4.1`) | the gateway only | its variables (`api_key_env`, `${VAR}`) |
 | Local | `ollama:qwen3:8b`, `lmstudio:…`, `llamacpp:…`, `vllm:…` | nowhere: the machine running it | the server running, the model pulled |
 

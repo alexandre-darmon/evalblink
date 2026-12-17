@@ -223,6 +223,58 @@ def _filtered(config, args):
     return config
 
 
+def _with_catalog_prices(config, called, console):
+    """``config`` with a price for each called vendor model (``openai:…``) that
+    ``providers.<name>.pricing`` doesn't price: the vendors' APIs report no
+    cost, and a paid model must not read $0. The price is the same model's in
+    OpenRouter's public catalog; without one its cost is unknown, and said so."""
+    wanted = {}
+    for model in called:
+        if providers.is_local(model):
+            endpoint = providers.resolve(model, config.get("providers"))
+            if endpoint.cloud and endpoint.price is None:
+                wanted[model] = endpoint
+    if not wanted:
+        return config
+    try:
+        with openrouter.make_client() as client:
+            catalog = openrouter.fetch_models(client)
+    except (RuntimeError, httpx.HTTPError):
+        catalog = {}
+    block = dict(config.get("providers") or {})
+    priced, unpriced = [], []
+    for model, endpoint in wanted.items():
+        name = endpoint.provider
+        entry = dict(block.get(name) or {})
+        pricing = dict(entry.get("pricing") or {})
+        meta = catalog.get(providers.catalog_id(endpoint)) or {}
+        costs = (meta.get("prompt"), meta.get("completion"))
+        if None in costs:
+            unpriced.append(model)
+        else:
+            pricing[endpoint.model] = {
+                key: cost * providers.PER_MILLION
+                for key, cost in zip(providers.PRICE_KEYS, costs)
+            }
+            priced.append(model)
+        # Even empty, `pricing` makes an unpriced model "unknown", not $0.
+        block[name] = {**entry, "pricing": pricing}
+    if priced:
+        console.print(
+            f"·  Prices of {', '.join(priced)}: OpenRouter's catalog (set"
+            " providers.<name>.pricing for yours)",
+            style="dim",
+        )
+    if unpriced:
+        why = "not in OpenRouter's catalog" if catalog else "catalog unavailable"
+        console.print(
+            f"⚠  No price for {', '.join(unpriced)} ({why}): a run counts it as $0."
+            " Set providers.<name>.pricing.",
+            style="yellow",
+        )
+    return {**config, "providers": block, "_catalog_priced": priced}
+
+
 def _check_local_servers(config, called, console):
     """Exit before any call when a local server is down, rejects the
     credentials, lacks a model, or misses an environment variable it reads.
@@ -332,6 +384,7 @@ def cmd_run(args):
         # Estimate cost from the pricing catalog only — no completion calls.
         # A local model costs its provider's `pricing`, else $0: a local-only
         # config needs no network.
+        config = _with_catalog_prices(config, called, console)
         models_meta = _fetch_models() if remote else {}
         est = estimate.estimate(config, models_meta)
         reporter.render_estimate(est)
@@ -346,6 +399,7 @@ def cmd_run(args):
         )
         sys.exit(1)
     _check_local_servers(config, called, console)
+    config = _with_catalog_prices(config, called, console)
     # `advanced_reco.auto`: its key and server are checked above (called_models).
     advisor = reco.advisor(config)
     advisor_limit = _advisor_limit(advisor, console) if advisor else None
@@ -1449,6 +1503,7 @@ def cmd_advanced_reco(args):
             )
         out_path = _variants_out(args.out, args.force, config_path)
         max_tokens, limit = _ready_advisor(config, model, settings, console)
+        config = _with_catalog_prices(config, [model], console)
         _asking_variants(console, model, count, base, gathered)
         try:
             with awake.keep_awake(_keep_awake(args, config), console):
@@ -1499,6 +1554,7 @@ def cmd_advanced_reco(args):
         sys.exit(0)
 
     max_tokens, limit = _ready_advisor(config, model, settings, console)
+    config = _with_catalog_prices(config, [model], console)
     _, _, info = reco.build_request(record, inputs, gathered, settings["max_failures"])
     _asking(console, model, info, errors)
     try:
@@ -2385,7 +2441,9 @@ _RUN_EPILOG = """\
 YAML CONFIG KEYS
   name                          required
   models                        list of model IDs (required): OpenRouter ones, or
-                                provider:model for a local server — ollama:llama3.2,
+                                provider:model for a vendor's own API (openai:,
+                                anthropic:, google:, mistral: — its key needed)
+                                or a local server — ollama:llama3.2,
                                 lmstudio:…, llamacpp:…, vllm:…
   providers                     {name: {base_url, api_key_env, api_key_header,
                                 api_key_prefix, headers, ca_bundle, check_models,

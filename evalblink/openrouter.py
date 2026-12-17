@@ -593,6 +593,8 @@ def auth_hint(endpoint: Endpoint) -> str:
     if not endpoint.local:
         return "Check OPENROUTER_API_KEY."
     where = f"providers.{endpoint.provider}"
+    if endpoint.cloud and endpoint.api_key_env:
+        return f"Check {endpoint.api_key_env}."
     if endpoint.api_key_env:
         return (
             f"Check {endpoint.api_key_env} and how it is sent: in"
@@ -690,6 +692,65 @@ def _usage_value(usage: dict, key: str, endpoint: Endpoint):
     if key == "cost" and not (is_number(value) and value >= 0):
         return 0
     return 0 if value is None else value
+
+
+def _completion_tokens(usage: dict, endpoint: Endpoint):
+    """The billed output tokens. A vendor whose ``completion_tokens`` leaves out
+    the thinking (Gemini) still counts it in ``total_tokens``."""
+    count = _usage_value(usage, "completion_tokens", endpoint)
+    if endpoint.cloud:
+        total, prompt = usage.get("total_tokens"), usage.get("prompt_tokens")
+        if all(is_number(v) for v in (total, prompt, count)):
+            return max(count, total - prompt)
+    return count
+
+
+def _content_text(content):
+    """A reply's text. A reasoning model may answer with a list of chunks
+    (Mistral's ``thinking`` then ``text``): its text ones, joined. Anything
+    else is returned as is, for ``_result_problem`` to judge."""
+    if isinstance(content, list):
+        texts = [
+            c["text"]
+            for c in content
+            if isinstance(c, dict)
+            and c.get("type") == "text"
+            and isinstance(c.get("text"), str)
+        ]
+        if texts:
+            return "".join(texts)
+    return content
+
+
+# (provider, model) of the vendor models that only run at their own temperature.
+_fixed_temperature: set = set()
+_fixed_lock = threading.Lock()
+
+
+def _refuses_temperature(endpoint: Endpoint, status, error, body: dict) -> bool:
+    """Whether a vendor's 400 is about the temperature itself: recent Claude
+    models and OpenAI's reasoning models accept only their default. A value
+    outside 0–1 may just be out of range: that error is the user's to see."""
+    sent = body.get("temperature")
+    if not (endpoint.cloud and status == 400 and is_number(sent) and 0 <= sent <= 1):
+        return False
+    param = error.get("param") if isinstance(error, dict) else None
+    return param == "temperature" or "temperature" in _error_detail(error).lower()
+
+
+def _note_fixed_temperature(endpoint: Endpoint, model: str, temperature) -> None:
+    """Remember it, and say so once per model."""
+    key = (endpoint.provider, endpoint.model)
+    with _fixed_lock:
+        if key in _fixed_temperature:
+            return
+        _fixed_temperature.add(key)
+    print(
+        f"⚠  {model} doesn't accept temperature {temperature:g}: it runs at its own"
+        " default, so its replies may vary from one run to the next",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def _priced(result: dict, endpoint: Endpoint) -> dict:
@@ -805,6 +866,12 @@ def openrouter_request(
 
     headers = _endpoint_headers(endpoint)
     label = _label(endpoint)
+    # What is sent: the payload under the vendor's field names (the cache key
+    # keeps ours), without a temperature the model is known to refuse.
+    names = dict(endpoint.rename)
+    body = {names.get(k, k): v for k, v in payload.items()}
+    if endpoint.cloud and (endpoint.provider, endpoint.model) in _fixed_temperature:
+        del body["temperature"]
     if endpoint.local:
         url = _endpoint_url(endpoint, "chat/completions")
         timeout = endpoint.timeout
@@ -828,7 +895,7 @@ def openrouter_request(
                 response = client.post(
                     url=url,
                     headers=headers,
-                    json=payload,
+                    json=body,
                     timeout=timeout,  # default httpx timeout is 5s — too short for free models
                 )
                 try:
@@ -872,6 +939,9 @@ def openrouter_request(
             continue
 
         status = response.status_code
+        # Google wraps its error body in a list.
+        if isinstance(full, list) and len(full) == 1 and isinstance(full[0], dict):
+            full = full[0] if "error" in full[0] else None
         if not isinstance(full, dict):  # also a bare JSON list / string / null
             full = None
         error = full.get("error") if full is not None else None
@@ -881,6 +951,10 @@ def openrouter_request(
         )
         failed = status >= 400 or full is None or error is not None
         rate_limited = 429 in (status, code)
+        if not last and _refuses_temperature(endpoint, status, error, body):
+            body = {k: v for k, v in body.items() if k != "temperature"}
+            _note_fixed_temperature(endpoint, model, temperature)
+            continue
         if failed and transient and not last:
             headers_in = getattr(response, "headers", None) or {}
             wait = _backoff(attempt, rate_limited, headers_in.get("retry-after"))
@@ -928,9 +1002,9 @@ def openrouter_request(
     try:
         usage = full["usage"] if not endpoint.local else full.get("usage") or {}
         request_result = {
-            "response": full["choices"][0]["message"]["content"],
+            "response": _content_text(full["choices"][0]["message"]["content"]),
             "prompt_tokens": _usage_value(usage, "prompt_tokens", endpoint),
-            "completion_tokens": _usage_value(usage, "completion_tokens", endpoint),
+            "completion_tokens": _completion_tokens(usage, endpoint),
             "cost": _usage_value(usage, "cost", endpoint),
             "latency_s": round(latency, 3),
             "finish_reason": _finish(full["choices"][0].get("finish_reason")),
@@ -1155,6 +1229,8 @@ def fetch_local_models(client: httpx.Client, endpoint: Endpoint) -> list[str] | 
         return None
     if not isinstance(data, list):
         return None
-    return [
+    ids = [
         m["id"] for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)
     ]
+    # Google lists `models/gemini-…` and serves `gemini-…`.
+    return [i.removeprefix("models/") for i in ids] if endpoint.cloud else ids

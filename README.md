@@ -35,7 +35,7 @@ New to prompt evaluation? Four short [methodology guides](https://github.com/ale
 | | evalblink |
 |---|---|
 | Install | `pip` / `pipx` / `uv tool`, Python 3.10+ |
-| Models | Every OpenRouter model with one key, local ones (Ollama, LM Studio, llama.cpp, vLLM) and any OpenAI-compatible server or company gateway, side by side in one table |
+| Models | Every OpenRouter model with one key, OpenAI, Anthropic, Google and Mistral directly with theirs, local ones (Ollama, LM Studio, llama.cpp, vLLM) and any OpenAI-compatible server or company gateway, side by side in one table |
 | Scoring | `exact_match`, `contains` / `not_contains` / `regex`, `json_match`, `json_schema`, `weighted_match`, Python scorers and an LLM judge, mixed in one benchmark |
 | LLM judge | Reference-guided, bias guardrails, self-preference warning |
 | Statistics | A 95 % interval on every score, the combos within noise of the best, `repeats` with a flaky-case report |
@@ -233,6 +233,7 @@ name: "Ticket triage"                   # shown in reports; `compare` pairs runs
 models:                                 # one row per model × prompt
   - "openai/gpt-4o-mini"                # OpenRouter: vendor/model (needs OPENROUTER_API_KEY)
   - "ollama:qwen3:8b"                   # local: ollama: / lmstudio: / llamacpp: / vllm: (no key)
+  # - "anthropic:claude-haiku-5-5"      # a vendor's own API: openai: / anthropic: / google: / mistral: (its key)
   # - "custom:mistral-large"            # a server you declare under providers: (a company gateway)
 
 # providers:                            # only for a server that isn't built in, or a built-in one that moved
@@ -311,7 +312,7 @@ test_cases:                             # this list, or {file: cases.csv, evalua
 | Key | Default | What it does |
 |---|---|---|
 | `name` | required | The benchmark's name, in reports and results file names; `compare` pairs runs of the same name |
-| `models` | required | The models to compare: `vendor/model` on OpenRouter, `provider:model` for a local server or a gateway |
+| `models` | required | The models to compare: `vendor/model` on OpenRouter, `provider:model` for a vendor's own API, a local server or a gateway |
 | `providers` | built-in local servers | Where a `provider:` prefix points: a company gateway, a server on another machine or port |
 | `prompts` | required | The prompt versions to compare: `id`, `template`, optional `system` |
 | `variables` | none | Values every template can use; a test case's own `variables` override them |
@@ -336,6 +337,7 @@ Secrets never go in the YAML. evalblink reads them from the environment or from 
 | Variable | When you need it |
 |---|---|
 | `OPENROUTER_API_KEY` | Any OpenRouter model, judge or advisor. Not for `validate`, `--dry-run`, or a run whose models are all local or on a gateway |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY` | The vendor's own API: `openai:`, `anthropic:`, `google:` or `mistral:` models |
 | The variables your `providers:` name | A gateway's key (`api_key_env: CUSTOM_API_KEY`) and every `${VAR}` in `base_url`, `headers` or `ca_bundle` |
 | `HTTPS_PROXY`, `NO_PROXY` | Behind a corporate proxy: put an internal gateway's host in `NO_PROXY` |
 | `SSL_CERT_FILE` | A CA bundle for every request (or `ca_bundle` for one provider) |
@@ -393,6 +395,22 @@ Each test case picks its scorer with `evaluation:`, and one benchmark can mix th
 ```
 
 Every mode, its options and its edge cases: [Evaluation modes](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#evaluation-modes). Working examples: [`benchmarks/`](https://github.com/alexandre-darmon/evalblink/tree/main/benchmarks).
+
+---
+
+## Vendor APIs without OpenRouter
+
+Have a key from OpenAI, Anthropic, Google or Mistral? Call the vendor directly: prefix its model name with `openai:`, `anthropic:`, `google:` or `mistral:`.
+
+```yaml
+models:
+  - "openai:gpt-5.4-mini"             # OPENAI_API_KEY
+  - "anthropic:claude-haiku-5-5"      # ANTHROPIC_API_KEY
+  - "google:gemini-3.5-flash-lite"    # GEMINI_API_KEY
+  - "mistral:mistral-small-2603"      # MISTRAL_API_KEY
+```
+
+A colon calls the vendor, a slash (`openai/gpt-4o-mini`) goes through OpenRouter; both work in one run, and as the judge or the advisor. Costs use the list prices of OpenRouter's public catalog unless you set `pricing`. Example: [`examples/vendors.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/vendors.yaml). Details: [Vendor APIs](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#vendor-apis).
 
 ---
 

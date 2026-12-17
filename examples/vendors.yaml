@@ -1,0 +1,57 @@
+# examples/vendors.yaml: the vendors' own APIs, each with its own key, no OpenRouter account.
+#
+#   export OPENAI_API_KEY=...  ANTHROPIC_API_KEY=...  GEMINI_API_KEY=...  MISTRAL_API_KEY=...
+#                                                    # or put them in .env (see .env.example)
+#   evalblink validate examples/vendors.yaml         # offline: config, templates, modes
+#   evalblink run examples/vendors.yaml --dry-run    # cost estimate: no key, no completion call
+#   evalblink run examples/vendors.yaml --limit 1    # one case per model first: checks keys and names
+#   evalblink run examples/vendors.yaml
+#
+# Only the keys of the models you keep are needed: remove the others, or run
+# one with `-m openai:gpt-5.4-mini`. Reference: docs/reference.md
+name: "Ticket triage (vendor APIs)"
+
+models:                                   # vendor:model, with the name the vendor's API uses
+  - "openai:gpt-5.4-mini"
+  - "anthropic:claude-haiku-5-5"
+  - "google:gemini-3.5-flash-lite"
+  - "mistral:mistral-small-2603"
+  # - "openai/gpt-oss-20b"                # with a slash: through OpenRouter (OPENROUTER_API_KEY)
+
+inference:
+  temperature: 0                          # a model that refuses it runs at its own default, with a warning
+  max_tokens: 2048                        # reasoning counts in it: leave headroom
+
+max_cost_usd: 0.25                        # `run --dry-run` exits 1 when the estimate is above it
+
+# Prices come from OpenRouter's public catalog; set yours where they differ,
+# or for a model the catalog doesn't have:
+# providers:
+#   mistral:
+#     pricing:                            # USD per million tokens
+#       mistral-large-latest: {input: 0.50, output: 1.50}
+
+variables:
+  labels: "billing, bug, account, other"
+
+prompts:
+  - id: "v1"
+    template: |
+      Label this support ticket with one of: {{ labels }}.
+      Answer with the label only.
+
+      Ticket: {{ ticket }}
+
+test_cases:
+  - id: "double_charge"
+    variables: {ticket: "I was charged twice this month."}
+    evaluation: "exact_match"
+    expected_output: "billing"
+  - id: "crash"
+    variables: {ticket: "The app closes by itself when I open a report."}
+    evaluation: "exact_match"
+    expected_output: "bug"
+  - id: "email_change"
+    variables: {ticket: "How do I change the email address I sign in with?"}
+    evaluation: "exact_match"
+    expected_output: "account"
