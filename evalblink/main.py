@@ -183,6 +183,7 @@ def _filtered(config, args):
     keep("models", args.model, lambda m: m, "model")
     keep("prompts", args.prompt, item_id, "prompt")
     cases = config.get("test_cases")
+    limit = args.limit
     if isinstance(cases, list) and (args.tag or args.limit):
         if args.tag:
             cases = [
@@ -190,9 +191,18 @@ def _filtered(config, args):
                 for tc in cases
                 if isinstance(tc, dict) and set(tc.get("tags") or []) & set(args.tag)
             ]
-        cases = cases[: args.limit] if args.limit else cases
         if args.tag and not cases:
             sys.exit(f"No test case has tag {' or '.join(map(repr, args.tag))}.")
+        if limit and limit >= len(cases):
+            if limit > len(cases):
+                tagged = " with the given tag(s)" if args.tag else ""
+                found = _plural(len(cases), "test case")
+                print(
+                    f"Note: --limit {limit} is above the {found}{tagged}: running all.",
+                    file=sys.stderr,
+                )
+            limit = None  # it cuts nothing: `compare` reads this as a whole run
+        cases = cases[:limit]
         config["test_cases"] = cases
 
     gate = config.get("gate")
@@ -209,7 +219,7 @@ def _filtered(config, args):
             ("model", sorted(args.model or [])),
             ("prompt", sorted(args.prompt or [])),
             ("tag", sorted(args.tag or [])),
-            ("limit", args.limit),
+            ("limit", limit),
         )
         if v
     }
@@ -2682,7 +2692,7 @@ def build_parser():
         "--limit",
         type=_positive_int,
         metavar="N",
-        help="only the first N test cases (after --tag)",
+        help="only the first N test cases (after --tag); all of them if fewer",
     )
     run_p.add_argument(
         "--dry-run",

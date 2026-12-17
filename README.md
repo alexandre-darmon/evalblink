@@ -796,6 +796,7 @@ evalblink run benchmarks/classification.yaml --no-cache  # bypass the response c
 evalblink run benchmarks/classification.yaml --dry-run   # estimate cost, no completion calls, no API key needed
 evalblink run benchmarks/classification.yaml --no-keep-awake  # let the machine idle-sleep (kept awake by default)
 evalblink run my_benchmark.yaml -m openai/gpt-4o-mini -p v2   # one model, one prompt (repeatable)
+evalblink run my_benchmark.yaml --limit 10                    # only the first 10 test cases (all of them if fewer)
 evalblink run my_benchmark.yaml --tag edge_case --limit 5     # a slice of the test cases
 evalblink run my_benchmark.yaml -t edge_case -t billing -n 5  # short flags; cases with any of the tags, then the first 5
 python -m evalblink run …                                 # same CLI when `evalblink` isn't on PATH

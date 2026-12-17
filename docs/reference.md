@@ -1073,7 +1073,7 @@ A long run — a local model on a laptop, hundreds of cases — must not stop be
 | `-m`, `--model ID` | that model, written as in `models` | yes |
 | `-p`, `--prompt ID` | that prompt id | yes |
 | `-t`, `--tag TAG` | test cases with that tag; given several times, cases with any of them | yes |
-| `-n`, `--limit N` | the first N test cases, in config (or file) order, after `--tag` | no |
+| `-n`, `--limit N` | the first N test cases, in config (or file) order, after `--tag`; all of them when there are fewer | no |
 
 ```bash
 evalblink run my_benchmark.yaml -m openai/gpt-4o-mini -p v2
@@ -1082,5 +1082,6 @@ evalblink run my_benchmark.yaml -t edge_case -t non_english -n 5
 
 - A filtered run prints `Filtered: 1 model(s) × 1 prompt(s) × 4 case(s)` to stderr, and `--dry-run` estimates only the slice.
 - An unknown name exits 1 with the available ones: `No model 'openai/gpt-4o-mni' in the config. Available: openai/gpt-4o-mini, anthropic/claude-sonnet-4.6, mistralai/mistral-small-2603`. When no test case has any of the given tags, it exits 1 too (`No test case has tag 'smoke'.`; with several, `… 'smoke' or 'billing'.`), and `--limit` must be 1 or more (a usage error, exit 2).
+- A `--limit` above the number of test cases runs them all and says so (`Note: --limit 99 is above the 5 test cases: running all.`). A limit that leaves no case out isn't recorded as a filter, so `compare` pairs the run with the full ones.
 - A `gate` whose model or prompt is filtered out is dropped for that run, with `Note: gate ignored — its combo is filtered out.`; the `quality_threshold` gate then looks at the best combo of the slice.
 - The filters are saved in the JSON record as `filters` (for example `{"tag": ["edge_case"], "limit": 5}`; `null` without filters). `evalblink compare` with no run named pairs the latest run with the latest earlier run of the same benchmark and filters (a copy of the latest run in `results/`, with its `run_id`, is not an earlier run), and `compare --fail-on-regression` fails (exit 1) when the latest run's filters differ from the baseline's or, with no run named, when every earlier run of the benchmark used other filters (see [Exit codes](#exit-codes)).
