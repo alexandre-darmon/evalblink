@@ -680,14 +680,27 @@ def _print_insights(summary, console: Console, report: bool = True) -> None:
         console.print(f"⚠️  Warning  : {tag} quality is below 70%.", style="yellow")
 
 
+def _fmt_p(p) -> str:
+    """A test's p-value: ``p = 0.016``, ``p < 0.001``."""
+    return "p < 0.001" if p < 0.001 else f"p = {p:.3f}"
+
+
 def _noise_text(summary) -> str:
     """The combos the best one can't be told apart from, and what to do."""
     tied = summary["within_noise"]
     names = ", ".join(f"{_combo_label(c)} ({c['score']:.1f}%)" for c in tied[:2])
     more = f" and {len(tied) - 2} more" if len(tied) > 2 else ""
+    # Entries from before the paired test have no `paired` key: not unpaired.
+    unpaired = sum(c.get("paired") is False for c in tied)
+    note = (
+        f" Unpaired test for {unpaired} of them: fewer than 80% of the cases"
+        " are scored in both."
+        if unpaired
+        else ""
+    )
     return (
         f"{names}{more} — not distinguishable from the best at 95%;"
-        " add test cases to separate them."
+        f" add test cases to separate them.{note}"
     )
 
 
@@ -1012,14 +1025,27 @@ def _comparison_note_and_style(row) -> tuple[str, str | None]:
     delta = row["score_delta"]
     if delta is None:  # every case a pipeline error, on both sides
         return "no score in either run", None
+    test = _test_note(row)
     if row.get("noise"):
         # Real-looking arrows, but chance alone can produce a gap this size.
-        return "within noise", None
+        return f"within noise ({test})" if test else "within noise", None
+    if test:
+        note = f"{note} · {test}" if note else test
     if delta > 0.05:
         return note, "green"
     if delta < -0.05:
         return note, "red"
     return note, None
+
+
+def _test_note(row) -> str:
+    """How the noise test read a changed row: its p-value, ``unpaired test``,
+    or ``""`` when no test ran (an unchanged row, or no counts)."""
+    if row.get("paired") is False:
+        return "unpaired test"
+    if row.get("p_value") is not None:
+        return _fmt_p(row["p_value"])
+    return ""
 
 
 def render_comparison(diff_result, console: Console | None = None) -> None:
@@ -1054,6 +1080,13 @@ def render_comparison(diff_result, console: Console | None = None) -> None:
     if diff_result.get("version_note"):
         console.print(diff_result["version_note"], style="dim")
     console.print(f"\nVerdict: {diff_result['verdict']}", style="bold")
+    unpaired = sum(r.get("paired") is False for r in diff_result["rows"])
+    if unpaired:
+        console.print(
+            f"Unpaired test for {unpaired} combo(s): fewer than 80% of their"
+            " cases are scored in both runs.",
+            style="dim",
+        )
 
 
 # How each case transition is labelled and coloured in the detailed view.

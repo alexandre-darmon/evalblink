@@ -47,7 +47,7 @@ Every score comes with a 95 % interval, computed from the number of test cases. 
 | 200 | 90 % (85–93) | 95.5 % |
 | 400 | 90 % (87–93) | 94 % |
 
-(Computed with evalblink's own Wilson intervals and within-noise test, both prompts run on the same number of cases.)
+(Computed with evalblink's own Wilson intervals and its unpaired test, both prompts run on the same number of cases. These are planning figures: the test evalblink runs on your results is paired, since both prompts answer the same cases, and it often separates smaller gaps when the two disagree on few cases.)
 
 - **30–50 cases** are enough to find what's broken and to compare prompts that differ a lot.
 - **100–200 cases** are what you need to choose between two good prompts, or to set a CI gate you trust.

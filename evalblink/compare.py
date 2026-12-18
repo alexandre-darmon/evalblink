@@ -7,7 +7,8 @@ returns. A combo is keyed by ``(model, prompt_id)``; each carries a ``score``
 (pass-rate %), ``total_cost`` and, from schema v2, latency percentiles. A record
 from before latency was measured compares with ``None`` latency (shown as —).
 A quality delta is flagged ``noise`` when it is within what chance alone can
-produce (``analysis.within_noise``).
+produce (``analysis.noise_test``: a paired test over the cases the combo scored
+in both runs, its ``p_value`` and ``paired`` kept on the row).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from .analysis import (
     combo_score,
     fail_safe_score,
     latency_p50,
-    within_noise,
+    noise_test,
 )
 from .openrouter import is_number
 
@@ -161,7 +162,11 @@ def diff(record_a, record_b) -> dict:
     is ``"both" | "a_only" | "b_only"``. Combos missing from one side carry
     ``None`` for that side's score/cost/errors and a ``None`` delta; so does a
     combo with no scored case (its score is ``None``, even in an older record
-    that stored ``0.0``). Scores exclude pipeline-error cases, so a shared combo
+    that stored ``0.0``). A changed quality on a combo the verdict counts (same
+    cases, same number of pipeline errors) carries the noise test's ``noise``,
+    ``p_value`` and ``paired`` (``analysis.noise_test``); other rows have
+    ``noise`` ``False`` and ``None`` for both.
+    Scores exclude pipeline-error cases, so a shared combo
     whose error count differs is not like-for-like, and one with no score has
     no quality to compare; the verdict says how many there are. Rows are sorted with
     changed-or-missing combos first, then by model/prompt name.
@@ -181,12 +186,14 @@ def diff(record_a, record_b) -> dict:
         a = index_a.get(key)
         b = index_b.get(key)
         same_cases = gate_delta = noise = latency_delta = None
+        p_value = paired = None
         latency_a = latency_p50(a) if a else None
         latency_b = latency_p50(b) if b else None
         score_a = combo_score(a) if a else None
         score_b = combo_score(b) if b else None
         if a and b:
             present_in = "both"
+            noise = False
             score_delta = (
                 score_b - score_a
                 if score_a is not None and score_b is not None
@@ -197,11 +204,6 @@ def diff(record_a, record_b) -> dict:
             # CI gate computes it: comparable even when errors changed.
             gate_delta = fail_safe_score(b) - fail_safe_score(a)
             same_cases = _same_cases(a, b)
-            noise = (
-                score_delta is not None
-                and abs(score_delta) > _SCORE_EPS
-                and within_noise(a, b)
-            )
             if latency_a is not None and latency_b is not None:
                 latency_delta = latency_b - latency_a
             # A slice (`run --tag/--limit`) against a full run: not comparable.
@@ -216,6 +218,13 @@ def diff(record_a, record_b) -> dict:
                 unscored += 1
             else:
                 comparable += 1
+                # Only a like-for-like change is tested: the same combo across
+                # the two runs, its cases paired by id.
+                if abs(score_delta) > _SCORE_EPS:
+                    test = noise_test(a, b)
+                    noise = bool(test and test["within_noise"])
+                    if test:
+                        p_value, paired = test["p_value"], test["paired"]
                 if score_delta > _SCORE_EPS:
                     improved += 1
                     beyond_noise += not noise
@@ -245,6 +254,10 @@ def diff(record_a, record_b) -> dict:
                 "gate_delta": gate_delta,
                 # The quality Δ is within what chance alone can produce.
                 "noise": noise,
+                # The noise test's p-value (``None`` when unpaired or not run)
+                # and whether it paired the cases.
+                "p_value": p_value,
+                "paired": paired,
                 "latency_a": latency_a,
                 "latency_b": latency_b,
                 "latency_delta": latency_delta,
