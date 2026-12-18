@@ -47,13 +47,14 @@ evalblink cache clear --yes
 
 # Tests
 pytest -q
+EVALBLINK_VENDOR_TESTS=1 pytest -q -rs tests/test_vendors_live.py   # live: each vendor whose key is set (+ Ollama with EVALBLINK_LIVE_MODEL_OLLAMA)
 
 # Lint (ruff is the only dev tool; no config file, uses defaults)
 ruff check .
 ruff format .
 ```
 
-Tests live in `tests/` and run offline (a fake `httpx.Client`, no API key). Beyond unit tests, verify end-to-end by running configs and inspecting the generated `results/<timestamp>_<slug>.{json,md}` files. Runs hit the live OpenRouter API (free models cost $0 but are rate-limited).
+Tests live in `tests/` and run offline (a fake `httpx.Client`, no API key), except `test_models_live.py` (weekly, `models-check.yml`) and `test_vendors_live.py` (`vendors.yml`: every vendor with the repository's secrets, Ollama on the runner; a missing secret skips that vendor unless the `EVALBLINK_REQUIRE_VENDORS` variable lists it). Beyond unit tests, verify end-to-end by running configs and inspecting the generated `results/<timestamp>_<slug>.{json,md}` files. Runs hit the live OpenRouter API (free models cost $0 but are rate-limited).
 
 ## Architecture
 
