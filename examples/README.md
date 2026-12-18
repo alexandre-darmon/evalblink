@@ -5,7 +5,7 @@ One benchmark per way of running evalblink. They all label the same support tick
 | File | Where the models run | You need | Run it |
 |---|---|---|---|
 | [`openrouter.yaml`](openrouter.yaml) | OpenRouter (hosted) | `OPENROUTER_API_KEY` | `evalblink run examples/openrouter.yaml` |
-| [`vendors.yaml`](vendors.yaml) | OpenAI, Anthropic, Google and Mistral, called directly | each vendor's key | `evalblink run examples/vendors.yaml` |
+| [`vendors.yaml`](vendors.yaml) | OpenAI and Anthropic, called directly | each vendor's key | `evalblink run examples/vendors.yaml` |
 | [`local.yaml`](local.yaml) | Your machine (Ollama; LM Studio, llama.cpp and vLLM in comments) | `ollama pull qwen3:4b`, no key | `evalblink run examples/local.yaml` |
 | [`company_gateway.yaml`](company_gateway.yaml) | A company gateway (LiteLLM, an internal "LLM as a service", Azure OpenAI behind a proxy) | `CUSTOM_URL` and `CUSTOM_API_KEY` | `evalblink run examples/company_gateway.yaml` |
 | [`mixed.yaml`](mixed.yaml) | OpenRouter and your machine in one table | both of the above | `evalblink run examples/mixed.yaml` |

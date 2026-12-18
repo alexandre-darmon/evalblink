@@ -35,7 +35,7 @@ New to prompt evaluation? Four short [methodology guides](https://github.com/ale
 | | evalblink |
 |---|---|
 | Install | `pip` / `pipx` / `uv tool`, Python 3.10+ |
-| Models | Every OpenRouter model with one key, OpenAI, Anthropic, Google and Mistral directly with theirs, local ones (Ollama, LM Studio, llama.cpp, vLLM) and any OpenAI-compatible server or company gateway, side by side in one table |
+| Models | Every OpenRouter model with one key, OpenAI and Anthropic directly with theirs, local ones (Ollama, LM Studio, llama.cpp, vLLM) and any OpenAI-compatible server or company gateway, side by side in one table |
 | Scoring | `exact_match`, `contains` / `not_contains` / `regex`, `json_match`, `json_schema`, `weighted_match`, Python scorers and an LLM judge, mixed in one benchmark |
 | LLM judge | Reference-guided, bias guardrails, self-preference warning |
 | Statistics | A 95 % interval on every score, the combos within noise of the best, `repeats` with a flaky-case report |
@@ -233,7 +233,7 @@ name: "Ticket triage"                   # shown in reports; `compare` pairs runs
 models:                                 # one row per model × prompt
   - "openai/gpt-4o-mini"                # OpenRouter: vendor/model (needs OPENROUTER_API_KEY)
   - "ollama:qwen3:8b"                   # local: ollama: / lmstudio: / llamacpp: / vllm: (no key)
-  # - "anthropic:claude-haiku-5-5"      # a vendor's own API: openai: / anthropic: / google: / mistral: (its key)
+  # - "anthropic:claude-haiku-5-5"      # a vendor's own API: openai: / anthropic: (its key)
   # - "custom:mistral-large"            # a server you declare under providers: (a company gateway)
 
 # providers:                            # only for a server that isn't built in, or a built-in one that moved
@@ -337,7 +337,7 @@ Secrets never go in the YAML. evalblink reads them from the environment or from 
 | Variable | When you need it |
 |---|---|
 | `OPENROUTER_API_KEY` | Any OpenRouter model, judge or advisor. Not for `validate`, `--dry-run`, or a run whose models are all local or on a gateway |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY` | The vendor's own API: `openai:`, `anthropic:`, `google:` or `mistral:` models |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | The vendor's own API: `openai:` or `anthropic:` models |
 | The variables your `providers:` name | A gateway's key (`api_key_env: CUSTOM_API_KEY`) and every `${VAR}` in `base_url`, `headers` or `ca_bundle` |
 | `HTTPS_PROXY`, `NO_PROXY` | Behind a corporate proxy: put an internal gateway's host in `NO_PROXY` |
 | `SSL_CERT_FILE` | A CA bundle for every request (or `ca_bundle` for one provider) |
@@ -400,14 +400,12 @@ Every mode, its options and its edge cases: [Evaluation modes](https://github.co
 
 ## Vendor APIs without OpenRouter
 
-Have a key from OpenAI, Anthropic, Google or Mistral? Call the vendor directly: prefix its model name with `openai:`, `anthropic:`, `google:` or `mistral:`.
+Have a key from OpenAI or Anthropic? Call the vendor directly: prefix its model name with `openai:` or `anthropic:`.
 
 ```yaml
 models:
   - "openai:gpt-5.4-mini"             # OPENAI_API_KEY
   - "anthropic:claude-haiku-5-5"      # ANTHROPIC_API_KEY
-  - "google:gemini-3.5-flash-lite"    # GEMINI_API_KEY
-  - "mistral:mistral-small-2603"      # MISTRAL_API_KEY
 ```
 
 A colon calls the vendor, a slash (`openai/gpt-4o-mini`) goes through OpenRouter; both work in one run, and as the judge or the advisor. Costs use the list prices of OpenRouter's public catalog unless you set `pricing`. Example: [`examples/vendors.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/vendors.yaml). Details: [Vendor APIs](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#vendor-apis).
@@ -775,7 +773,7 @@ Or call the CLI in any CI: `evalblink run` exits 1 on the gate, and `evalblink c
 | `⚠ judge error: …` | The judge's reply was cut or unreadable: raise `evaluation.judge_max_tokens` (verbose reasoning judges need 2k–6k) |
 | `CERTIFICATE_VERIFY_FAILED` on a gateway | Set the provider's `ca_bundle` to your company's CA, or `system` (`pip install "evalblink[truststore]"`) |
 | The gateway's host doesn't resolve, or the proxy refuses it | Connect the VPN; put the gateway's host in `NO_PROXY` |
-| `… refused the credentials (HTTP 401)` | Check the key's variable, `api_key_header` and `api_key_prefix` |
+| `… error (HTTP 401): … Check <KEY> and how it is sent`, or `… refused the credentials (HTTP 401)` (built-in servers, `check_models: true`) | Check the key's variable, `api_key_header` and `api_key_prefix` |
 | A local model seems to ignore the end of a long input | The server's context window is too small and it truncates silently: raise it in the server (Ollama: `OLLAMA_CONTEXT_LENGTH=8192 ollama serve`) |
 | A local run is slow | A built-in local server gets one request at a time, so latency isn't inflated by its queue; if it serves requests in parallel, raise `providers.<name>.concurrency` |
 | The machine slept in the middle of a long run | `run` prevents idle sleep (macOS `caffeinate`, Windows, Linux with `systemd-inhibit`), not the sleep of a closed lid or a low battery: keep the lid open and the laptop plugged in |

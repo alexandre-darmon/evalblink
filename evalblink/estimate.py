@@ -79,9 +79,9 @@ def _price(models_meta, model, missing, providers_config=None):
     return meta["prompt"], meta["completion"]
 
 
-def _capped(models_meta, model, budget, setting, over):
+def _capped(limits, model, budget, setting, over):
     """``budget`` capped at ``model``'s output limit; records each excess once."""
-    cap = (models_meta.get(model) or {}).get("max_output")
+    cap = limits.get(model)
     if cap is None or budget <= cap:
         return budget
     entry = {"model": model, "setting": setting, "budget": budget, "limit": cap}
@@ -105,6 +105,10 @@ def estimate(config, models_meta) -> dict:
     judge_max_tokens = evaluation.get("judge_max_tokens")
     if judge_max_tokens is None:
         judge_max_tokens = DEFAULT_JUDGE_MAX_TOKENS
+    # Each model's output limit; a vendor's own (`openai:…`) under the id the
+    # config gives it (`main._with_catalog_prices`).
+    limits = {m: meta.get("max_output") for m, meta in models_meta.items()}
+    limits.update(config.get("_max_output") or {})
     missing: list = []
     over: list = []
     providers_config = config.get("providers")
@@ -117,9 +121,7 @@ def estimate(config, models_meta) -> dict:
 
     for model in config["models"]:
         cand_price = _price(models_meta, model, missing, providers_config)
-        cand_tokens = _capped(
-            models_meta, model, max_tokens, "inference.max_tokens", over
-        )
+        cand_tokens = _capped(limits, model, max_tokens, "inference.max_tokens", over)
         for prompt in config["prompts"]:
             est_prompt_tokens = 0
             est_completion_tokens = 0
@@ -149,7 +151,7 @@ def estimate(config, models_meta) -> dict:
                         + cand_tokens
                     )
                     judge_tokens = _capped(
-                        models_meta,
+                        limits,
                         judge_model,
                         judge_max_tokens,
                         "evaluation.judge_max_tokens",
@@ -183,7 +185,7 @@ def estimate(config, models_meta) -> dict:
         settings = reco.settings(config)
         prompt_tok, completion_tok = reco.estimate_tokens(config, settings)
         completion_tok = _capped(
-            models_meta, model, completion_tok, "advanced_reco.max_tokens", over
+            limits, model, completion_tok, "advanced_reco.max_tokens", over
         )
         price = _price(models_meta, model, missing, providers_config)
         cost = None

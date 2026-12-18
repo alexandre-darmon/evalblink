@@ -223,23 +223,38 @@ def _ranked(results) -> list:
     return [c for c in results if combo_score(c) is not None]
 
 
+def cost_unknown(combo) -> bool:
+    """Whether some of the combo's calls have no price: its ``total_cost``
+    leaves them out, so it can't be ranked on cost."""
+    return bool(combo.get("cost_unknown"))
+
+
 def best_quality(results) -> dict | None:
-    """Combo with the highest score; ties broken by lower total cost.
-    ``None`` when no combo has a score."""
+    """Combo with the highest score; ties broken by lower total cost, the
+    combos whose cost is unknown last, in config order (their known part says
+    nothing of the rest). ``None`` when no combo has a score."""
     ranked = _ranked(results)
     if not ranked:
         return None
-    return max(ranked, key=lambda c: (combo_score(c), -c["total_cost"]))
+    return max(
+        ranked,
+        key=lambda c: (
+            combo_score(c),
+            not cost_unknown(c),
+            0 if cost_unknown(c) else -c["total_cost"],
+        ),
+    )
 
 
 def best_value(results) -> dict | None:
-    """Combo with the best score-per-dollar (``None`` when none has a score).
+    """Combo with the best score-per-dollar (``None`` when none has both a score
+    and a known cost).
 
     ``score / max(total_cost, _COST_FLOOR)`` — with free models (cost 0) the floor
     makes this fall back to the highest-scoring combo; ties are broken by lower
     actual cost. A documented heuristic; easy to retune later.
     """
-    ranked = _ranked(results)
+    ranked = [c for c in _ranked(results) if not cost_unknown(c)]
     if not ranked:
         return None
     # Ties (several combos under the cost floor) go to the cheaper one, as in
@@ -287,7 +302,7 @@ def summarize(results, quality_threshold, gate=None) -> dict | None:
 
     Only combos with a score (at least one scored case) can be picked: with
     none, ``best_quality`` / ``best_value`` are ``None`` and the breakdown is
-    empty. ``passed`` is the CI/CD verdict against ``quality_threshold``. It is
+    empty (``best_value`` also when no scored combo has a known cost). ``passed`` is the CI/CD verdict against ``quality_threshold``. It is
     fail-safe: ``gate_score`` is the best combo's pass rate with every unscored
     (pipeline-error) case counted as a failure, so a run where most calls failed
     can't pass on the few that were scored. ``gate`` (``{model?, prompt?}``)
@@ -347,6 +362,8 @@ def summarize(results, quality_threshold, gate=None) -> dict | None:
     return {
         "best_quality": top,
         "best_value": best_value(results),
+        # A scored combo's cost is unknown: best_value doesn't rank it.
+        "cost_unknown": any(cost_unknown(c) for c in ranked),
         "best_interval": score_interval(top) if top else None,
         # Just enough to name them: the full combos are already in `results`.
         "within_noise": [_brief(c) for c in tied],

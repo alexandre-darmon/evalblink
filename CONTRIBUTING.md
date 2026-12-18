@@ -7,7 +7,9 @@ pytest -q                         # offline, ~6 s: no API key, no network
 ruff check . && ruff format .
 ```
 
-- **Tests stay offline.** `tests/conftest.py` fails any real HTTP request; use the `client_factory` fake or a fake `httpx.Client.post`. The one network test (`tests/test_models_live.py`) only runs with `EVALBLINK_NETWORK_TESTS=1`, weekly in CI.
+- **Tests stay offline.** `tests/conftest.py` fails any real HTTP request; use the `client_factory` fake or a fake `httpx.Client.post`. `tests/test_models_live.py` (model IDs still exist) only runs with `EVALBLINK_NETWORK_TESTS=1`, weekly in CI.
+- **End to end.** `tests/test_e2e.py` runs the real command in its own process against a fake server on `127.0.0.1` (`tests/e2e.py`): add a test there for a change that crosses modules or touches a request, an exit code or what is printed. They run with `pytest`, and in CI on the built wheel too.
+- **Live tests.** `tests/test_live.py` runs the command on real models, a small paid one when `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` is set (under a cent), else free ones, often rate-limited: `EVALBLINK_LIVE_TESTS=1 OPENROUTER_API_KEY=… pytest -q --tb=short tests/test_live.py`. In CI (`live-tests.yml`) they run weekly, from the Actions tab, and before every PyPI release, with the repository secrets `OPENROUTER_API_KEY` and, better, one of the other two.
 - **Docs are tested.** `tests/test_docs_drift.py` checks that every complete YAML config in README.md, PRD.md, docs/reference.md and docs/guides/ validates, that every file in `benchmarks/` and `examples/` validates, that every flag in the README's CLI reference exists, and that every config key and CLI option is documented. Update the docs with the code.
 - **Where docs go.** A user-visible change usually touches several places:
   - `README.md`: the overview, the quickstart, the annotated config (every key), recipes and troubleshooting. Links are absolute (`https://github.com/alexandre-darmon/evalblink#…`) so they work on PyPI.
@@ -23,5 +25,5 @@ ruff check . && ruff format .
 
 1. Bump `__version__` in `evalblink/__init__.py`, date the CHANGELOG section, and move every version pin to the new one: `action.yml` (`package` default and usage comment), the `@vX.Y.Z` examples in README.md and `docs/reference.md` (`tests/test_workflows.py` checks the action's). Add the unreleased features to the README in this pull request.
 2. Merge to `main` with CI green.
-3. `git tag -a vX.Y.Z -m "evalblink X.Y.Z" && git push origin vX.Y.Z`. The publish workflow checks the tag against the version and that it is on `main`, then waits for approval of the `pypi` environment.
+3. `git tag -a vX.Y.Z -m "evalblink X.Y.Z" && git push origin vX.Y.Z`. The publish workflow checks the tag against the version and that it is on `main`, runs the live tests (a failed one blocks the release; when only the free models were down, re-run the job), then waits for approval of the `pypi` environment.
 4. After the upload, the workflow's `verify-pypi` job installs that version from PyPI in a clean environment and validates every file in `examples/` and `benchmarks/` with it.

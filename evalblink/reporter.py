@@ -96,6 +96,26 @@ def fmt_usd(value) -> str:
     return "<$0.000001" if value and text == "$0.000000" else text
 
 
+def fmt_total(entry) -> str:
+    """The cost of a combo, a case or a run: ``unknown`` when no price covers
+    it, or the known part and a ``?`` (``$0.000420 + ?``)."""
+    if not entry.get("cost_unknown"):
+        return fmt_usd(entry["total_cost"])
+    known = entry["total_cost"]
+    return f"{fmt_usd(known)} + ?" if known else "unknown"
+
+
+def _value_text(summary, per: str = "") -> str:
+    """The best-value pick, or why there is none; says when combos without a
+    known cost were left out of it."""
+    value = summary["best_value"]
+    if value is None:
+        return "none — no scored combo has a known cost"
+    cost = _fmt_cost(value["total_cost"])
+    left_out = " — among combos with a known cost" if summary["cost_unknown"] else ""
+    return f"{_combo_label(value)} ({_fmt_score(value)} · {cost}{per}){left_out}"
+
+
 def _fmt_number(value) -> str:
     """A threshold as written: ``0.7``, ``80``, ``0.825``, ``99.99995``."""
     return f"{value:.15g}"
@@ -265,7 +285,7 @@ def _write_markdown(data) -> str:
             f"| {run['model']} | {run['prompt_id']} | {_fmt_score(run)} | "
             f"{_fmt_ci(run)} | {run['success']}/{scored} | {errors} | "
             f"{run['total_prompt_tokens']} | {run['total_completion_tokens']} | "
-            f"{fmt_usd(run['total_cost'])} | "
+            f"{fmt_total(run)} | "
             f"{_fmt_seconds(_latency(run, 'latency_p50_s'))} | "
             f"{_fmt_seconds(_latency(run, 'latency_p95_s'))} |"
         )
@@ -289,7 +309,7 @@ def _write_markdown(data) -> str:
             lines.append(
                 f"| {analysis.case_label(tc)} | {_text(tc.get('evaluation'))} |"
                 f" {match} | {score} |"
-                f" {fmt_usd(tc['total_cost'])} |"
+                f" {fmt_total(tc)} |"
                 f" {_fmt_seconds(latency if isinstance(latency, (int, float)) else None)} |"
             )
 
@@ -302,7 +322,6 @@ def _write_markdown(data) -> str:
             )
     elif summary:
         top = summary["best_quality"]
-        value = summary["best_value"]
         if summary["tag_breakdown"]:  # no tags: no empty table
             lines += [
                 "",
@@ -329,10 +348,7 @@ def _write_markdown(data) -> str:
         ]
         if summary.get("within_noise"):
             lines.append(f"- **Within noise:** {_noise_text(summary)}")
-        lines.append(
-            f"- **Best value:** {_combo_label(value)} "
-            f"({_fmt_score(value)} · {_fmt_cost(value['total_cost'])})"
-        )
+        lines.append(f"- **Best value:** {_value_text(summary)}")
         if summary.get("fastest"):
             lines.append(f"- **Fastest:** {_fastest_text(summary['fastest'])}")
         if summary.get("flaky"):
@@ -408,7 +424,7 @@ def _results_table(data, width: int) -> Table:
                 f"{run['success']}/{scored}",
                 str(run.get("errors", 0)),
                 f"{run['total_prompt_tokens']}/{run['total_completion_tokens']}",
-                fmt_usd(run["total_cost"]),
+                fmt_total(run),
                 _fmt_seconds(_latency(run, "latency_p50_s")),
             ]
         )
@@ -450,7 +466,6 @@ def _print_table(data, console: Console) -> None:
 
 def _print_insights(summary, console: Console) -> None:
     top = summary["best_quality"]
-    value = summary["best_value"]
     if top is None:  # every case a pipeline error: nothing to rank
         console.print("\nRECOMMENDATION", style="bold")
         console.print(_NO_PICK)
@@ -488,10 +503,7 @@ def _print_insights(summary, console: Console) -> None:
     )
     if summary.get("within_noise"):
         console.print(f"Within noise : {_noise_text(summary)}", style="yellow")
-    console.print(
-        f"Best value   : {_combo_label(value)} "
-        f"({_fmt_score(value)} · {_fmt_cost(value['total_cost'])}/run)"
-    )
+    console.print(f"Best value   : {_value_text(summary, '/run')}")
     if summary.get("fastest"):
         console.print(f"Fastest      : {_fastest_text(summary['fastest'])}")
     if summary.get("flaky"):
