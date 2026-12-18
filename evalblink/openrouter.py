@@ -909,11 +909,12 @@ def _without(body: dict, refused: str) -> dict:
     return kept
 
 
-def _remember_refusal(endpoint: Endpoint, refused: str, model, value) -> None:
+def _remember_refusal(endpoint: Endpoint, refused: str, model, value, sent) -> None:
     """Spare the model's next calls the refusal — of that value only: a model
     that refuses the judge's temperature 0 may take the candidates' 0.7. A
     dropped temperature or JSON mode changes the replies, so it is said, once
-    per model and value. ``value``: what the refused field held."""
+    per model and value. ``value``: what the refused field held; ``sent``: the
+    body the model answered."""
     entry = (refused, value if refused in _BY_VALUE else None)
     with _refused_lock:
         known = _refused_by.get(_served(endpoint), ())
@@ -921,9 +922,9 @@ def _remember_refusal(endpoint: Endpoint, refused: str, model, value) -> None:
             return
         _refused_by[_served(endpoint)] = (*known, entry)
     if refused == "top_p":
+        still = ", and its temperature still applies" if "temperature" in sent else ""
         print(
-            f"⚠  {model} doesn't accept top_p {value:g}: it is left out, and"
-            " its temperature still applies",
+            f"⚠  {model} doesn't accept top_p {value:g}: it is left out{still}",
             file=sys.stderr,
             flush=True,
         )
@@ -950,7 +951,9 @@ def _priced(result: dict, endpoint: Endpoint, reported: bool = False) -> dict:
     the user configured (their contract price) wins over a cost the server
     reports. Applied on the way out, to a fresh reply and a cache hit alike,
     so the cache keeps the server's figures and a price change needs no refetch.
-    ``reported``: the server gave a cost, 0 included."""
+    ``reported``: the server gave a cost, 0 included. A paid token count of 0
+    means the server didn't count (no reply is empty): the cost is the one the
+    server reports, else unknown, never free."""
     if endpoint.price is None:
         # `pricing` without this model, and no cost from the server: unknown,
         # not free — unless the server says 0.
@@ -958,6 +961,10 @@ def _priced(result: dict, endpoint: Endpoint, reported: bool = False) -> dict:
             return {**result, "cost_unknown": True}
         return result
     price_in, price_out = endpoint.price
+    if (price_in and not result["prompt_tokens"]) or (
+        price_out and not result["completion_tokens"]
+    ):
+        return result if reported else {**result, "cost_unknown": True}
     cost = result["prompt_tokens"] * price_in + result["completion_tokens"] * price_out
     return {**result, "cost": cost}
 
@@ -1086,6 +1093,7 @@ def openrouter_request(
     # refused field is no retry: it doesn't use up an attempt (each field can be
     # left out only once).
     attempt = 0
+    earlier = []  # why each earlier attempt failed
     while True:
         if CANCELLED.is_set():  # Ctrl-C: no new attempt, no more retries
             raise RuntimeError("cancelled")
@@ -1111,6 +1119,10 @@ def openrouter_request(
             # Any other client-side error (bad gzip, redirect loop) fails at once.
             if last or not isinstance(exc, httpx.TransportError):
                 tries = f"after {attempt + 1} attempt(s)"
+                timed_out = "timed out"
+                # Attempts that failed otherwise (a rate limit, then a timeout).
+                others = [e for e in dict.fromkeys(earlier) if e != timed_out]
+                mixed = f"; earlier attempts: {', '.join(others)}" if others else ""
                 if isinstance(exc, httpx.TimeoutException):
                     seconds = _seconds(_timeout_seconds(exc) or timeout)
                     if endpoint.local:
@@ -1118,8 +1130,13 @@ def openrouter_request(
                     else:
                         setting = timeout_setting or "the default for OpenRouter"
                     what = f"timed out {tries} ({seconds} s each, {setting})"
+                    if others:
+                        what = (
+                            f"timed out on the last of {attempt + 1} attempts"
+                            f" ({seconds} s, {setting}{mixed})"
+                        )
                 elif isinstance(exc, httpx.TransportError):
-                    what = f"failed to connect ({error_text(exc)}) {tries}"
+                    what = f"failed to connect ({error_text(exc)}) {tries}{mixed}"
                 else:
                     what = f"failed ({error_text(exc)}) {tries}"
                 hint = connect_hint(exc, endpoint) if endpoint.local else ""
@@ -1139,6 +1156,8 @@ def openrouter_request(
                 flush=True,
             )
             time.sleep(2**attempt)
+            timeout_failure = isinstance(exc, httpx.TimeoutException)
+            earlier.append("timed out" if timeout_failure else "failed to connect")
             attempt += 1
             continue
 
@@ -1178,6 +1197,7 @@ def openrouter_request(
                 flush=True,
             )
             time.sleep(wait)
+            earlier.append(f"HTTP {_masked(str(code or status), secrets)}")
             attempt += 1
             continue
         break
@@ -1214,7 +1234,7 @@ def openrouter_request(
         said = said or _masked(str(full), secrets)[:ERROR_DETAIL_MAX]
         raise RuntimeError(with_hint(f"{label} HTTP {status}: {said}", hint))
     for refused, value in adapted:  # it answered without them: the problem
-        _remember_refusal(endpoint, refused, model, value)
+        _remember_refusal(endpoint, refused, model, value, body)
     try:
         usage = full["usage"] if not endpoint.local else full.get("usage") or {}
         request_result = {

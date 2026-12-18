@@ -1014,3 +1014,24 @@ def test_a_path_with_a_space_is_quoted_in_the_commands(monkeypatch, tmp_path, ca
     monkeypatch.chdir(tmp_path)
     assert _init(monkeypatch, ["my evals/a b.yaml", "-y"]) == 0
     assert 'evalblink run "my evals/a b.yaml" --dry-run' in capsys.readouterr().out
+
+
+def test_vendor_models_get_their_own_comment():
+    def head(*models):
+        text = starter._connection(
+            starter.Starter(
+                name="x",
+                connection="openrouter",
+                models=list(models),
+                checks=["contains"],
+            )
+        )
+        return text.split("models:")[0]
+
+    vendor = head("openai:gpt-x")
+    assert "OpenRouter" not in vendor
+    assert "# openai:<model>: called at the vendor's own API, with its key." in vendor
+    both = head("openai:gpt-x", "a/b", "anthropic:c")
+    assert "# OpenRouter model IDs" in both
+    assert "# openai:<model> and anthropic:<model>: called" in both
+    assert "vendor's own API" not in head("a/b")

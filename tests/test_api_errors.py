@@ -237,3 +237,50 @@ def test_only_the_refused_temperature_is_left_out(client_factory, capsys):
 
 def test_an_overloaded_vendor_is_retried(client_factory):
     assert len(_bodies(client_factory, _json(529, {"error": "busy"}), _ok())) == 2
+
+
+@pytest.mark.parametrize(
+    "usage, cost, unknown",
+    [
+        (None, 0, True),
+        ({}, 0, True),
+        ({"prompt_tokens": None, "completion_tokens": None}, 0, True),
+        ({"prompt_tokens": 10}, 0, True),  # half a count is no cost either
+        ({"cost": 0.5}, 0.5, False),  # the server's own figure
+        ({"prompt_tokens": 10, "completion_tokens": 2}, 14e-6, False),
+    ],
+)
+def test_a_priced_reply_without_token_counts_is_not_free(
+    client_factory, monkeypatch, tmp_path, usage, cost, unknown
+):
+    monkeypatch.setattr(openrouter.cache, "CACHE_DIR", str(tmp_path))
+    body = {"choices": [{"message": {"content": "ok"}}]}
+    if usage is not None:
+        body["usage"] = usage
+    client = client_factory([_json(200, body)])
+    config = {"gw": {**_gw()["gw"], "pricing": {"*": {"input": 1, "output": 2}}}}
+    for _ in range(2):  # the second from the cache
+        result = openrouter_request(client, "p", "gw:m", providers_config=config)
+        assert result.get("cost_unknown", False) is unknown
+        assert result["cost"] == pytest.approx(cost)
+    assert result["from_cache"]
+
+
+def test_a_price_of_zero_stays_free_without_token_counts(client_factory):
+    client = client_factory([_json(200, {"choices": [{"message": {"content": "ok"}}]})])
+    config = {"gw": {**_gw()["gw"], "pricing": {"*": {"input": 0, "output": 0}}}}
+    result = openrouter_request(
+        client, "p", "gw:m", use_cache=False, providers_config=config
+    )
+    assert result["cost"] == 0 and not result.get("cost_unknown")
+
+
+def test_a_last_timeout_names_the_earlier_failures(client_factory, monkeypatch):
+    monkeypatch.setattr(openrouter.time, "sleep", lambda s: None)
+    busy = _json(429, {"error": {"message": "busy"}})
+    shown = _error(client_factory, busy, busy, busy, httpx.ReadTimeout("timed out"))
+    assert "timed out on the last of 4 attempts (" in shown
+    assert "; earlier attempts: HTTP 429)" in shown and " s each" not in shown
+    refused = httpx.ConnectError("refused")
+    shown = _error(client_factory, busy, busy, busy, refused)
+    assert "after 4 attempt(s); earlier attempts: HTTP 429" in shown

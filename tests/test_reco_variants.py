@@ -1714,3 +1714,39 @@ def test_help_describes_the_variants(capsys):
     assert "PROMPT VARIANTS" in out and "concise" in out
     assert _cli(["run", "-h"]) == 0
     assert "variants: N writes N prompt" in capsys.readouterr().out
+
+
+def test_a_prompt_edited_since_the_run_is_said(http, tmp_path, capsys):
+    _run(http, tmp_path, _reply("no"))
+    _bench(tmp_path, BENCH.replace('"Q: {{ q }}"', '"CLASSIFY {{ q }}"'))
+    capsys.readouterr()
+    http(_reply(_answer(_variant("A {{ q }}"))))
+    assert _cli(["advanced-reco", "bench.yaml", "--variants", "1"]) == 0
+    out, err = capsys.readouterr()
+    assert "Prompt 'v1' was edited since run" in out + err
+    assert "didn't move" not in out and "# edited since that run: 'v1'" in out
+    assert "original prompts' replies come from the cache" not in out
+    text = (tmp_path / "bench.variants.yaml").read_text()
+    assert "They start from the version of 'v1' that ran" in " ".join(
+        text.replace("#", " ").split()
+    )
+
+
+def test_edited_prompts_ignores_new_ones_and_an_empty_system():
+    ran = [{"id": "a", "template": "x"}, {"id": "b", "template": "y", "system": "s"}]
+    now = [
+        {"id": "a", "template": "x", "system": ""},
+        {"id": "b", "template": "y"},
+        {"id": "new", "template": "z"},
+    ]
+    assert reco.edited_prompts(ran, now) == ["b"]
+
+
+def test_the_capped_failures_are_counted_before_the_call(http, tmp_path, capsys):
+    _run(http, tmp_path, _reply("no"))
+    _bench(tmp_path, BENCH + "  max_failures: 1\n")
+    capsys.readouterr()
+    http(_reply(_answer(_variant("A {{ q }}"))))
+    assert _cli(["advanced-reco", "bench.yaml", "--variants", "1"]) == 0
+    err = capsys.readouterr().err
+    assert "(1 of 3 failed cases (advanced_reco.max_failures))" in " ".join(err.split())

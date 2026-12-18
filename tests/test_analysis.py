@@ -11,6 +11,7 @@ from evalblink.analysis import (
     best_quality,
     best_value,
     combo_score,
+    fail_safe_score,
     summarize,
     tag_breakdown,
 )
@@ -344,3 +345,12 @@ def test_a_gate_with_no_score_fails_on_that_at_any_threshold(threshold):
     summary = summarize(results, threshold, {"model": "b"})
     assert summary["passed"] is False and summary["gate_scored"] is False
     assert summary["gate_blamed"] == []
+
+
+def test_a_rate_equal_to_the_threshold_passes_whatever_the_rounding():
+    for total in (7, 29, 50, 100, 110):
+        for success in range(total + 1):
+            if 100 * success % total:
+                continue
+            combo = {"success": success, "total": total}
+            assert fail_safe_score(combo) == 100 * success // total

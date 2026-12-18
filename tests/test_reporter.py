@@ -906,3 +906,31 @@ def test_comparison_title_without_run_ids():
         {"run_a": None, "run_b": None, "rows": [], "verdict": "v"},
     )
     assert "None" not in out and "DELTA: run A → run B" in out
+
+
+def test_pipes_in_ids_and_tags_stay_in_their_cell(tmp_path, monkeypatch):
+    monkeypatch.setattr(reporter, "RESULTS_DIR", str(tmp_path))
+    [combo] = _results()[:1]
+    combo.update(model="m|x", prompt_id="v|1")
+    combo["test_cases"] = [
+        {
+            "id": "a|b",
+            "evaluation": "exact_match",
+            "match_score": 1.0,
+            "match_result": True,
+            "total_cost": 0.0,
+            "tags": ["t|u"],
+        }
+    ]
+    config = {"name": "X", "inference": {"temperature": 0, "max_tokens": 50}}
+    write(config, [combo], "2026-01-01_000000")
+    [path] = tmp_path.glob("*.md")
+    rows = [x for x in path.read_text().splitlines() if x.startswith("|")]
+    for escaped in ("m\\|x", "v\\|1", "a\\|b", "t\\|u"):
+        assert any(escaped in row for row in rows), escaped
+    width = None
+    for row in rows:  # every row of a table has its header's number of cells
+        cells = row.replace("\\|", "").count("|")
+        if set(row) <= set("| -"):
+            assert cells == width
+        width = cells

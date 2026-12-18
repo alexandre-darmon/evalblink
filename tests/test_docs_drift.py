@@ -21,7 +21,7 @@ import httpx
 import pytest
 import yaml
 
-from evalblink import main, reco, validator
+from evalblink import dataset, main, reco, validator
 from evalblink.openrouter import openrouter_request
 from evalblink.validator import validate
 
@@ -606,3 +606,18 @@ def test_the_weekly_model_check_reads_every_shipped_config():
     judge = "google/gemini-2.5-flash-lite"
     assert ("docs/configuration.md", judge) in refs  # judge: {model: …}
     assert any(source == "llm_judge.yaml" for source, _ in refs)
+
+
+def test_the_jsonl_sample_runs_as_one_file(tmp_path):
+    text = (ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
+    section = text.split("## Test cases from a file")[1].split("\n## ")[0]
+    sample = section.split("```json\n")[1].split("```")[0]
+    (tmp_path / "t.jsonl").write_text(sample, encoding="utf-8")
+    config = {
+        "name": "x",
+        "models": ["a/b"],
+        "prompts": [{"id": "v1", "template": "{{ ticket }}"}],
+        "test_cases": {"file": "t.jsonl", "evaluation": "exact_match"},
+    }
+    expanded, _ = dataset.expand(config, str(tmp_path))
+    assert validate(expanded)[0] == []

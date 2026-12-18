@@ -954,6 +954,17 @@ def length_change(variant, base) -> dict:
     }
 
 
+def edited_prompts(ran, current) -> list[str]:
+    """The ids of the prompts whose text differs between the run (``ran``) and
+    the config (``current``), in the config's order."""
+
+    def text(prompt):
+        return prompt.get("template"), prompt.get("system") or None
+
+    before = {p["id"]: text(p) for p in ran}
+    return [p["id"] for p in current if before.get(p["id"], text(p)) != text(p)]
+
+
 def fmt_length(change) -> str:
     """``1,240 → 520 chars (-58 %)``."""
     text = f"{change['base_chars']:,} → {change['chars']:,} chars"

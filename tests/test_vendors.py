@@ -549,3 +549,23 @@ def test_the_live_workflow_passes_every_vendors_key():
         *(v["api_key_env"] for v in providers.CLOUD.values()),
     ]:
         assert f"{env}: ${{{{ secrets.{env} }}}}" in text, env
+
+
+def test_a_refused_top_p_after_a_refused_temperature_claims_neither(
+    client_factory, capsys
+):
+    client = client_factory(
+        [
+            _anthropic_error("`temperature` is deprecated for this model."),
+            _anthropic_error("`top_p` is deprecated for this model."),
+            _reply(),
+        ]
+    )
+    openrouter_request(
+        client, "p", "anthropic:m", use_cache=False, params={"top_p": 0.9}
+    )
+    assert not {"temperature", "top_p"} & set(client.calls[-1]["json"])
+    err = capsys.readouterr().err
+    assert "doesn't accept temperature 0: it runs at its own default" in err
+    assert "doesn't accept top_p 0.9: it is left out\n" in err
+    assert "still applies" not in err

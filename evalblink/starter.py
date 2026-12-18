@@ -946,11 +946,17 @@ def _connection(s: Starter) -> str:
     if s.connection == "openrouter":
         keys = " and ".join(key_variables(s))
         needs = f"# Needs {keys} in .env or the environment.\n" if keys else ""
-        return (
-            "\n# OpenRouter model IDs (`evalblink models --free --text` lists the free"
-            f" ones).\n{needs}"
-            f"{models}\n"
-        )
+        prefixes = {split(m)[0] for m in s.models}
+        direct = " and ".join(f"{p}:<model>" for p in CLOUD if p in prefixes)
+        what = ""
+        if None in prefixes:
+            what = (
+                "# OpenRouter model IDs (`evalblink models --free --text` lists the"
+                " free ones).\n"
+            )
+        if direct:
+            what += f"# {direct}: called at the vendor's own API, with its key.\n"
+        return f"\n{what}{needs}{models}\n"
     if s.connection == "local":
         url = BUILTIN[s.server]["base_url"]
         if BUILTIN[s.server].get("any_model"):  # llama.cpp: names never checked

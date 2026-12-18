@@ -207,10 +207,11 @@ def is_generated(text) -> bool:
     return bool(_MARK_LINE.search(text))
 
 
-def header(run_id, model, base, auto=False) -> list:
+def header(run_id, model, base, auto=False, edited=False) -> list:
     """The comment that heads the variants (before the indentation). With
     ``auto`` (the config asks ``run`` for variants), a line saying that
-    running this file writes none."""
+    running this file writes none. ``edited``: the config's base prompt is no
+    longer the one that ran, which the variants start from."""
     lines = [
         f"{MARK} from run {run_id} with {model}, base prompt '{base}'.",
         (
@@ -218,6 +219,11 @@ def header(run_id, model, base, auto=False) -> list:
             " here may not carry over. Confirm it on new inputs before shipping."
         ),
     ]
+    if edited:
+        lines.append(
+            f"⚠ They start from the version of '{base}' that ran: it was edited"
+            " since, so it differs from the one in this file."
+        )
     if auto:
         lines.append(
             "advanced_reco.auto writes no variants of this file when it runs"

@@ -153,10 +153,10 @@ locked_out,"I can't log in since I changed my password, help.",account,account;m
 
 ```json
 {"id": "double_charge", "ticket": "I was charged twice this month.", "expected_output": "billing", "tags": ["billing", "easy"]}
-{"id": "chat_042", "conversation": "Customer: I can't log in.\nAgent: Did you reset it?", "expected_output": "account"}
+{"id": "chat_042", "ticket": "Customer: I can't log in.\nAgent: Did you reset it?", "expected_output": "account"}
 ```
 
-`id`, `evaluation`, `expected_output`, `criteria`, `reference`, `scorer` and `tags` (`;`-separated in a CSV) are test-case fields; every other column is a template variable (`{{ ticket }}`, `{{ conversation }}`). JSONL is the easier format for multi-line text such as conversations. Excel's "CSV UTF-8" and `;`-separated exports work. `evalblink init --csv` writes its starter cases this way. Details: [Test cases from a CSV or JSONL file](reference.md#test-cases-from-a-csv-or-jsonl-file).
+`id`, `evaluation`, `expected_output`, `criteria`, `reference`, `scorer` and `tags` (`;`-separated in a CSV) are test-case fields; every other column (or JSONL key) is a template variable (`{{ ticket }}`), and every case must have each variable the prompts use. JSONL is the easier format for multi-line text such as conversations. Excel's "CSV UTF-8" and `;`-separated exports work. `evalblink init --csv` writes its starter cases this way. Details: [Test cases from a CSV or JSONL file](reference.md#test-cases-from-a-csv-or-jsonl-file).
 
 ## Evaluation modes
 

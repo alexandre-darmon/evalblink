@@ -780,3 +780,50 @@ def test_a_change_within_a_point_is_no_label_change(capsys):
     out = capsys.readouterr().out
     row = next(line for line in out.splitlines() if line.startswith("│ c "))
     assert "—" in row
+
+
+def test_several_labels_count_against_no_precision():
+    # "billing, refund" where one label is expected: a missed label, not a
+    # prediction of both (the matrix has it under "not a label").
+    pairs = [
+        ("billing", '{"label": "billing"}'),
+        ("billing", '[{"label": "billing"}, {"label": "refund"}]'),
+        ("refund", '{"label": "refund"}'),
+        ("refund", '{"label": "billing"}'),
+    ]
+    combo = _combo([({"label": e}, r) for e, r in pairs], evaluation="json_match")
+    entry = _one(combo)
+    assert entry["several"] == 1 and entry["other"] == 1
+    billing, refund = _row(entry, "billing"), _row(entry, "refund")
+    assert (billing["predicted"], billing["precision"], billing["recall"]) == (
+        2,
+        0.5,
+        0.5,
+    )
+    assert (refund["predicted"], refund["precision"], refund["recall"]) == (1, 1.0, 0.5)
+    for i, row in enumerate(entry["labels"]):
+        assert sum(line[i] for line in entry["matrix"]) == row["predicted"]
+
+
+def test_an_empty_list_gives_no_label_and_is_readable():
+    two = [{"use_case": "a"}, {"use_case": "b"}]
+    one = [{"use_case": "a"}]
+    pairs = [(two, json.dumps(two)), (one, "[]"), (one, "[1]"), (two, json.dumps(two))]
+    entry = _one(_combo(pairs, evaluation="weighted_match"))
+    assert entry["kind"] == "multi"
+    assert entry["unreadable"] == 1 and entry["missing"] == 0  # only `[1]`
+    assert _row(entry, "a")["recall"] == 0.5
+
+
+def test_an_empty_list_is_no_label_where_one_is_expected():
+    pairs = [
+        ({"k": v}, r)
+        for v, r in [
+            ("a", '{"k": "a"}'),
+            ("a", "[]"),
+            ("b", '{"k": "b"}'),
+            ("b", '{"k": "b"}'),
+        ]
+    ]
+    entry = _one(_combo(pairs, evaluation="json_match"))
+    assert entry["other"] == 1 and entry["unreadable"] == 0
