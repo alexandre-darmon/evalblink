@@ -494,7 +494,7 @@ def _keep_awake(args, config) -> bool:
 def _warn_pipeline_errors(results, console) -> tuple[int, int]:
     """Say loudly how many cases hit a pipeline error (excluded from scores);
     return that count and the run's total."""
-    errors = sum(r["errors"] for r in results)
+    errors = sum(_combo_errors(r) for r in results)
     total = sum(r["total"] for r in results)
     if errors:
         console.print(
@@ -503,6 +503,14 @@ def _warn_pipeline_errors(results, console) -> tuple[int, int]:
             style="bold red",
         )
     return errors, total
+
+
+def _combo_errors(combo) -> int:
+    """The combo's pipeline-error count: its ``errors``, or, in a record from
+    before that field, its cases with no score."""
+    if combo.get("errors") is not None:
+        return combo["errors"]
+    return sum(tc.get("match_score") is None for tc in combo.get("test_cases") or [])
 
 
 def _error_kinds(results) -> str:

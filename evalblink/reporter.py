@@ -241,8 +241,9 @@ def _label_markdown(entry) -> list:
     return lines
 
 
-def _print_labels(entry, top, console: Console) -> None:
-    """The best combo's per-label scores for one field, then what to fix."""
+def _print_labels(entry, top, console: Console, report: bool = True) -> None:
+    """The best combo's per-label scores for one field, then what to fix.
+    ``report``: a Markdown report was written, so point to its full detail."""
     table = Table(title=f"{_label_title(entry)} — best combo ({_combo_label(top)})")
     table.add_column("Label", overflow="fold")
     for header in ("Cases", "Precision", "Recall", "F1"):
@@ -260,11 +261,13 @@ def _print_labels(entry, top, console: Console) -> None:
             style="yellow" if weak else None,
         )
     console.print(table)
-    where = (
-        " Confusion matrix: the Markdown report."
-        if entry["kind"] == "single"
-        else " Every confusion: the Markdown report."
-    )
+    where = ""
+    if report:
+        where = (
+            " Confusion matrix: the Markdown report."
+            if entry["kind"] == "single"
+            else " Every confusion: the Markdown report."
+        )
     console.print(_labels_line(entry) + "." + where, style="dim")
     if entry["findings"]:
         console.print("TO FIX FIRST", style="bold")
@@ -618,7 +621,7 @@ def _print_table(data, console: Console) -> None:
     console.print(_results_table(data, console.width))
 
 
-def _print_insights(summary, console: Console) -> None:
+def _print_insights(summary, console: Console, report: bool = True) -> None:
     top = summary["best_quality"]
     value = summary["best_value"]
     if top is None:  # every case a pipeline error: nothing to rank
@@ -652,7 +655,7 @@ def _print_insights(summary, console: Console) -> None:
     if summary["tag_breakdown"]:  # no tags: no empty table
         console.print(tags)
     for entry in summary.get("labels") or []:
-        _print_labels(entry, top, console)
+        _print_labels(entry, top, console, report)
 
     console.print("\nRECOMMENDATION", style="bold")
     console.print(
@@ -751,18 +754,19 @@ def _replayed(record: dict) -> dict:
     }
 
 
-def _print_run(data, console: Console) -> None:
-    """The terminal end of a run: the results table, then the insights."""
+def _print_run(data, console: Console, report: bool = True) -> None:
+    """The terminal end of a run: the results table, then the insights.
+    ``report``: a Markdown report was written (``demo`` writes none)."""
     _print_table(data, console)
     if data.get("insights"):
-        _print_insights(data["insights"], console)
+        _print_insights(data["insights"], console, report)
 
 
 def show_record(record: dict, console: Console | None = None) -> dict:
     """Print a persisted record's table and insights, as ``run`` printed them,
     without writing any file (``demo``). Returns the record as shown."""
     data = _replayed(record)
-    _print_run(data, console or make_console())
+    _print_run(data, console or make_console(), report=False)
     return data
 
 
