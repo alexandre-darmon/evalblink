@@ -427,12 +427,13 @@ def _scalar(value) -> str:
     )
 
 
-def _case_yaml(case, scorer) -> str:
+def _case_yaml(case, scorer, default=None) -> str:
     lines = []
     if case["why"]:
         lines += [f"  # {line}" for line in _wrap(case["why"], 76)]
     lines.append(f"  - id: {_scalar(case['id'])}")
-    lines.append(f"    evaluation: {case['evaluation']}")
+    if case["evaluation"] != default:
+        lines.append(f"    evaluation: {case['evaluation']}")
     lines.append("    variables:")
     lines.append(f"      task: {_scalar(case['task'])}")
     lines.append(f"      message: {_scalar(case['message'])}")
@@ -588,16 +589,28 @@ def _connection(s: Starter) -> str:
     )
 
 
+def _default_check(s: Starter) -> str | None:
+    """The only check of an inline starter: set once, for every test case."""
+    return s.checks[0] if len(set(s.checks)) == 1 and s.csv_file is None else None
+
+
 def _evaluation(s: Starter) -> str:
-    if "llm_judge" not in s.checks:
-        return ""
-    return (
-        "\n# The judge model scores each llm_judge reply 1–5 against the case's"
-        " criteria.\nevaluation:\n"
-        f"  judge_model: {_scalar(s.judge)}\n"
-        "  judge_threshold: 0.70   # per-case pass mark, on the 0–1 normalized score\n"
-        "  # judge_max_tokens: 4096  # the judge's own output budget\n"
-    )
+    text = ""
+    if default := _default_check(s):
+        text += (
+            "\n# How replies are checked. A test case can set its own `evaluation`.\n"
+            f"evaluation: {default}\n"
+        )
+    if "llm_judge" in s.checks:
+        text += (
+            "\n# The judge model scores each llm_judge reply 1–5 against the case's"
+            " criteria.\njudge:\n"
+            f"  model: {_scalar(s.judge)}\n"
+            "  threshold: 0.70         # per-case pass mark, on the 0–1 normalized"
+            " score\n"
+            "  # max_tokens: 4096      # the judge's own output budget\n"
+        )
+    return text
 
 
 def _test_cases(s: Starter) -> str:
@@ -616,7 +629,9 @@ def _test_cases(s: Starter) -> str:
             "test_cases:\n"
             f"  {_dump('file', s.csv_file)}\n"
         )
-    body = "\n\n".join(_case_yaml(c, scorer_ref(s)) for c in cases(s.checks))
+    body = "\n\n".join(
+        _case_yaml(c, scorer_ref(s), _default_check(s)) for c in cases(s.checks)
+    )
     return head + "test_cases:\n" + body + "\n"
 
 

@@ -38,7 +38,7 @@ SCHEMA_VERSION = 3
 DEFAULT_TEMPERATURE = 0
 DEFAULT_MAX_TOKENS = 100
 # The judge reasons before its JSON verdict; reasoning models (e.g. the free
-# nemotron-3.5-lightning, 2k-6k) need thousands of tokens. `evaluation.judge_max_tokens`.
+# nemotron-3.5-lightning, 2k-6k) need thousands of tokens. `judge.max_tokens`.
 DEFAULT_JUDGE_MAX_TOKENS = 4096
 
 
@@ -78,6 +78,15 @@ class EvaluationConfig(TypedDict, total=False):
     # llm_judge
     judge_model: str
     judge_threshold: float
+    judge_max_tokens: int
+
+
+class JudgeConfig(TypedDict, total=False):
+    """The ``judge:`` block; ``dataset.settle`` copies it to ``evaluation``."""
+
+    model: str
+    threshold: float
+    max_tokens: int
 
 
 class Prompt(TypedDict, total=False):
@@ -120,7 +129,8 @@ class BenchmarkConfig(TypedDict, total=False):
     name: str
     providers: dict[str, ProviderConfig]
     inference: InferenceConfig
-    evaluation: EvaluationConfig
+    evaluation: EvaluationConfig  # or a scorer name, the cases' default
+    judge: JudgeConfig
     prompts: list[Prompt]
     models: list[str]
     variables: dict[str, Any]

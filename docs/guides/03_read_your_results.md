@@ -18,7 +18,7 @@ A *pipeline error* is a case that couldn't be scored: the API call failed after 
 
 - **A few errors** (rate limits, a timeout): rerun the benchmark. Every reply already received comes from the cache; only the failed calls are made again.
 - **Many errors on one model:** read the case's error on its progress line (`⚠ API error: …`). Common causes: a free model's rate limit (lower `concurrency`, add `request_interval`), an empty reply from a reasoning model that ran out of tokens (raise `inference.max_tokens`), a model that's gone from the catalog.
-- **Judge errors:** usually a judge that ran out of tokens mid-verdict. Raise `evaluation.judge_max_tokens`, as the error says.
+- **Judge errors:** usually a judge that ran out of tokens mid-verdict. Raise `judge.max_tokens`, as the error says.
 
 Scores built on very different numbers of scored cases aren't comparable: fix the errors, then read on. The CI gate counts errors as failures, so a broken run never passes.
 

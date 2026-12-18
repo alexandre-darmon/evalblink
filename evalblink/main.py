@@ -2517,9 +2517,11 @@ YAML CONFIG KEYS
                                 (default: 0); a provider's own value replaces it
   keep_awake                    default: true; false lets the machine idle-sleep
                                 during the run (= --no-keep-awake)
-  evaluation.judge_model        required for llm_judge
-  evaluation.judge_threshold    default: 0.70
-  evaluation.judge_max_tokens   judge output budget (default: 4096)
+  evaluation                    the scorer of every test case without its own, such
+                                as exact_match (or weighted_match's settings, below)
+  judge.model                   required for llm_judge
+  judge.threshold               default: 0.70
+  judge.max_tokens              judge output budget (default: 4096)
   evaluation.quality_threshold  per-case pass threshold 0–1, required for weighted_match
   evaluation.variables          use_case/percent/order weights, required for weighted_match
   test_cases                    list of cases, or {file: cases.csv|.tsv|.jsonl,
@@ -2528,7 +2530,7 @@ YAML CONFIG KEYS
   test_cases[].id               required
   test_cases[].evaluation       exact_match | contains | not_contains | regex |
                                 json_match | json_schema | python | llm_judge |
-                                weighted_match  (required)
+                                weighted_match  (required without a default)
   test_cases[].expected_output  required except for llm_judge and python (a list of
                                 texts for contains / not_contains; JSON values for
                                 json_match; a JSON Schema for json_schema)

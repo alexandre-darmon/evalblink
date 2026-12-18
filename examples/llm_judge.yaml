@@ -2,6 +2,8 @@
 #
 #   evalblink run examples/llm_judge.yaml -v               # -v prints the judge's reasoning per case
 #
+# Needs evalblink above 0.2.3 (`evaluation: llm_judge` at the top, and `judge:`).
+#
 # The judge reads the rendered template (never `system`), the reply, the case's `criteria` and its optional `reference`,
 # then gives 1 to 5, read as (score - 1) / 4. Reference: docs/reference.md#llm-as-judge
 name: "Support replies (LLM judge)"
@@ -12,10 +14,12 @@ models:
 inference:
   max_tokens: 2048
 
-evaluation:
-  judge_model: "google/gemini-2.5-flash-lite"   # another vendor than the candidates (self-preference)
-  judge_threshold: 0.75                   # a case passes from 4 out of 5 (default 0.70: the same, in practice)
-  judge_max_tokens: 4096                  # the judge's own budget (default 4096); raise it on "judge error"
+evaluation: llm_judge                     # every test case, unless it sets its own
+
+judge:
+  model: "google/gemini-2.5-flash-lite"   # another vendor than the candidates (self-preference)
+  threshold: 0.75                         # a case passes from 4 out of 5 (default 0.70: the same, in practice)
+  max_tokens: 4096                        # the judge's own budget (default 4096); raise it on "judge error"
 
 prompts:
   - id: "v1"
@@ -25,12 +29,10 @@ prompts:
 test_cases:
   - id: "late_refund"
     variables: {message: "I got my shoes 45 days ago and they don't fit. Can I get my money back?"}
-    evaluation: llm_judge
     criteria: >-
       Says the refund is not possible because the 30 days are over, politely,
       without inventing an exception or another policy.
     reference: "I'm sorry the shoes don't fit. Refunds are accepted within 30 days of delivery, so I can't refund this order."
   - id: "angry_customer"
     variables: {message: "Third time I write!! Where is my parcel??"}
-    evaluation: llm_judge
     criteria: "Acknowledges the frustration, then asks for the order number or another way to find the order. Invents no delivery date."
