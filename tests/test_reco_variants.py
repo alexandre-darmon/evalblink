@@ -1463,7 +1463,7 @@ def test_auto_failed_write_is_only_a_warning(http, tmp_path, capsys, monkeypatch
     assert _cli(["run", "bench.yaml"]) == 0
     err = capsys.readouterr().err
     assert "⚠  advanced_reco (m/advisor): " in err and "No space left on device" in err
-    assert "retry with `evalblink advanced-reco --variants 2`" in err
+    assert "retry with `evalblink advanced-reco bench.yaml --variants 2`" in err
     assert not (tmp_path / "bench.variants.yaml").exists()
     assert not list(tmp_path.glob(".evalblink-*.tmp"))
 
@@ -1559,7 +1559,9 @@ def test_auto_failure_is_only_a_warning(http, tmp_path, capsys):
     assert _cli(["run", "bench.yaml"]) == 0  # the gate decides: 2/3 ≥ 50 %
     err = capsys.readouterr().err
     assert "⚠  advanced_reco (m/advisor): the advisor's reply is not the JSON" in err
-    assert "retry with `evalblink advanced-reco --variants 2`" in err
+    assert (
+        "retry with `evalblink advanced-reco bench.yaml --variants 2 --no-cache`" in err
+    )
     assert not (tmp_path / "bench.variants.yaml").exists()
 
 

@@ -892,7 +892,7 @@ def test_a_verbose_regex_ending_in_whitespace_is_not_warned_about(pattern, reply
     "model, message",
     [
         # No close match: a full stop ends the sentence before "Built in:".
-        ("zzz:gpt-oss-20b", "unknown provider 'zzz'. Built in: anthropic, google,"),
+        ("zzz:gpt-oss-20b", "unknown provider 'zzz'. Built in: anthropic, llamacpp,"),
         (
             "olama:llama3",
             "unknown provider 'olama' — did you mean 'ollama:'? Built in:",
