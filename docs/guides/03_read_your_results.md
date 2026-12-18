@@ -32,7 +32,7 @@ Scores built on very different numbers of scored cases aren't comparable: fix th
 
 - **Score** is the pass rate over the *scored* cases (**Pass/Scored**: 43 of 49, the 50th was an error).
 - **The interval** (`76–94`) is the range the pass rate could plausibly take on other cases like yours. With 50 cases it spans 10–20 points: that is the precision you have, whatever the decimals say.
-- **Within noise**, in the recommendation, lists the combos that can't be told apart from the best one at 95 %. Treat them as ties. The test is paired: both combos answered the same cases, so it looks at the cases where they disagree. A difference is real when p < 0.05, i.e. chance alone would produce it less than 5 % of the time. With fewer than 80 % of the cases scored on both sides, it falls back to an unpaired test and says so. For example:
+- **Within noise**, in the recommendation, lists the combos that can't be told apart from the best one at 95 %. Treat them as ties. The test is paired: both combos answered the same cases, so it looks at the cases where they disagree. A difference is real when p < 0.05, i.e. chance alone would produce it less than 5 % of the time. With fewer than 80 % of the cases scored on both sides, it falls back to an unpaired test, and says so for the combos it lists as within noise (`compare` marks every such row). For example:
 
 ```
 Best quality : anthropic/claude-sonnet-4.6 / v2 (96.0%, 95% CI 87–99%)

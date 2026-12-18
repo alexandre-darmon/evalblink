@@ -110,39 +110,103 @@ def test_repeats_pair_by_test_case_with_fractional_differences():
     assert test["p_value"] == 0.5
 
 
-def test_uneven_repeats_use_each_case_s_scored_repeats():
-    # c0: 1 of 3 scored repeats passed in A (one was an error: 1/2), none in B.
-    a = _combo("m/a", None, samples=[[True, False, None], [True, True, True]])
-    b = _combo("m/b", None, samples=[[False, False, False], [True, False, True]])
-    assert analysis.case_rates(a)["c0"] == Fraction(1, 2)
-    # d = 1/2 and 1/3: scaled by 6 to 3 and 2; sums ±5, ±1.
-    assert analysis.noise_test(a, b)["p_value"] == 0.5
+def test_uneven_repeats_pair_only_cases_scored_as_many_times():
+    # c0: 3 scored repeats in A (one error), 4 in B: unpaired. The other
+    # cases pair on their difference in passes, which adds up to the pooled
+    # score's (A 25/27, B 22/28).
+    samples_a = [[True, True, None, True]] + [[True] * 4] * 6
+    samples_b = [[True] * 4] + [[True, True, True, False]] * 6
+    a = _combo("m/a", None, samples=samples_a)
+    b = _combo("m/b", None, samples=samples_b)
+    assert analysis.case_tallies(a)["c0"] == (3, 3)
+    test = analysis.noise_test(a, b)
+    assert test["paired"] is True and test["pairs"] == 6
+    # Six differences of +1: 2 of 64 sign flips reach |6|.
+    assert test["p_value"] == 2 / 64
+    # Fractions still work in sign_flip_p itself (scaled to integers).
     assert analysis.sign_flip_p([Fraction(1, 2), Fraction(1, 3)]) == 0.5
 
 
-def test_more_than_20_differing_cases_use_reproducible_monte_carlo(monkeypatch):
-    a, b = _discordant(100, 20, 10, 60)  # 30 differing cases
-    first = analysis.noise_test(a, b)["p_value"]
-    # Exact McNemar: 2 · P(X ≤ 10), X ~ Binomial(30, 1/2) = 0.0987…
-    exact = 2 * sum(analysis.math.comb(30, k) for k in range(11)) / 2**30
-    assert first == pytest.approx(exact, abs=0.01)
-    assert analysis.noise_test(a, b)["p_value"] == first  # fixed seed
-    # The order of the cases (set order, which varies) changes nothing.
-    shuffled = {**a, "test_cases": list(reversed(a["test_cases"]))}
-    assert analysis.noise_test(shuffled, b)["p_value"] == first
-    diffs = [Fraction(1, 2)] * 15 + [Fraction(-1)] * 6 + [1] * 5
-    random.Random(3).shuffle(diffs)
-    assert analysis.sign_flip_p(diffs) == analysis.sign_flip_p(sorted(diffs))
+def test_paired_evidence_against_the_score_gap_is_never_beyond_noise():
+    # Pooled over repeats, A scores 80 % (c0-c9 4/4, c10-c19 0/1) and B 60 %
+    # (c0-c9 1/1, c10-c19 2/4), with 30 pipeline errors each; per case, B is
+    # as good as A or better. The paired test must not call A's lead real.
+    a = _combo(
+        "m/a", None, samples=[[True] * 4] * 10 + [[False, None, None, None]] * 10
+    )
+    b = _combo(
+        "m/a",
+        None,
+        samples=[[True, None, None, None]] * 10 + [[True, True, False, False]] * 10,
+    )
+    assert (a["score"], b["score"], a["errors"], b["errors"]) == (80, 60, 30, 30)
+    test = analysis.noise_test(a, b)
+    assert test["paired"] is False and test["within_noise"] is True
+    result = compare.diff(_record("a", a), _record("b", b))
+    [row] = result["rows"]
+    assert row["noise"] is True and row["paired"] is False
+    assert "None of these drops is beyond noise" in result["verdict"]
+    # Even counts per case, but the unpaired cases decide the scores' order:
+    # the 20 pairs lean to D (9 vs 10 passes), the scores to C (13/24 vs
+    # 10/20), C's 4 extra passes being errors in D.
+    c = _combo("m/c", [True] * 9 + [False] * 11 + [True] * 4)
+    d = _combo("m/d", [True] * 10 + [False] * 10 + [None] * 4)
+    assert c["score"] > d["score"]
+    test = analysis.noise_test(c, d)
+    assert (test["paired"], test["pairs"]) == (False, 20)
+
+
+def test_one_run_per_case_is_mcnemar_s_exact_test_at_any_size(monkeypatch):
+    # 51 differing cases, 33 / 18: McNemar's exact p is 0.0489 (real); the
+    # Monte Carlo estimate read 0.051 (within noise).
+    a, b = _discordant(60, 33, 18, 0)
+    exact = 2 * sum(analysis.math.comb(51, k) for k in range(19)) / 2**51
+    assert exact < analysis.NOISE_ALPHA
+    test = analysis.noise_test(a, b)
+    assert test["p_value"] == pytest.approx(exact, rel=1e-12)
+    assert test["within_noise"] is False
+    b = {**b, "model": "m/a"}
+    result = compare.diff(_record("a", a), _record("b", b))
+    assert result["rows"][0]["noise"] is False
+    assert "beyond noise" not in result["verdict"]
+    # Large too: 1000 cases, exact and quick.
+    big_a, big_b = _discordant(1000, 300, 250, 100)
+    start = time.perf_counter()
+    p = analysis.noise_test(big_a, big_b)["p_value"]
+    assert time.perf_counter() - start < 0.5
+    tail = sum(analysis.math.comb(550, k) for k in range(251))
+    assert p == pytest.approx(2 * tail / 2**550, rel=1e-12)
+
+    def no_monte_carlo(*args):
+        raise AssertionError("Monte Carlo on all-equal differences")
+
+    monkeypatch.setattr(analysis, "_monte_carlo_p", no_monte_carlo)
+    analysis.sign_flip_p([1] * 5000 + [-1] * 4800)
+    analysis.sign_flip_p([1, 2, 3, 4, 5] * 40 + [-2] * 30)  # repeats: 1-5
+
+
+def test_many_distinct_differences_use_reproducible_monte_carlo(monkeypatch):
+    rng = random.Random(21)
+    diffs = [
+        Fraction(rng.randint(1, 97), rng.randint(97, 101)) * rng.choice((1, 1, -1))
+        for _ in range(60)
+    ]
+    first = analysis.sign_flip_p(diffs)
+    assert analysis.sign_flip_p(diffs) == first  # fixed seed
+    # The order of the differences (set order, which varies) changes nothing.
+    assert analysis.sign_flip_p(sorted(diffs)) == first
+    shuffled = list(diffs)
+    random.Random(3).shuffle(shuffled)
+    assert analysis.sign_flip_p(shuffled) == first
 
     def no_exact(*args):
-        raise AssertionError("exact branch above EXACT_MAX")
+        raise AssertionError("exact branch on a large uneven table")
 
     monkeypatch.setattr(analysis, "_exact_p", no_exact)
-    assert analysis.noise_test(a, b)["p_value"] == first
-    # 20 differing cases: still exact.
+    assert analysis.sign_flip_p(diffs) == first
+    # 20 differing cases: always exact.
     with pytest.raises(AssertionError):
-        analysis.sign_flip_p([1] * 20)
-    assert analysis.sign_flip_p([1] * 21) < 0.001
+        analysis.sign_flip_p(diffs[:20])
 
 
 def test_too_few_paired_cases_fall_back_to_the_unpaired_test(monkeypatch, tmp_path):
@@ -165,7 +229,8 @@ def test_too_few_paired_cases_fall_back_to_the_unpaired_test(monkeypatch, tmp_pa
     assert (entry["model"], entry["paired"], entry["p_value"]) == ("m/b", False, None)
     text = reporter._noise_text(summary)
     assert text.endswith(
-        "Unpaired test for 1 of them: fewer than 80% of the cases are scored in both."
+        "Unpaired test for 1 of them: fewer than 80% of the cases are scored in"
+        " both, as many times, or those cases lean the other way from the scores."
     )
 
 
@@ -226,7 +291,7 @@ def test_compare_says_when_its_test_is_unpaired(capsys):
     )
     reporter.render_comparison(result)
     out = capsys.readouterr().out
-    assert "Unpaired test for 1 combo(s): fewer than 80% of their cases" in out
+    assert "Unpaired test for 1 combo(s): fewer than 80% of the cases" in out
 
 
 def test_compare_tests_only_the_combos_its_verdict_counts(capsys):
@@ -253,6 +318,26 @@ def test_compare_tests_only_the_combos_its_verdict_counts(capsys):
     [row] = compare.diff(_record("a", a), _record("b", other))["rows"]
     assert row["same_cases"] is False
     assert (row["noise"], row["p_value"], row["paired"]) == (False, None, None)
+
+
+@pytest.mark.parametrize(
+    "n, a_only, b_only, p, note, noise",
+    [
+        # p = 0.0498: real, so never printed as "0.050".
+        (80, 42, 25, 0.0498, "p = 0.0498", False),
+        # p = 0.0501: within noise.
+        (32, 10, 22, 0.0501, "within noise (p = 0.0501)", True),
+    ],
+)
+def test_compare_never_rounds_a_p_value_across_005(n, a_only, b_only, p, note, noise):
+    a, b = _discordant(n, a_only, b_only, 0)
+    b = {**b, "model": "m/a"}
+    [row] = compare.diff(_record("a", a), _record("b", b))["rows"]
+    assert round(row["p_value"], 4) == p and row["noise"] is noise
+    assert reporter._comparison_note_and_style(row)[0] == note
+    assert reporter._fmt_p(0.04996) == "p = 0.0499"
+    assert reporter._fmt_p(0.05) == "p = 0.0500"
+    assert reporter._fmt_p(0.0449) == "p = 0.045"
 
 
 def test_an_unchanged_combo_runs_no_test():

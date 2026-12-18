@@ -680,9 +680,26 @@ def _print_insights(summary, console: Console, report: bool = True) -> None:
         console.print(f"⚠️  Warning  : {tag} quality is below 70%.", style="yellow")
 
 
+# Why analysis.noise_test fell back to the unpaired test.
+_UNPAIRED_WHY = (
+    "fewer than 80% of the cases are scored in both, as many times,"
+    " or those cases lean the other way from the scores"
+)
+
+
 def _fmt_p(p) -> str:
-    """A test's p-value: ``p = 0.016``, ``p < 0.001``."""
-    return "p < 0.001" if p < 0.001 else f"p = {p:.3f}"
+    """A test's p-value: ``p = 0.016``, ``p < 0.001``. Never rounded across
+    ``analysis.NOISE_ALPHA``: near it, four decimals, and a p-value below it
+    never reads as it (``p = 0.0496`` is real, ``p = 0.0501`` within noise,
+    ``p = 0.0499`` for 0.04996)."""
+    if p < 0.001:
+        return "p < 0.001"
+    alpha = analysis.NOISE_ALPHA
+    if abs(p - alpha) >= 0.005:
+        return f"p = {p:.3f}"
+    shown = round(p, 4)
+    shown = min(shown, alpha - 0.0001) if p < alpha else max(shown, alpha)
+    return f"p = {shown:.4f}"
 
 
 def _noise_text(summary) -> str:
@@ -693,10 +710,7 @@ def _noise_text(summary) -> str:
     # Entries from before the paired test have no `paired` key: not unpaired.
     unpaired = sum(c.get("paired") is False for c in tied)
     note = (
-        f" Unpaired test for {unpaired} of them: fewer than 80% of the cases"
-        " are scored in both."
-        if unpaired
-        else ""
+        f" Unpaired test for {unpaired} of them: {_UNPAIRED_WHY}." if unpaired else ""
     )
     return (
         f"{names}{more} — not distinguishable from the best at 95%;"
@@ -1083,8 +1097,7 @@ def render_comparison(diff_result, console: Console | None = None) -> None:
     unpaired = sum(r.get("paired") is False for r in diff_result["rows"])
     if unpaired:
         console.print(
-            f"Unpaired test for {unpaired} combo(s): fewer than 80% of their"
-            " cases are scored in both runs.",
+            f"Unpaired test for {unpaired} combo(s): {_UNPAIRED_WHY}.",
             style="dim",
         )
 
