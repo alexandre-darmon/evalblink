@@ -595,3 +595,14 @@ def test_every_example_is_in_the_index():
         p.name for p in ROOT.glob("examples/*.yaml") if f"({p.name})" not in index
     ]
     assert missing == []
+
+
+def test_the_weekly_model_check_reads_every_shipped_config():
+    """tests/test_models_live.py runs only with the network; its reading of the
+    configs, both forms of the judge included, is checked here."""
+    import test_models_live
+
+    refs = test_models_live._referenced_models()
+    judge = "google/gemini-2.5-flash-lite"
+    assert ("docs/configuration.md", judge) in refs  # judge: {model: …}
+    assert any(source == "llm_judge.yaml" for source, _ in refs)
