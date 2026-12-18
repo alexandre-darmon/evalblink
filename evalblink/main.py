@@ -237,7 +237,8 @@ def _with_catalog_prices(config, called, console):
     """``config`` with a price for each called vendor model (``openai:…``) that
     ``providers.<name>.pricing`` doesn't price: the vendors' APIs report no
     cost, and a paid model must not read $0. The price is the same model's in
-    OpenRouter's public catalog; without one its cost is unknown, and said so."""
+    OpenRouter's public catalog; without one its cost is unknown, and said so.
+    ``_max_output`` holds the output limits that catalog gives these models."""
     wanted = {}
     for model in called:
         if providers.is_local(model):
@@ -252,7 +253,12 @@ def _with_catalog_prices(config, called, console):
     except (RuntimeError, httpx.HTTPError):
         catalog = {}
     block = dict(config.get("providers") or {})
-    priced, unpriced = [], []
+    priced, unpriced, limits = [], [], {}
+    for model in filter(providers.is_local, called):  # also the priced ones
+        endpoint = providers.resolve(model, config.get("providers"))
+        meta = catalog.get(providers.catalog_id(endpoint)) or {}
+        if meta.get("max_output"):
+            limits[model] = meta["max_output"]
     for model, endpoint in wanted.items():
         name = endpoint.provider
         entry = dict(block.get(name) or {})
@@ -278,11 +284,16 @@ def _with_catalog_prices(config, called, console):
     if unpriced:
         why = "not in OpenRouter's catalog" if catalog else "catalog unavailable"
         console.print(
-            f"⚠  No price for {', '.join(unpriced)} ({why}): a run counts it as $0."
+            f"⚠  No price for {', '.join(unpriced)} ({why}): its cost is unknown."
             " Set providers.<name>.pricing.",
             style="yellow",
         )
-    return {**config, "providers": block, "_catalog_priced": priced}
+    return {
+        **config,
+        "providers": block,
+        "_catalog_priced": priced,
+        "_max_output": limits,
+    }
 
 
 def _check_local_servers(config, called, console):
@@ -412,7 +423,7 @@ def cmd_run(args):
     config = _with_catalog_prices(config, called, console)
     # `advanced_reco.auto`: its key and server are checked above (called_models).
     advisor = reco.advisor(config)
-    advisor_limit = _advisor_limit(advisor, console) if advisor else None
+    advisor_limit = _advisor_limit(advisor, config, console) if advisor else None
 
     # Check before paying for any call: results are written at the very end.
     try:
@@ -511,6 +522,17 @@ def _error_kinds(results) -> str:
     return ", ".join(kinds)
 
 
+def _run_order(path, record) -> tuple:
+    """Sort key of a run record, oldest first. Same-second reruns share a
+    timestamp; the reporter numbers them ``<timestamp>_<slug>-2``, ``-3``… (see
+    ``reporter.write``), which orders them however the files were copied. The
+    file's mtime is the last resort."""
+    base = f"{record['timestamp']}_{reporter._slugify(record['benchmark'])}"
+    suffix = str(record.get("run_id") or "").removeprefix(base)
+    rerun = int(suffix[1:]) if suffix[:1] == "-" and suffix[1:].isdigit() else 1
+    return record["timestamp"], rerun, os.path.getmtime(path), path
+
+
 def _run_records():
     """Readable run records in ``results/``, newest first, as (path, record)."""
     try:
@@ -525,24 +547,7 @@ def _run_records():
                 found.append((path, compare.load_record(path)))
             except compare.RecordError:
                 continue
-
-    # Same-second reruns share a timestamp; the reporter numbers them
-    # `<timestamp>_<slug>-2`, `-3`… (see reporter.write), which orders them
-    # however the files were copied. The file's mtime is the last resort.
-    def rerun(record):
-        base = f"{record['timestamp']}_{reporter._slugify(record['benchmark'])}"
-        suffix = str(record.get("run_id") or "").removeprefix(base)
-        return int(suffix[1:]) if suffix[:1] == "-" and suffix[1:].isdigit() else 1
-
-    found.sort(
-        key=lambda pr: (
-            pr[1]["timestamp"],
-            rerun(pr[1]),
-            os.path.getmtime(pr[0]),
-            pr[0],
-        ),
-        reverse=True,
-    )
+    found.sort(key=lambda pr: _run_order(*pr), reverse=True)
     return found
 
 
@@ -579,6 +584,20 @@ def _benchmark_names(runs, limit=3) -> str:
     names = list(dict.fromkeys(record["benchmark"] for _, record in runs))
     shown = ", ".join(repr(name) for name in names[:limit])
     return shown + (", …" if len(names) > limit else "")
+
+
+def _filters(record):
+    """A run record's ``filters``, without a ``--limit`` above its number of
+    test cases: it cut nothing, and only 0.2.3 and older recorded it."""
+    filters = record.get("filters")
+    if not isinstance(filters, dict) or not openrouter.is_number(filters.get("limit")):
+        return filters
+    cases = {
+        str(tc.get("id")) for c in record["results"] for tc in c.get("test_cases") or []
+    }
+    if not cases or filters["limit"] <= len(cases):
+        return filters
+    return {k: v for k, v in filters.items() if k != "limit"} or None
 
 
 def _fmt_filters(filters) -> str:
@@ -649,7 +668,7 @@ def cmd_compare(args):
                 for pr in others[1:]
                 if run_id is None or pr[1].get("run_id") != run_id
             ]
-            same = [pr for pr in others if pr[1].get("filters") == key.get("filters")]
+            same = [pr for pr in others if _filters(pr[1]) == _filters(key)]
             others = same or others
         if not others:
             if since and pool:
@@ -679,11 +698,11 @@ def cmd_compare(args):
                 sys.exit(0)
             sys.exit(message)
         path, other = others[0]
-        if other.get("filters") != key.get("filters"):
+        if _filters(other) != _filters(key):
             # Made with other `run` filters, it ran other test cases: there is
             # nothing to check — fail closed, not open.
-            filters = _fmt_filters(key.get("filters"))
-            used = f"{path}, used {_fmt_filters(other.get('filters'))}"
+            filters = _fmt_filters(_filters(key))
+            used = f"{path}, used {_fmt_filters(_filters(other))}"
             if record_a is None:
                 message = (
                     f"No other run of {what} in {RESULTS_DIR}/ with the same filters"
@@ -766,11 +785,11 @@ def cmd_report(args):
     sys.exit(0)
 
 
-def _advisor_limit(model, console):
+def _advisor_limit(model, config, console):
     """Exit when the OpenRouter ``model`` isn't in the catalog; return its output
     limit (``None``: unknown, a local model, or no catalog to check against)."""
-    if providers.is_local(model):
-        return None
+    if providers.is_local(model):  # a vendor's: see _with_catalog_prices
+        return (config.get("_max_output") or {}).get(model)
     try:
         with openrouter.make_client() as client:
             catalog = openrouter.fetch_models(client)
@@ -950,6 +969,11 @@ def _write_atomic(path, text) -> None:
         raise
 
 
+class _BadReply(reco.RecoError):
+    """The advisor answered, but its reply gives no variant: it is cached, so
+    the same command would read it again."""
+
+
 def _variants(
     record,
     inputs,
@@ -1023,7 +1047,7 @@ def _variants(
                 f" {reco.budget_hint(model, max_tokens, limit)})"
             )
         report(error=reason)
-        raise reco.RecoError(f"{reason}; the reply is saved in {md_path}") from None
+        raise _BadReply(f"{reason}; the reply is saved in {md_path}") from None
 
     base_prompt = next(p for p in inputs["prompts"] if p["id"] == base)
     texts = reco.case_texts(record, inputs)
@@ -1053,7 +1077,7 @@ def _variants(
     if not kept:
         report(parsed=parsed, dropped=dropped)
         reasons = "; ".join(f"{d['strategy']}: {d['reason']}" for d in dropped)
-        raise reco.RecoError(f"no usable variant ({reasons}); see {md_path}")
+        raise _BadReply(f"no usable variant ({reasons}); see {md_path}")
 
     run_label = record.get("run_id") or record["timestamp"]
     head = variants.header(
@@ -1077,7 +1101,7 @@ def _variants(
             break
     else:
         report(parsed=parsed, kept=kept, dropped=dropped)
-        raise reco.RecoError(
+        raise _BadReply(
             f"the new benchmark failed its check ({problem}): nothing written;"
             f" the variants are in {md_path}"
         )
@@ -1269,7 +1293,7 @@ def _auto_reco(json_path, config, limit, use_cache, console, config_path) -> Non
         sys.stdout.flush()
         print(
             "\nInterrupted — the run's results are saved; ask the advisor again"
-            " with `evalblink advanced-reco`.",
+            f" with `evalblink advanced-reco {_shell_path(config_path)}`.",
             file=sys.stderr,
         )
         sys.stderr.flush()
@@ -1283,11 +1307,9 @@ def _ask_after_run(
     """:func:`_auto_reco`'s work, once its Ctrl-C is handled."""
     model = settings["model"]
     count = settings["variants"]
-    retry = (
-        f"evalblink advanced-reco --variants {count}"
-        if count
-        else ("evalblink advanced-reco")
-    )
+    retry = f"evalblink advanced-reco {_shell_path(config_path)}"
+    if count:
+        retry += f" --variants {count}"
     try:
         record = compare.load_record(json_path)
         inputs = reco.stored_inputs(record, json_path)
@@ -1358,6 +1380,11 @@ def _ask_after_run(
             )
     except (RuntimeError, httpx.HTTPError, OSError, ValueError) as exc:
         reason = openrouter.error_text(exc).rstrip(".")
+        free = variants.numbered_path(config_path)
+        if count and free != variants.default_path(config_path):
+            retry += f" --out {_shell_path(free)}"  # it never overwrites a file
+        if isinstance(exc, _BadReply) and use_cache:
+            retry += " --no-cache"  # else the same reply, from the cache
         console.print(
             f"⚠  advanced_reco ({model}): {reason}. The run's results are saved;"
             f" retry with `{retry}`.",
@@ -1392,8 +1419,9 @@ def _nothing_scored(gathered) -> bool:
 
 def _ready_advisor(config, model, settings, console):
     """Before paying for the call, as ``run`` does: the key or the local
-    server, the catalog, ``results/``. Returns ``(max_tokens, limit)``: the
-    advisor's budget, lowered to its catalog output ``limit``."""
+    server, the catalog, ``results/``. Returns ``(config, max_tokens, limit)``:
+    the config with a vendor advisor's price, and the advisor's budget, lowered
+    to its catalog output ``limit``."""
     if providers.is_local(model):
         _check_local_servers(config, [model], console)
     elif not (os.getenv("OPENROUTER_API_KEY") or "").strip():
@@ -1404,7 +1432,8 @@ def _ready_advisor(config, model, settings, console):
         )
         sys.exit(1)
     max_tokens = settings["max_tokens"]
-    limit = _advisor_limit(model, console)
+    config = _with_catalog_prices(config, [model], console)
+    limit = _advisor_limit(model, config, console)
     if limit and max_tokens > limit:
         console.print(
             f"·  {model} writes at most {limit} tokens: max_tokens lowered"
@@ -1418,7 +1447,7 @@ def _ready_advisor(config, model, settings, console):
         sys.exit(f"Cannot create {RESULTS_DIR}/: {exc.strerror or exc}")
     if not os.access(RESULTS_DIR, os.W_OK | os.X_OK):
         sys.exit(f"Cannot write to {RESULTS_DIR}/ — the recommendations would be lost.")
-    return max_tokens, limit
+    return config, max_tokens, limit
 
 
 def cmd_advanced_reco(args):
@@ -1512,8 +1541,7 @@ def cmd_advanced_reco(args):
                 " a pipeline error; nothing to analyse."
             )
         out_path = _variants_out(args.out, args.force, config_path)
-        max_tokens, limit = _ready_advisor(config, model, settings, console)
-        config = _with_catalog_prices(config, [model], console)
+        config, max_tokens, limit = _ready_advisor(config, model, settings, console)
         _asking_variants(console, model, count, base, gathered)
         try:
             with awake.keep_awake(_keep_awake(args, config), console):
@@ -1533,7 +1561,10 @@ def cmd_advanced_reco(args):
         except (RuntimeError, httpx.HTTPError) as exc:
             sys.exit(f"✗  {model}: {openrouter.error_text(exc)}")
         except reco.RecoError as exc:
-            sys.exit(f"✗  {model}: {exc}.")
+            again = ""
+            if isinstance(exc, _BadReply) and not args.no_cache:
+                again = " That reply is cached: add --no-cache to ask for another."
+            sys.exit(f"✗  {model}: {exc}.{again}")
         except (OSError, ValueError) as exc:
             sys.exit(f"Could not write the variants: {exc}")
         _cut_off(console, summary["result"], model, max_tokens, limit)
@@ -1563,8 +1594,7 @@ def cmd_advanced_reco(args):
         print(f"Nothing to improve: every scored case passed{left_out}.")
         sys.exit(0)
 
-    max_tokens, limit = _ready_advisor(config, model, settings, console)
-    config = _with_catalog_prices(config, [model], console)
+    config, max_tokens, limit = _ready_advisor(config, model, settings, console)
     _, _, info = reco.build_request(record, inputs, gathered, settings["max_failures"])
     _asking(console, model, info, errors)
     try:
@@ -1605,8 +1635,9 @@ def cmd_history(args):
     for fname in fnames:
         if not fname.endswith(".json"):
             continue
+        path = os.path.join(RESULTS_DIR, fname)
         try:
-            data = compare.load_record(os.path.join(RESULTS_DIR, fname))
+            data = compare.load_record(path)
         except compare.RecordError as exc:
             # The reason names the file: "<path> is not … Skipped."
             print(f"⚠  {str(exc).rstrip('.')}. Skipped.")
@@ -1618,11 +1649,13 @@ def cmd_history(args):
         scores = [analysis.combo_score(c) for c in data["results"]]
         records.append(
             {
+                "order": _run_order(path, data),
                 "run_id": data.get("run_id") or fname,
                 "benchmark": data["benchmark"],
                 "timestamp": data["timestamp"],
                 "best_score": max((s for s in scores if s is not None), default=None),
                 "total_cost": sum(r["total_cost"] for r in data["results"]),
+                "cost_unknown": any(map(analysis.cost_unknown, data["results"])),
                 "errors": sum(r.get("errors") or 0 for r in data["results"]),
             }
         )
@@ -1631,7 +1664,7 @@ def cmd_history(args):
         print("No run records found in results/.")
         sys.exit(0)
 
-    records.sort(key=lambda r: r["timestamp"], reverse=True)
+    records.sort(key=lambda r: r["order"], reverse=True)
 
     console = reporter.make_console()
     table = Table(title="Run History")
@@ -1648,7 +1681,7 @@ def cmd_history(args):
             r["benchmark"],
             r["timestamp"],
             score,
-            reporter.fmt_usd(r["total_cost"]),
+            reporter.fmt_total(r),
             str(r["errors"]) if r["errors"] else "—",
         )
     console.print(table)
@@ -2149,7 +2182,7 @@ def cmd_init(args):
     if connection == "openrouter":
         written = models + [helper]
         for m in dict.fromkeys(written) if models_meta else []:
-            if m not in models_meta:
+            if m not in models_meta and not providers.is_local(m):
                 console.print(
                     f"⚠  {m} is not in the OpenRouter catalog — check the ID.",
                     style="yellow",
@@ -2283,18 +2316,21 @@ def _next_steps(console, s, out_path, csv_path, up, listed):
     console.print("\nNext steps", style="bold")
     step = 1
     if s.connection == "openrouter":
-        if _env_set(starter.OPENROUTER_KEY_ENV):
-            console.print(
-                f"  {step}. {starter.OPENROUTER_KEY_ENV} is set.", soft_wrap=True
-            )
-        else:
+        needed = starter.key_variables(s)
+        unset = [n for n in needed if not _env_set(n)]
+        if unset:
             console.print(f"  {step}. ", end="")
-            _env_lines(
-                console,
-                [starter.OPENROUTER_KEY_ENV],
-                "your OpenRouter key (https://openrouter.ai/keys)",
+            what = "your API key" + ("s" if len(unset) > 1 else "")
+            if unset == [starter.OPENROUTER_KEY_ENV]:
+                what = "your OpenRouter key (https://openrouter.ai/keys)"
+            _env_lines(console, unset, what)
+            step += 1
+        elif needed:
+            verb = "is" if len(needed) == 1 else "are"
+            console.print(
+                f"  {step}. {' and '.join(needed)} {verb} set.", soft_wrap=True
             )
-        step += 1
+            step += 1
     elif s.connection == "local":
         builtin = providers.BUILTIN[s.server]
         names = [m.split(":", 1)[1] for m in s.models]
@@ -2452,7 +2488,7 @@ YAML CONFIG KEYS
   name                          required
   models                        list of model IDs (required): OpenRouter ones, or
                                 provider:model for a vendor's own API (openai:,
-                                anthropic:, google:, mistral: — its key needed)
+                                anthropic: — its key needed)
                                 or a local server — ollama:llama3.2,
                                 lmstudio:…, llamacpp:…, vllm:…
   providers                     {name: {base_url, api_key_env, api_key_header,

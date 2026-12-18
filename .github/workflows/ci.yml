@@ -79,6 +79,11 @@ jobs:
           /tmp/venv/bin/python -m evalblink --version
           /tmp/venv/bin/evalblink init --yes starter.yaml
           /tmp/venv/bin/evalblink validate starter.yaml
+      - name: Run the end-to-end tests on the installed wheel
+        run: |
+          "$RUNNER_TEMP/sdist-venv/bin/python" -m pytest -q tests/test_e2e.py
+        env:
+          EVALBLINK_E2E_PYTHON: /tmp/venv/bin/python
 
   action:
     # The composite action (action.yml) from this checkout, on a dry run: no
