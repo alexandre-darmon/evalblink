@@ -4,11 +4,18 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-18
+
+A minor release: calling the vendors' own APIs (`openai:`, `anthropic:`, `google:`, `mistral:`) is new, and the GitHub Action now installs its own release.
+
 ### Added
 - **Vendor APIs without OpenRouter.** `openai:`, `anthropic:`, `google:` and `mistral:` models call the vendor directly with its own key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY`), as candidates, judge or advisor, next to any other model. Their API differences are handled (a refused `temperature` is dropped with a warning, `max_completion_tokens` for OpenAI, `random_seed` for Mistral, Google's error format, thinking tokens), and their cost comes from OpenRouter's public price list unless `providers.<name>.pricing` is set. A `providers:` entry of that name with its own `base_url` stays your own server, as before. Example: `examples/vendors.yaml`.
 - **Gateway models that refuse `temperature` or `max_tokens`.** When a gateway passes on a model's refusal (recent Claude models, OpenAI's reasoning models), the call is repeated without the temperature, with one warning, or with `max_completion_tokens`, instead of failing every case.
 
 ### Changed
+- **The GitHub Action installs its own release.** `uses: alexandre-darmon/evalblink@v0.3.0` now runs evalblink 0.3.0 (`package` defaults to `evalblink==0.3.0`) instead of whatever is latest on PyPI, so a workflow pinned to a tag keeps the same behaviour. `package: evalblink` takes the latest again.
+- **One description everywhere.** PyPI, `evalblink --help`, the Action and the README open with the same sentence: "Benchmark LLM prompts and models on your own data: quality, cost and latency, and whether the difference is real." OpenRouter is one way to reach models, not the only one; the PyPI keywords add `llm-evaluation`, `evals`, `prompt-engineering`, `ollama` and `python`.
+- **Release check from PyPI.** After each upload, the publish workflow installs the new version from PyPI in a clean environment and validates every shipped config with it.
 - **`run --limit N` above the number of test cases** says that it runs them all, and no longer records the limit as a filter, so `compare` pairs that run with the full ones.
 - **API errors say what the server said.** A generic message is now followed by the details behind it: the provider's name and own message after OpenRouter's `Provider returned error` (from `error.metadata`), moderation reasons, the `message` / `detail` a gateway puts next to `error`, the error inside a reply that failed midway, and the reason a server gives for refusing its model list. Retry lines end with the reason (`…; retrying in 5s: <reason>`), and a timeout or connection error that is retried, silent before, gets one as well. Bodies that aren't in a known shape are quoted up to 500 characters (200 before), and a key or header value the server quotes back is shown as `***`.
 - **No model-list request to a provider you add.** `run` and `advanced-reco` no longer ask a company gateway (or any provider declared under `providers:` with a new name) for its models (`GET {base_url}/models`) before the first call: many gateways don't serve that list, and the check left a warning or stopped the run. `check_models` is now `false` by default for these providers, and `false` sends no request at all (it used to send it and only ignore the names). Unset variables, an unusable URL, key or `ca_bundle` still stop the run first; a gateway that is down, a wrong key or an unknown model name now shows on each case as an API error. `check_models: true` brings the check back. Built-in servers (`ollama`, `lmstudio`, `llamacpp`, `vllm`) are still checked by default.
@@ -167,7 +174,8 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 First release: `run`, `validate`, `compare` (`--detailed`), `report`, `history`, `models`, `init` and `cache`, with exact-match, weighted-match and LLM-as-judge scoring through OpenRouter.
 
-[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.0...v0.2.1
