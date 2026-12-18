@@ -57,7 +57,8 @@ jobs:
           {
             echo "### Vendors"
             echo '```'
-            grep -E "passed|failed|SKIPPED|FAILED" vendors.txt | sort -u || true
+            grep -E "^FAILED|(passed|failed).* in [0-9.]+s" vendors.txt || true
+            grep -oE "SKIPPED .*: [A-Z_]+ is unset" vendors.txt | sed -E 's/.*: //' | sort | uniq -c || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
