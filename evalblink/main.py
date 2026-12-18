@@ -1,4 +1,4 @@
-"""Benchmark LLM prompts × models on your own data via OpenRouter."""
+"""Benchmark LLM prompts × models on your own data: quality, cost and latency in one command."""
 
 from __future__ import annotations
 

@@ -1,0 +1,42 @@
+# examples/prompt_variants.yaml: let a model write variants of a prompt, then test them.
+#
+#   evalblink run examples/prompt_variants.yaml            # 1. the original prompt
+#   evalblink advanced-reco examples/prompt_variants.yaml  # 2. writes prompt_variants.variants.yaml
+#   evalblink run examples/prompt_variants.variants.yaml   # 3. every variant on the same cases
+#
+# With 2 variants or more, the advisor is asked to make one of them much shorter. For
+# written advice instead, see advanced_reco.yaml. Reference: docs/reference.md#prompt-variants
+name: "Ticket triage (prompt variants)"
+
+models:
+  - "openai/gpt-oss-20b"
+
+inference:
+  max_tokens: 1024
+
+advanced_reco:
+  model: "google/gemini-2.5-flash-lite"   # writes the variants; a stronger model writes better ones
+  variants: 2                             # 1 to 5; without it, `advanced-reco` gives advice
+  prompts: ["v1"]                         # the prompts it may start from (default: all)
+  auto: false                             # true: do step 2 at the end of every run
+  instructions: "Keep the output a single lowercase label."
+  max_failures: 30                        # failed cases sent at most (default 30)
+  max_tokens: 8192                        # the answer's budget (default 8192)
+
+prompts:
+  - id: "v1"                              # vague on purpose
+    template: "What is this customer message about (billing, bug, account, other)? {{ ticket }}"
+
+test_cases:
+  - id: "double_charge"
+    variables: {ticket: "I was charged twice for my subscription this month."}
+    evaluation: exact_match
+    expected_output: "billing"
+  - id: "refund_after_crash"
+    variables: {ticket: "The app crashed during checkout and I was charged anyway. I want my money back."}
+    evaluation: exact_match
+    expected_output: "billing"
+  - id: "locked_out"
+    variables: {ticket: "I can't log in since I changed my password yesterday."}
+    evaluation: exact_match
+    expected_output: "account"
