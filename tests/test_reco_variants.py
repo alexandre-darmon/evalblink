@@ -1580,13 +1580,24 @@ def test_auto_variants_use_the_whole_config_despite_run_filters(http, tmp_path, 
     assert _cli(["run", "bench.yaml", "--limit", "1"]) == 0
     loaded = _load(tmp_path / "bench.variants.yaml")
     assert len(loaded["test_cases"]) == 3  # all of them, not the filtered one
-    # plain `compare` would refuse runs with other filters: the step names both
+    # its cases differ from the whole benchmark's: `compare` would check nothing
+    out = capsys.readouterr().out
+    assert "evalblink run bench.variants.yaml" in out and "compare" not in out.replace(
+        "compares", ""
+    )
+
+
+def test_a_run_of_one_prompt_gets_compare_with_both_runs_named(http, tmp_path, capsys):
+    two = _answer(_variant("A {{ q }}"), _variant("{{ q }}?", strategy="concise"))
+    http(_reply("no"), _reply("no"), _reply("no"), _reply(two))
+    _bench(tmp_path, AUTO)
+    assert _cli(["run", "bench.yaml", "--prompt", "v1"]) == 0
     out = capsys.readouterr().out
     [record] = (tmp_path / "results").glob("*.json")
     run_id = json.loads(record.read_text())["run_id"]
     assert f"evalblink compare {run_id} <new run ID>" in out
-    assert "that run used --limit 1: name both runs" in out
-    assert "the original prompts didn't move" in out
+    assert "that run used --prompt v1: name both runs" in out
+    assert "checks the prompts both runs share" in out
     assert "  evalblink compare   " not in out
 
 
@@ -1597,7 +1608,7 @@ def test_unfiltered_runs_get_plain_compare(http, tmp_path, capsys):
     assert _cli(["advanced-reco", "bench.yaml", "--variants", "1"]) == 0
     out = capsys.readouterr().out
     assert "evalblink compare" in out and "<new run ID>" not in out
-    assert "# the original prompts didn't move" in out
+    assert "# checks the prompts both runs share" in out
     assert "variants came from" not in out
     # the variants are judged in the new run's table, not by compare
     assert "The new run's results table compares the variants" in out
@@ -1714,3 +1725,41 @@ def test_help_describes_the_variants(capsys):
     assert "PROMPT VARIANTS" in out and "concise" in out
     assert _cli(["run", "-h"]) == 0
     assert "variants: N writes N prompt" in capsys.readouterr().out
+
+
+def test_a_prompt_edited_since_the_run_is_said(http, tmp_path, capsys):
+    _run(http, tmp_path, _reply("no"))
+    _bench(tmp_path, BENCH.replace('"Q: {{ q }}"', '"CLASSIFY {{ q }}"'))
+    capsys.readouterr()
+    http(_reply(_answer(_variant("A {{ q }}"))))
+    assert _cli(["advanced-reco", "bench.yaml", "--variants", "1"]) == 0
+    out, err = capsys.readouterr()
+    assert "Prompt 'v1' was edited since run" in out + err
+    assert "replies already in the cache are reused" in out
+    text = (tmp_path / "bench.variants.yaml").read_text()
+    assert "They start from the version of 'v1' that ran" in " ".join(
+        text.replace("#", " ").split()
+    )
+
+
+def test_edited_prompts_ignores_new_ones_and_an_empty_system():
+    ran = [{"id": "a", "template": "x"}, {"id": "b", "template": "y", "system": "s"}]
+    now = [
+        {"id": "a", "template": "x", "system": ""},
+        {"id": "b", "template": "y"},
+        {"id": "new", "template": "z"},
+    ]
+    assert reco.edited_prompts(ran, now) == ["b"]
+    # `|` and `|-`: Jinja sends the same prompt.
+    same = [{"id": "a", "template": "x\n"}]
+    assert reco.edited_prompts(ran, same) == []
+
+
+def test_the_capped_failures_are_counted_before_the_call(http, tmp_path, capsys):
+    _run(http, tmp_path, _reply("no"))
+    _bench(tmp_path, BENCH + "  max_failures: 1\n")
+    capsys.readouterr()
+    http(_reply(_answer(_variant("A {{ q }}"))))
+    assert _cli(["advanced-reco", "bench.yaml", "--variants", "1"]) == 0
+    err = capsys.readouterr().err
+    assert "(1 of 3 failed cases (advanced_reco.max_failures))" in " ".join(err.split())

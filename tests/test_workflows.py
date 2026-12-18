@@ -6,7 +6,9 @@ artifact the same way; these checks keep it that way, and keep every
 publish behind the release gates.
 """
 
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -202,3 +204,32 @@ def test_the_vendors_pull_request_filter_covers_what_the_live_tests_call():
     for module in modules:
         assert f"evalblink/{module}.py" in paths, module
     assert {"examples/vendors.yaml", "tests/test_vendors_live.py"} <= paths
+
+
+@pytest.mark.parametrize(
+    "config, args, expected",
+    [
+        (
+            "my benchmarks/a b.yaml",
+            "--limit 5",
+            ["my benchmarks/a b.yaml", "--limit", "5"],
+        ),
+        ("", "--dry-run", ["--dry-run"]),
+        ("b.yaml", "", ["b.yaml"]),
+    ],
+)
+def test_the_action_passes_the_config_as_one_path(config, args, expected):
+    action = yaml.safe_load(
+        (WORKFLOWS.parent.parent / "action.yml").read_text(encoding="utf-8")
+    )
+    [run] = [s["run"] for s in action["runs"]["steps"] if s.get("id") == "run"]
+    [line] = [x for x in run.splitlines() if x.strip().startswith("evalblink run")]
+    command = line.split("|")[0].replace("evalblink run", "printf '%s\\n'")
+    done = subprocess.run(
+        ["bash", "-c", command],
+        env={"CONFIG": config, "ARGS": args, "PATH": os.environ["PATH"]},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert done.stdout.splitlines() == expected

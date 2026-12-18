@@ -14,6 +14,7 @@ in both runs, its ``p_value`` and ``paired`` kept on the row).
 from __future__ import annotations
 
 import json
+from collections import Counter
 
 from . import labels
 from .analysis import (
@@ -30,6 +31,8 @@ from .openrouter import is_number
 # Score deltas smaller than this (in percentage points) read as "stable" — keeps
 # floating-point noise from showing as spurious ↑/↓.
 _SCORE_EPS = 0.05
+# Rounding of a difference of two rates: 58 - 60 may read -2.0000000000000142.
+_FLOAT_EPS = 1e-9
 
 
 class RecordError(ValueError):
@@ -150,6 +153,24 @@ def _same_cases(a, b) -> bool:
     return ids_a is None or ids_b is None or ids_a == ids_b
 
 
+def _repeats(combo) -> dict:
+    """``{test-case id: how many times it ran}``."""
+    return Counter(
+        tc.get("id") for tc in combo.get("test_cases") or [] if isinstance(tc, dict)
+    )
+
+
+def _repeats_change(a, b) -> str | None:
+    """``"1 → 3"`` when both combos ran the same test cases, each a different
+    number of times (``repeats``), else ``None``."""
+    if _same_cases(a, b):
+        return None
+    ran_a, ran_b = _repeats(a), _repeats(b)
+    if set(ran_a) != set(ran_b):
+        return None
+    return f"{max(ran_a.values())} → {max(ran_b.values())}"
+
+
 def _index(record) -> dict:
     """Map ``(model, prompt_id)`` → combo for one record's ``results``."""
     return {(c["model"], c["prompt_id"]): c for c in record.get("results", [])}
@@ -182,11 +203,13 @@ def diff(record_a, record_b) -> dict:
     comparable = 0
     uneven = 0
     other_cases = 0
+    other_repeats = 0
     unscored = 0
     for key in keys:
         a = index_a.get(key)
         b = index_b.get(key)
         same_cases = gate_delta = noise = latency_delta = None
+        repeats_change = None
         p_value = paired = None
         latency_a = latency_p50(a) if a else None
         latency_b = latency_p50(b) if b else None
@@ -207,10 +230,13 @@ def diff(record_a, record_b) -> dict:
             # CI gate computes it: comparable even when errors changed.
             gate_delta = fail_safe_score(b) - fail_safe_score(a)
             same_cases = _same_cases(a, b)
+            repeats_change = _repeats_change(a, b)
             if latency_a is not None and latency_b is not None:
                 latency_delta = latency_b - latency_a
             # A slice (`run --tag/--limit`) against a full run: not comparable.
-            if not same_cases:
+            if repeats_change:
+                other_repeats += 1
+            elif not same_cases:
                 other_cases += 1
             # Scores exclude pipeline errors: a combo whose error count changed
             # was scored over different cases, so it isn't counted either way.
@@ -254,6 +280,8 @@ def diff(record_a, record_b) -> dict:
                 "errors_b": (b.get("errors") or 0) if b else None,
                 "present_in": present_in,
                 "same_cases": same_cases,
+                # "1 → 3" when only the number of repeats differs.
+                "repeats_change": repeats_change,
                 "gate_delta": gate_delta,
                 # The quality Δ is within what chance alone can produce.
                 "noise": noise,
@@ -304,6 +332,7 @@ def diff(record_a, record_b) -> dict:
             regressed,
             drops_beyond_noise,
             unscored,
+            other_repeats,
         ),
     }
 
@@ -321,7 +350,7 @@ def regressions(diff_result, tolerance=0.0) -> list:
         for r in diff_result["rows"]
         if r["present_in"] == "both"
         and r["same_cases"] is not False
-        and r["gate_delta"] < -max(tolerance, _SCORE_EPS)
+        and r["gate_delta"] < -max(tolerance, _SCORE_EPS) - _FLOAT_EPS
     ]
 
 
@@ -381,6 +410,7 @@ def _verdict(
     regressed=0,
     drops_beyond_noise=None,
     unscored=0,
+    other_repeats=0,
 ) -> str:
     """One-line summary of B versus A over like-for-like shared combos."""
     only = [r for r in rows if r["present_in"] != "both"]
@@ -389,6 +419,11 @@ def _verdict(
         only_note += (
             f" {other_cases} shared combo(s) left out: they ran different test"
             " cases (e.g. a `run --tag` / `--limit` slice)."
+        )
+    if other_repeats:
+        only_note += (
+            f" {other_repeats} shared combo(s) left out: they ran the same test"
+            " cases a different number of times (`repeats`)."
         )
     if uneven:
         only_note += (
@@ -402,7 +437,7 @@ def _verdict(
             " either run."
         )
     if not comparable:
-        if uneven or other_cases or unscored:
+        if uneven or other_cases or other_repeats or unscored:
             return "No like-for-like shared combos." + only_note
         return "No combos in common between the two runs." + only_note
 
@@ -558,6 +593,8 @@ def detailed_diff(record_a, record_b) -> dict:
 
     case_combos = []
     totals = {"regressed": 0, "improved": 0, "new_error": 0, "recovered": 0}
+    shared = 0  # results both runs have
+    one_run = 0  # cases (a repeat each) that ran in only one of the two runs
     regressed_by_id: dict[str, int] = {}
     tag_net: dict[str, int] = {}
 
@@ -576,6 +613,8 @@ def detailed_diff(record_a, record_b) -> dict:
         )
         for k in totals:
             totals[k] += cd["rollup"][k]
+        shared += sum(r["present_in"] == "both" for r in cd["rows"])
+        one_run += cd["rollup"]["added"] + cd["rollup"]["removed"]
         for case_row in cd["rows"]:
             if case_row["transition"] == "regressed":
                 regressed_by_id[case_row["id"]] = (
@@ -604,15 +643,22 @@ def detailed_diff(record_a, record_b) -> dict:
         "net": totals["improved"] - totals["regressed"],
         "worst_regressed": worst_regressed,
         "tag_net": tag_net_rows,
-        "verdict": _case_verdict(totals),
+        "one_run": one_run,
+        "verdict": _case_verdict(totals, one_run, shared),
     }
     return result
 
 
-def _case_verdict(totals) -> str:
-    """One-line synthesis of the test-level change counts."""
+def _case_verdict(totals, one_run=0, shared=1) -> str:
+    """One-line synthesis of the test-level change counts. ``one_run``: results
+    of cases the other run didn't have, which no change can be read from."""
+    only = f" {one_run} result(s) in only one run." if one_run else ""
     net = totals["improved"] - totals["regressed"]
     if not any(totals.values()):
+        if one_run and not shared:
+            return "The two runs share no test case." + only
+        if one_run:
+            return "No result changed on the test cases both runs share." + only
         return "No test-case changes across shared combos."
     if net > 0:
         direction = f"net {net} case(s) improved"
@@ -625,5 +671,5 @@ def _case_verdict(totals) -> str:
         err = f"; {totals['new_error']} new pipeline error(s)"
     return (
         f"Run B: {totals['improved']} improved, {totals['regressed']} regressed "
-        f"({direction}){err}."
+        f"({direction}){err}.{only}"
     )

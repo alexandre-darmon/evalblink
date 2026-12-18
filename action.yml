@@ -80,9 +80,10 @@ runs:
         # The input wins; otherwise a key set in the workflow's env is used.
         if [ -n "$INPUT_KEY" ]; then export OPENROUTER_API_KEY="$INPUT_KEY"; fi
         out="$RUNNER_TEMP/evalblink-run.txt"
-        # $ARGS is split into words on purpose: it holds several flags.
+        # $ARGS is split into words on purpose: it holds several flags. The
+        # config is one path, spaces included; empty, evalblink picks its own.
         set +e
-        evalblink run $CONFIG $ARGS | tee "$out"
+        evalblink run ${CONFIG:+"$CONFIG"} $ARGS | tee "$out"
         code=${PIPESTATUS[0]}
         set -e
         json=$(sed -n 's/^Results saved to //p' "$out" | tail -n 1)

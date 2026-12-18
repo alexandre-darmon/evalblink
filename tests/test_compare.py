@@ -481,3 +481,77 @@ def test_detailed_diff_handles_an_unscored_combo():
     a = _record("a", [{**_counted("m/x", 1, 1), "test_cases": [passed]}])
     b = _record("b", [{**_unscored(total=1), "test_cases": [failed]}])
     assert compare.detailed_diff(a, b)["summary"]["new_error"] == 1
+
+
+def _run_of(run_id, passed, total, samples=1, case_ids=None):
+    """A run of one combo: the first ``passed`` results of ``total``."""
+    ids = case_ids or [f"c{i:02}" for i in range(total // samples)]
+    cases = [{**_case(i, None, None), "sample": s} for i in ids for s in range(samples)]
+    for n, case in enumerate(cases):
+        case.update(match_result=n < passed, match_score=float(n < passed))
+    combo = _combo_tc("m", "v1", cases, score=100 * passed / total)
+    combo.update(success=passed, scored=total, total=total, errors=0)
+    return _record(run_id, [combo])
+
+
+@pytest.mark.parametrize(
+    "before, after, tolerance, fails",
+    [(30, 29, 2, False), (30, 28, 2, True), (30, 29, 1.9, True), (15, 14, 2, False)],
+)
+def test_a_drop_of_exactly_the_tolerance_passes(before, after, tolerance, fails):
+    result = compare.diff(_run_of("a", before, 50), _run_of("b", after, 50))
+    assert bool(compare.regressions(result, tolerance)) is fails
+
+
+def test_no_float_rounding_turns_an_allowed_drop_into_a_regression():
+    for total in (7, 30, 50, 110):
+        for tolerance in (1, 2, 5, 10):
+            for a in range(total + 1):
+                for b in range(a + 1):
+                    result = {
+                        "rows": [
+                            {
+                                "present_in": "both",
+                                "same_cases": True,
+                                "gate_delta": 100 * b / total - 100 * a / total,
+                            }
+                        ]
+                    }
+                    beyond = 100 * (a - b) > tolerance * total  # exact integers
+                    assert bool(compare.regressions(result, tolerance)) is beyond
+
+
+def test_a_change_of_repeats_is_named():
+    result = compare.diff(_run_of("a", 8, 10), _run_of("b", 27, 30, samples=3))
+    [row] = result["rows"]
+    assert row["same_cases"] is False and row["repeats_change"] == "1 → 3"
+    assert "a different number of times (`repeats`)" in result["verdict"]
+    assert "slice" not in result["verdict"]
+    note, _ = reporter._comparison_note_and_style(row)
+    assert note == "different repeats (1 → 3)"
+    assert compare.compared(result) == 0
+
+
+def test_other_cases_with_other_repeats_stay_other_cases():
+    b = _run_of("b", 2, 4, samples=2, case_ids=["x", "y"])
+    result = compare.diff(_run_of("a", 1, 2), b)
+    [row] = result["rows"]
+    assert row["same_cases"] is False and row["repeats_change"] is None
+    assert "slice" in result["verdict"]
+
+
+def test_added_and_removed_cases_are_no_silent_no_change():
+    a = _run_of("a", 2, 2, case_ids=["x", "y"])
+    b = _run_of("b", 3, 3, case_ids=["x", "z", "w"])
+    summary = compare.detailed_diff(a, b)["summary"]
+    assert summary["one_run"] == 3
+    assert summary["verdict"] == (
+        "No result changed on the test cases both runs share."
+        " 3 result(s) in only one run."
+    )
+    other = _run_of("b", 2, 2, case_ids=["z", "w"])
+    assert compare.detailed_diff(a, other)["summary"]["verdict"] == (
+        "The two runs share no test case. 4 result(s) in only one run."
+    )
+    same = compare.detailed_diff(a, a)["summary"]["verdict"]
+    assert same == "No test-case changes across shared combos."

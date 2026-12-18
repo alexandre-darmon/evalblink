@@ -1136,3 +1136,46 @@ def test_an_empty_inference_value_means_the_default(monkeypatch):
     monkeypatch.setattr(runner, "openrouter_request", request)
     runner.run(config, use_cache=False)
     assert sent == [(0, 100)]
+
+
+@pytest.mark.parametrize(
+    "inference, top",
+    [
+        ({"max_tokens": "400"}, {}),
+        ({"max_token": 400}, {}),
+        ({}, {"max_tokens": 400}),
+        ({}, {"max_token": 400}),
+        ({}, {"inferance": {"max_tokens": 400}}),
+        ({"extra_body": {"max_tokens": 400}}, {}),
+    ],
+)
+def test_a_wrong_budget_gets_its_error_only(inference, top):
+    errors, warnings = validate(_llm_judge_config(inference=inference, **top))
+    assert any("max_token" in e or "inferance" in e for e in errors)
+    assert not any("too low" in w for w in warnings)
+
+
+@pytest.mark.parametrize(
+    "inference",
+    [{}, {"max_tokens": None}, {"max_tokens": 50}, {"_max_tokens": 400}],
+)
+def test_a_low_budget_for_a_judged_answer_is_still_a_warning(inference):
+    errors, warnings = validate(_llm_judge_config(inference=inference))
+    assert not errors and any("too low for llm_judge" in w for w in warnings)
+
+
+@pytest.mark.parametrize(
+    "mode, expected, advice",
+    [
+        ("exact_match", ["billing", "bug"], "use regex ('^(billing|bug)$')"),
+        ("exact_match", {"label": "bug"}, "for JSON json_match"),
+        ("regex", ["a", "b"], "it takes one pattern"),
+        ("contains", {"a": "b"}, "give a string, or a list of strings"),
+        ("exact_match", True, "quote it in the YAML"),
+    ],
+)
+def test_the_advice_fits_the_wrong_expected_output(mode, expected, advice):
+    case = {"id": "a", "evaluation": mode, "expected_output": expected}
+    [error] = validate(_exact_match_config(test_cases=[case]))[0]
+    assert advice in error
+    assert ("quote it" in error) is (expected is True)

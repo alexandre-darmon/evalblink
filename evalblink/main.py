@@ -790,6 +790,11 @@ def cmd_compare(args):
                 " cases has a score in either run (every case hit a pipeline"
                 " error)."
             )
+        elif any(r["repeats_change"] for r in result["rows"]):
+            print(
+                "FAIL: nothing to compare — the runs repeat their test cases a"
+                " different number of times (`repeats`). Refresh the baseline."
+            )
         else:
             print(
                 "FAIL: nothing to compare — the runs share no model × prompt combo"
@@ -1143,6 +1148,7 @@ def _variants(
         raise _BadReply(f"{reason}; the reply is saved in {md_path}") from None
 
     base_prompt = next(p for p in inputs["prompts"] if p["id"] == base)
+    edited = reco.edited_prompts(inputs["prompts"], original["prompts"])
     texts = reco.case_texts(record, inputs)
     ids = reco.variant_ids(base, wanted, [p["id"] for p in original["prompts"]])
     kept, dropped = [], []
@@ -1174,7 +1180,11 @@ def _variants(
 
     run_label = record.get("run_id") or record["timestamp"]
     head = variants.header(
-        run_label, model, base, auto=settings["auto"] and bool(settings["variants"])
+        run_label,
+        model,
+        base,
+        auto=settings["auto"] and bool(settings["variants"]),
+        edited=base in edited,
     )
     candidates = []
     try:
@@ -1202,6 +1212,7 @@ def _variants(
     report(parsed=parsed, kept=kept, dropped=dropped, out_path=out_path)
     return {
         "base": base,
+        "edited": base in edited,
         "tighten": info["tighten"],
         "kept": kept,
         "dropped": dropped,
@@ -1222,6 +1233,15 @@ def _print_variants(console, summary) -> None:
         " (no failed case: the fix variant tightens it)" if summary["tighten"] else ""
     )
     print(f"\nVariants of prompt '{summary['base']}'{note}:")
+    if summary["edited"]:
+        console.print(
+            f"⚠  Prompt '{summary['base']}' was edited since run {summary['run']}:"
+            " these variants, and their lengths, start from the version that ran,"
+            " not from the one in the new benchmark. To vary the current one, run"
+            f" {summary['config']} again first.",
+            style="yellow",
+            soft_wrap=True,
+        )
     width = max(len(v["id"]) for v in kept)
     for v in kept:
         line = f"  {v['id']:<{width}}  {v['strategy']:<12}  {v['length']}"
@@ -1244,22 +1264,25 @@ def _print_variants(console, summary) -> None:
     print(f"\nNew benchmark: {summary['out']}")
     print(f"Report: {summary['report']} ({reco.call_summary(summary['result'])})")
     path = _shell_path(summary["out"])
-    if summary.get("filters"):
+    # True whatever changed since that run (a prompt, its filters).
+    shared = "checks the prompts both runs share"
+    filters = summary.get("filters")
+    # A run of some cases only: `compare` would leave every combo out.
+    sliced = isinstance(filters, dict) and (filters.get("tag") or filters.get("limit"))
+    if filters:
         # Plain `compare` pairs runs with the same filters only: name both.
         compare_step = (
             f"evalblink compare {_shell_path(str(summary['run']))} <new run ID>",
-            (
-                "the original prompts didn't move (that run used"
-                f" {_fmt_filters(summary['filters'])}: name both runs)"
-            ),
+            (f"{shared} (that run used {_fmt_filters(filters)}: name both runs)"),
         )
     else:
-        compare_step = ("evalblink compare", "the original prompts didn't move")
+        compare_step = ("evalblink compare", shared)
     steps = [
         (f"evalblink run {path} --dry-run", "its cost"),
-        (f"evalblink run {path}", "the original prompts' replies come from the cache"),
-        compare_step,
+        (f"evalblink run {path}", "replies already in the cache are reused"),
     ]
+    if not sliced:
+        steps.append(compare_step)
     width = max(len(command) for command, _ in steps)
     print("\nNext:")
     for command, why in steps:
@@ -1267,10 +1290,16 @@ def _print_variants(console, summary) -> None:
     print(
         "The new run's results table compares the variants with their base: each"
         " score\nwith its 95% interval, and the Best value line the best score per"
-        ' dollar.\nA difference "within noise" is not a real gain. `compare` shows'
-        " the variants\nonly as new combos: it checks the prompts both runs share."
-        " The variants were\nwritten from these test cases' results: confirm a gain"
-        " on new inputs before\nshipping."
+        ' dollar.\nA difference "within noise" is not a real gain.'
+    )
+    if not sliced:
+        print(
+            "`compare` shows the variants only as new combos: it checks the prompts"
+            " both\nruns share."
+        )
+    print(
+        "The variants were written from these test cases' results:\nconfirm a gain"
+        " on new inputs before shipping."
     )
 
 
@@ -1342,14 +1371,17 @@ def _variants_out(out, force, config_path) -> str:
     return path
 
 
-def _asking_variants(console, model, count, base, gathered) -> None:
+def _asking_variants(console, model, count, base, gathered, max_failures) -> None:
     """``Asking <model> for 3 variants of prompt 'v1' (2 failed cases)…``."""
     failed = len(gathered["failures"])
+    sent = _plural(failed, "failed case")
+    if max_failures < failed:
+        sent = f"{max_failures} of {sent} (advanced_reco.max_failures)"
     errors = gathered["errors"]
     left_out = f", {_plural(errors, 'pipeline error')} left out" if errors else ""
     console.print(
         f"Asking {model} for {_plural(count, 'variant')} of prompt '{base}'"
-        f" ({_plural(failed, 'failed case')}{left_out})…"
+        f" ({sent}{left_out})…"
     )
 
 
@@ -1434,7 +1466,9 @@ def _ask_after_run(
                 )
                 return
             sys.stdout.flush()  # the run's results first, even through a pipe
-            _asking_variants(console, model, count, base, gathered)
+            _asking_variants(
+                console, model, count, base, gathered, settings["max_failures"]
+            )
             summary = _variants(
                 record,
                 inputs,
@@ -1635,7 +1669,9 @@ def cmd_advanced_reco(args):
             )
         out_path = _variants_out(args.out, args.force, config_path)
         config, max_tokens, limit = _ready_advisor(config, model, settings, console)
-        _asking_variants(console, model, count, base, gathered)
+        _asking_variants(
+            console, model, count, base, gathered, settings["max_failures"]
+        )
         try:
             with awake.keep_awake(_keep_awake(args, config), console):
                 summary = _variants(

@@ -149,7 +149,7 @@ def _fmt_rate(value) -> str:
 
 
 def _md_cell(text) -> str:
-    """Free text (a label) safe inside a Markdown table cell."""
+    """Free text (a label, an id, a tag) safe inside a Markdown table cell."""
     return str(text).replace("|", "\\|").replace("\n", " ")
 
 
@@ -491,7 +491,7 @@ def _write_markdown(data) -> str:
         scored = run.get("scored", run["total"])
         errors = run.get("errors", 0)
         lines.append(
-            f"| {run['model']} | {run['prompt_id']} | {_fmt_score(run)} | "
+            f"| {_md_cell(run['model'])} | {_md_cell(run['prompt_id'])} | {_fmt_score(run)} | "
             f"{_fmt_ci(run)} | {run['success']}/{scored} | {errors} | "
             f"{run['total_prompt_tokens']} | {run['total_completion_tokens']} | "
             f"{fmt_total(run)} | "
@@ -518,7 +518,7 @@ def _write_markdown(data) -> str:
                     score += f" ({fmt_parts(tc['parts'])})"
             latency = tc.get("latency_s")
             lines.append(
-                f"| {analysis.case_label(tc)} | {_text(tc.get('evaluation'))} |"
+                f"| {_md_cell(analysis.case_label(tc))} | {_text(tc.get('evaluation'))} |"
                 f" {match} | {score} |"
                 f" {fmt_total(tc)} |"
                 f" {_fmt_seconds(latency if isinstance(latency, (int, float)) else None)} |"
@@ -547,7 +547,7 @@ def _write_markdown(data) -> str:
             warn = "⚠️" if row["warn"] else ""
             quality = "—" if row["quality"] is None else f"{row['quality']:.0f}%"
             lines.append(
-                f"| {row['tag']} | {row['cases']} | {quality} | "
+                f"| {_md_cell(row['tag'])} | {row['cases']} | {quality} | "
                 f"{row['errors']} | {warn} |"
             )
         lines += [
@@ -1082,6 +1082,8 @@ def _comparison_note_and_style(row) -> tuple[str, str | None]:
     """A ``compare`` row's Notes text and colour."""
     if row["present_in"] != "both":
         return {"a_only": "only in A", "b_only": "only in B"}[row["present_in"]], None
+    if row.get("repeats_change"):
+        return f"different repeats ({row['repeats_change']})", "yellow"
     if row.get("same_cases") is False:
         return "different test cases", "yellow"
     errors_a, errors_b = row.get("errors_a"), row.get("errors_b")

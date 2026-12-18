@@ -118,6 +118,11 @@ def _is_typo(name: str, known: str) -> bool:
     return difflib.SequenceMatcher(None, a, b).ratio() >= TYPO_RATIO
 
 
+def _user_keys(mapping: dict) -> list:
+    """The keys evalblink reads: not the free ``_`` / ``x-`` ones."""
+    return [k for k in mapping if not str(k).startswith(("_", "x-"))]
+
+
 def _unknown_keys(config: dict) -> tuple[list[str], list[str]]:
     """Errors for unknown top-level keys, warnings for unknown nested ones.
 
@@ -1001,6 +1006,21 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
     # Inference
     inference = _mapping(config.get("inference"), "inference", errors)
     max_tokens = setting(inference, "max_tokens", DEFAULT_MAX_TOKENS)
+    # The user set a budget, under a wrong value, name or place: an error says
+    # so already, and a warning about the default would contradict the file.
+    extra_body = inference.get("extra_body")
+    misplaced_budget = inference.get("max_tokens") is None and (
+        any(_is_typo(str(k), "max_tokens") for k in _user_keys(config))
+        or any(
+            _is_typo(str(k), "max_tokens") and k != "max_tokens"
+            for k in _user_keys(inference)
+        )
+        or any(
+            _is_typo(str(k), "inference") and k != "inference"
+            for k in _user_keys(config)
+        )
+        or (isinstance(extra_body, dict) and "max_tokens" in extra_body)
+    )
     # An int: 100.0, 50.5, true, .inf and float-overflowing ints are rejected.
     if not (_is_number(max_tokens) and isinstance(max_tokens, int) and max_tokens > 0):
         errors.append(
@@ -1008,6 +1028,7 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
             f" (got {max_tokens!r})"
         )
         max_tokens = DEFAULT_MAX_TOKENS
+        misplaced_budget = True
     temperature = setting(inference, "temperature", DEFAULT_TEMPERATURE)
     if not _is_number(temperature):
         errors.append(f"inference.temperature must be a number (got {temperature!r})")
@@ -1162,6 +1183,20 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
                         " a string or a non-empty list of non-empty strings"
                         f" (got {expected!r}) — quote numbers and yes/no"
                     )
+            elif isinstance(expected, (list, dict)):
+                if snippets:
+                    fix = "give a string, or a list of strings"
+                elif eval_type == "regex":
+                    fix = "it takes one pattern, like '^(billing|bug)$'"
+                else:
+                    fix = (
+                        "it takes one text: for several accepted answers use regex"
+                        " ('^(billing|bug)$'), for JSON json_match"
+                    )
+                errors.append(
+                    f"test_cases[{label}]: {eval_type} expected_output must be a"
+                    f" string (got {expected!r}) — {fix}"
+                )
             elif not isinstance(expected, str):
                 errors.append(
                     f"test_cases[{label}]: {eval_type} expected_output must be a"
@@ -1405,7 +1440,7 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
     warnings += _unused_settings(config)
 
     # Heuristic warnings
-    if has_llm_judge and max_tokens < 200:
+    if has_llm_judge and max_tokens < 200 and not misplaced_budget:
         warnings.append(
             f"inference.max_tokens: {max_tokens} may be too low for llm_judge"
             " — the candidate's open-ended answer may be cut off before it is"

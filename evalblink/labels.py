@@ -106,11 +106,14 @@ def _given(tc, field) -> tuple[list[str] | None, str | None]:
     if field is None:
         return [reply], None
     try:
-        rows = _rows(_extract_json(reply))
+        value = _extract_json(reply)
+        rows = [] if value == [] else _rows(value)
     except json.JSONDecodeError:
         rows = None
     if rows is None:
         return [], "unreadable"
+    if not rows:  # `[]`: the right format, with no label in it
+        return [], None
     values = _texts(rows, field)
     return (values, None) if values else ([], "missing")
 
@@ -171,6 +174,8 @@ def _field_metrics(mode, field, cases) -> dict | None:
         cid = str(tc.get("id"))
         expected = {key(v) for v in values}
         given_values, why = _given(tc, field)
+        if not multi and not given_values and not why:
+            why = "missing"  # `[]` where one label is expected
         if why:
             reasons[why] += 1
         given_keys = [key(v) for v in given_values]
@@ -181,10 +186,10 @@ def _field_metrics(mode, field, cases) -> dict | None:
         for k in expected:
             support[k] += 1
             support_ids.setdefault(k, set()).add(cid)
-        for k in known:
-            predicted[k] += 1
-            given_ids.setdefault(k, set()).add(cid)
         if multi:
+            for k in known:
+                predicted[k] += 1
+                given_ids.setdefault(k, set()).add(cid)
             if len(given_keys) > len(set(given_keys)):
                 reasons["duplicate"] += 1
             missed, extra = expected - known, known - expected
@@ -214,7 +219,11 @@ def _field_metrics(mode, field, cases) -> dict | None:
             got = None
             if example is None and not why and isinstance(tc.get("response"), str):
                 example = _clip(tc["response"])
-        matrix[index[want]][index[got] if got else len(order)] += 1
+        # `is None`: a reply with no one label counts against no precision.
+        if got is not None:
+            predicted[got] += 1
+            given_ids.setdefault(got, set()).add(cid)
+        matrix[index[want]][len(order) if got is None else index[got]] += 1
         if got == want:
             tp[want] += 1
         else:

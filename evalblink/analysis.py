@@ -521,7 +521,8 @@ def fail_safe_score(combo) -> float:
     total = combo.get("total")
     if total is None:  # a hand-built combo without counts: its score is all we have
         return combo_score(combo) or 0.0
-    return combo.get("success", 0) / total * 100 if total else 0.0
+    # × 100 first: 29 / 50 * 100 is 57.99…, below a threshold of 58.
+    return 100 * combo.get("success", 0) / total if total else 0.0
 
 
 def _gated(results, gate) -> list:
@@ -604,7 +605,7 @@ def summarize(results, quality_threshold, gate=None) -> dict | None:
         if passed or quality_threshold is None or not unscored:
             continue
         scored = (c.get("total") or 0) - unscored
-        if scored and c.get("success", 0) / scored * 100 >= quality_threshold:
+        if scored and 100 * c.get("success", 0) / scored >= quality_threshold:
             blamed.append(
                 {"model": c["model"], "prompt_id": c["prompt_id"], "errors": unscored}
             )

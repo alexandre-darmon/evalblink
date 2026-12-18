@@ -16,7 +16,7 @@ import httpx
 import pytest
 import yaml
 
-from evalblink import providers, starter
+from evalblink import dataset, providers, starter
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("EVALBLINK_NETWORK_TESTS") != "1",
@@ -66,7 +66,8 @@ def _referenced_models():
     for source, cfg in _configs():
         for model in cfg.get("models") or []:
             refs.add((source, model))
-        judge = (cfg.get("evaluation") or {}).get("judge_model")
+        # settle: `judge: {model: …}` and `evaluation: <scorer>` count too.
+        judge = (dataset.settle(cfg).get("evaluation") or {}).get("judge_model")
         if judge:
             refs.add((source, judge))
     # Local models (`ollama:llama3.2`) run on your own server, not OpenRouter.
