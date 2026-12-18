@@ -275,9 +275,7 @@ def _with_catalog_prices(config, called, console):
                 for key, cost in zip(providers.PRICE_KEYS, costs)
             }
             priced.append(model)
-        # Even empty, `pricing` makes `--dry-run` show an unpriced model's cost
-        # as unknown, not $0; a run still counts it as $0 (the vendor's API
-        # reports no cost), which the warning below says.
+        # Even empty, `pricing` makes an unpriced model "unknown", not $0.
         block[name] = {**entry, "pricing": pricing}
     if priced:
         console.print(

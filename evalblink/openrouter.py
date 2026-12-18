@@ -803,6 +803,11 @@ def _content_text(content):
 # (provider, address, model) → what that model refuses: (field, value) pairs,
 # the value None for a field refused whatever it holds (`max_tokens`).
 _refused_by: dict = {}
+# Refusals remembered with the value refused (another value is still sent).
+_BY_VALUE = ("temperature", "response_format")
+# `response_format` values that only hint at the reply's form: dropped when
+# refused, since the prompt asks for the form too. A schema never is.
+FORMAT_HINTS = ({"type": "json_object"}, {"type": "text"})
 _refused_lock = threading.Lock()
 
 
@@ -846,8 +851,9 @@ def _refused_field(
 ) -> str | None:
     """The field of ``body`` a vendor or gateway says its model doesn't take:
     ``temperature`` (recent Claude models and OpenAI's reasoning models accept
-    only their default) or ``max_tokens`` (OpenAI's reasoning models want
-    ``max_completion_tokens``). ``text`` is the raw body, read when it isn't a
+    only their default), ``max_tokens`` (OpenAI's reasoning models want
+    ``max_completion_tokens``) or a ``json_object`` / ``text``
+    ``response_format`` (Anthropic takes only ``json_schema``). ``text`` is the raw body, read when it isn't a
     JSON object (``full`` is None). OpenRouter adapts the request itself."""
     if not endpoint.local or status not in (400, 422):
         return None
@@ -864,6 +870,22 @@ def _refused_field(
     in_range = is_number(sent) and 0 <= sent <= 1
     if in_range and ("temperature" in said.lower() or "temperature" in named):
         return "temperature"
+    # JSON or text mode is a hint (the prompt asks for the form too); a schema
+    # the user wrote is theirs to see refused. Only an error aimed at the field
+    # itself: its `param` (OpenAI) or, with none named, a message saying it is
+    # refused (Anthropic: "response_format.type: Input should be
+    # 'json_schema'"). OpenAI's "'messages' must contain the word 'json' …
+    # to use 'response_format'" (`param: messages`) is about the prompt.
+    if body.get("response_format") in FORMAT_HINTS:
+        if named:
+            if any(n.startswith("response_format") for n in named):
+                return "response_format"
+        elif (
+            "response_format" in said.lower()
+            and (_UNSUPPORTED.search(said) or "input should be" in said.lower())
+            and "must contain" not in said.lower()
+        ):
+            return "response_format"
     return None
 
 
@@ -875,11 +897,12 @@ def _without(body: dict, refused: str) -> dict:
     return kept
 
 
-def _remember_refusal(endpoint: Endpoint, refused: str, model, temperature) -> None:
-    """Spare the model's next calls the refusal — of that temperature only: a
-    model that refuses the judge's 0 may take the candidates' 0.7. A dropped
-    temperature changes the replies, so it is said, once per model and value."""
-    entry = (refused, temperature if refused == "temperature" else None)
+def _remember_refusal(endpoint: Endpoint, refused: str, model, value) -> None:
+    """Spare the model's next calls the refusal — of that value only: a model
+    that refuses the judge's temperature 0 may take the candidates' 0.7. A
+    dropped temperature or JSON mode changes the replies, so it is said, once
+    per model and value. ``value``: what the refused field held."""
+    entry = (refused, value if refused in _BY_VALUE else None)
     with _refused_lock:
         known = _refused_by.get(_served(endpoint), ())
         if entry in known:
@@ -887,8 +910,16 @@ def _remember_refusal(endpoint: Endpoint, refused: str, model, temperature) -> N
         _refused_by[_served(endpoint)] = (*known, entry)
     if refused == "temperature":
         print(
-            f"⚠  {model} doesn't accept temperature {temperature:g}: it runs at its"
+            f"⚠  {model} doesn't accept temperature {value:g}: it runs at its"
             " own default, so its replies may vary from one run to the next",
+            file=sys.stderr,
+            flush=True,
+        )
+    elif refused == "response_format":
+        kind = value.get("type") if isinstance(value, dict) else value
+        print(
+            f"⚠  {model} doesn't accept response_format {kind}: it runs without"
+            " it, so only the prompt asks for that form",
             file=sys.stderr,
             flush=True,
         )
@@ -1111,8 +1142,8 @@ def openrouter_request(
         raw = "" if full is not None else response.text
         refused = _refused_field(endpoint, status, error, full, body, raw)
         if refused:
+            adapted.append((refused, body.get(refused)))
             body = _without(body, refused)
-            adapted.append(refused)
             continue
         if failed and transient and not last:
             headers_in = getattr(response, "headers", None) or {}
@@ -1163,8 +1194,8 @@ def openrouter_request(
         said = _error_detail(None, full, secrets)
         said = said or _masked(str(full), secrets)[:ERROR_DETAIL_MAX]
         raise RuntimeError(with_hint(f"{label} HTTP {status}: {said}", hint))
-    for refused in adapted:  # it answered without them: they were the problem
-        _remember_refusal(endpoint, refused, model, temperature)
+    for refused, value in adapted:  # it answered without them: the problem
+        _remember_refusal(endpoint, refused, model, value)
     try:
         usage = full["usage"] if not endpoint.local else full.get("usage") or {}
         request_result = {
