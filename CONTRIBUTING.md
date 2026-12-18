@@ -10,14 +10,14 @@ ruff check . && ruff format .
 ```
 
 - **Tests stay offline.** `tests/conftest.py` fails any real HTTP request; use the `client_factory` fake or a fake `httpx.Client.post`. The one network test (`tests/test_models_live.py`) only runs with `EVALBLINK_NETWORK_TESTS=1`, weekly in CI.
-- **Docs are tested.** `tests/test_docs_drift.py` checks that every complete YAML config in README.md, PRD.md, docs/reference.md and docs/guides/ validates, that every file in `benchmarks/` and `examples/` validates, that every flag in the README's CLI reference exists, and that every config key and CLI option is documented. Update the docs with the code.
+- **Docs are tested.** `tests/test_docs_drift.py` checks that every complete YAML config in README.md, docs/internal/PRD.md, docs/reference.md and docs/guides/ validates, that every file in `benchmarks/` and `examples/` validates, that every flag in the README's CLI reference exists, and that every config key and CLI option is documented. Update the docs with the code.
 - **Where docs go.** A user-visible change usually touches several places:
   - `README.md`: the overview, the quickstart, the annotated config (every key), recipes and troubleshooting. Links are absolute (`https://github.com/alexandre-darmon/evalblink#…`) so they work on PyPI.
   - `docs/reference.md`: the exhaustive reference: every key, every validation rule, every mode, output file and exit code.
   - `docs/guides/`: the methodology guides (test set, testable prompt, reading results, iterating), indexed in `docs/guides/README.md`: how to use evalblink well, not what each key does.
   - `examples/`: one ready-to-run config per setup, indexed in `examples/README.md`; `benchmarks/`: one per evaluation mode.
-  - `CHANGELOG.md` under "Unreleased", and `CLAUDE.md` when a module's job or the config schema changes.
-- **Architecture.** CLAUDE.md describes each module's job and the config schema the code actually reads. `openrouter.py` is the only module that calls the API.
+  - `CHANGELOG.md` under "Unreleased", and `AGENTS.md` when a module's job or the config schema changes.
+- **Architecture.** AGENTS.md (which `CLAUDE.md` imports) describes each module's job and the config schema the code actually reads. `openrouter.py` is the only module that calls the API.
 - **Changes.** One topic per pull request, with a test for each behaviour change and an entry under "Unreleased" in CHANGELOG.md.
 - **The README describes what is on PyPI.** A feature goes into the README in the release pull request that publishes it, not before: until then it lives in CHANGELOG.md under "Unreleased" and in `docs/reference.md`, marked *unreleased*. Someone who reads the README and runs `pipx install evalblink` must get what they read.
 

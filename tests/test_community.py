@@ -117,3 +117,25 @@ def test_citation_date_is_the_release_date():
     )
     assert dated, f"CHANGELOG.md has no dated section for {__version__}"
     assert str(_load(CITATION)["date-released"]) == dated[1]
+
+
+def test_no_tracked_file_holds_a_home_directory_path():
+    """A macOS home directory path never ships in the repo (spec S10)."""
+    import subprocess
+
+    try:
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z"],
+            cwd=ROOT,
+            capture_output=True,
+            check=True,
+        ).stdout.split(b"\0")
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("not a git checkout")
+    needle = ("/" + "Users" + "/").encode()
+    found = []
+    for name in filter(None, tracked):
+        path = ROOT / name.decode()
+        if path.is_file() and needle in path.read_bytes():
+            found.append(name.decode())
+    assert found == []

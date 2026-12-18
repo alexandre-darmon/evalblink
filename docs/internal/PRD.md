@@ -869,8 +869,8 @@ evalblink/
 ├── README.md
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
-├── CLAUDE.md
-├── PRD.md
+├── AGENTS.md              # architecture and conventions (CLAUDE.md imports it)
+├── docs/internal/PRD.md     # this document
 └── .env.example
 ```
 

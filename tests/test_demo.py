@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.resources
 import json
+import re
 import time
 from pathlib import Path
 
@@ -132,7 +133,8 @@ def test_the_shipped_record_holds_nothing_machine_specific():
 
     for text in strings(record):
         assert not text.startswith(("/", "~")), text
-        assert ":\\" not in text and "/home/" not in text and "/Users/" not in text
+        assert ":\\" not in text
+        assert not re.search(r"/(?:home|Users)/", text), text
 
 
 def test_the_quickstart_starts_with_demo(capsys):

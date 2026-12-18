@@ -12,3 +12,4 @@ dist/
 build/
 .claude/worktrees/
 .coverage
+.claude/settings.json

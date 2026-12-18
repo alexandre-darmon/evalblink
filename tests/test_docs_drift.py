@@ -22,7 +22,7 @@ from evalblink.validator import validate
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = [
     "README.md",
-    "PRD.md",
+    "docs/internal/PRD.md",
     "docs/reference.md",
     *sorted(str(p.relative_to(ROOT)) for p in ROOT.glob("docs/guides/*.md")),
 ]
