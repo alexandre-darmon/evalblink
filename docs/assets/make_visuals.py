@@ -6,8 +6,10 @@
 Needs Geist-Regular.ttf, Geist-SemiBold.ttf and GeistMono-Regular.ttf (OFL,
 https://github.com/vercel/geist-font). Text becomes outlines, like the banner's,
 because an SVG shown through <img> can't load fonts. Glyphs are defined once and
-reused, which keeps the files small. The figures are the README's text samples;
-change both together.
+reused, which keeps the files small. The figures are the text samples next to
+each image (README.md, docs/configuration.md, docs/recipes.md); change both
+together. demo.svg draws what `evalblink demo` prints for the shipped record
+evalblink/data/demo_run.json: rerun `evalblink demo` when that record changes.
 """
 
 from __future__ import annotations
@@ -521,6 +523,192 @@ def compare(fonts):
     return c.svg(y + 40)
 
 
+def notes(c, x, y, width, title, lines):
+    """A white card: a title, then lines of text (``(text, colour)`` or text)."""
+    height = 44 + 30 * len(lines) + 16
+    c.rect(x, y, width, height, CARD, CARD_EDGE, 14)
+    c.text(x + PAD, y + 34, title, INK, BOLD, 21)
+    line_y = y + 44
+    for line in lines:
+        fill = BODY
+        if isinstance(line, tuple):
+            line, fill = line
+        c.text(x + PAD, line_y + 24, line, fill)
+        line_y += 30
+    return y + height
+
+
+def demo(fonts):
+    """What `evalblink demo` prints, from the shipped demo_run.json."""
+    c = Canvas(
+        fonts,
+        "evalblink demo: a recorded ticket triage run of two models on eight test"
+        " cases. A results table with each score's 95% interval, errors, tokens,"
+        " cost and p50 latency; quality by tag; precision, recall and F1 per label"
+        " with what to fix first; a recommendation saying the two models are"
+        " within noise; and a note that eight cases only show large differences.",
+    )
+    y = header(c, "uvx evalblink demo") + 6
+    c.text(
+        MARGIN,
+        y,
+        "Replaying a recorded run from 18 December 2026. No API call is made.",
+        MUTED,
+    )
+    y += 20
+    y = table(
+        c,
+        y,
+        "Ticket triage (prompt recommendations)",
+        (
+            ("Model", 22, False),
+            ("Prompt", 6, False),
+            ("Score (95% CI)", 14, True),
+            ("Pass/Scored", 11, True),
+            ("Errors", 6, True),
+            ("Tokens in/out", 13, True),
+            ("Cost", 9, True),
+            ("p50 latency", 11, True),
+        ),
+        (
+            (
+                "liquid/lfm-3-1.7b:free",
+                "v1",
+                "85.7% (49–97)",
+                "6/7",
+                ("1", WARN),
+                "744/1659",
+                "$0.000000",
+                "1.97 s",
+            ),
+            (
+                "openai/gpt-oss-20b",
+                "v1",
+                "87.5% (53–98)",
+                "7/8",
+                "0",
+                "1267/483",
+                "$0.000121",
+                "0.93 s",
+            ),
+        ),
+        marked=1,
+        note="2026-12-18_072551_ticket-triage-prompt-recommendations",
+    )
+    y += 16
+    half = (WIDTH - 2 * MARGIN - 16) // 2
+    tags_bottom = table(
+        c,
+        y,
+        "Quality by tag",
+        (
+            ("Tag", 11, False),
+            ("Cases", 5, True),
+            ("Quality", 7, True),
+            ("Errors", 6, True),
+            ("", 2, True),
+        ),
+        (
+            ("bug", "3", ("67%", WARN), "0", "⚠"),
+            ("edge_case", "3", ("67%", WARN), "0", "⚠"),
+            ("account", "1", "100%", "0", ""),
+            ("billing", "3", "100%", "0", ""),
+            ("easy", "4", "100%", "0", ""),
+            ("non_english", "1", "100%", "0", ""),
+            ("other", "1", "100%", "0", ""),
+        ),
+        width=half,
+        note="best combo: openai/gpt-oss-20b / v1",
+    )
+    labels_bottom = table(
+        c,
+        y,
+        "Labels",
+        (
+            ("Label", 7, False),
+            ("Cases", 5, True),
+            ("Precision", 9, True),
+            ("Recall", 6, True),
+            ("F1", 4, True),
+            ("Given instead", 13, False),
+        ),
+        (
+            ("account", "1", ("50%", WARN), "100%", ("67%", WARN), "—"),
+            ("billing", "3", "100%", "100%", "100%", "—"),
+            ("bug", "3", "100%", ("67%", WARN), "80%", "account (1)"),
+            ("other", "1", "100%", "100%", "100%", "—"),
+        ),
+        width=half,
+        x=MARGIN + half + 16,
+        note="macro F1 87% · accuracy 88% over 8 cases",
+    )
+    y = notes(
+        c,
+        MARGIN,
+        max(tags_bottom, labels_bottom) + 16,
+        WIDTH - 2 * MARGIN,
+        "To fix first",
+        (
+            (
+                '1. "bug" is found in 2 of 3 cases (recall 67%): describe it more'
+                " precisely, or add an example of it"
+            ),
+            "   (on 3 case(s): a lead, not a measure).",
+            (
+                '2. "account" is given 2 times and right 1 (precision 50%): say when'
+                " not to use it"
+            ),
+            "   (on 2 case(s): a lead, not a measure).",
+        ),
+    )
+    y = recommendation(
+        c,
+        MARGIN,
+        y + 16,
+        WIDTH - 2 * MARGIN,
+        (
+            ("Best quality", "openai/gpt-oss-20b / v1 (87.5%, 95% CI 53–98%)"),
+            (
+                "Within noise",
+                (
+                    (
+                        "liquid/lfm-3-1.7b:free / v1 (85.7%) — not distinguishable"
+                        " from the best at 95%"
+                    ),
+                    WARN,
+                ),
+            ),
+            ("Best value", "liquid/lfm-3-1.7b:free / v1 (85.7% · $0.0000/run)"),
+            ("Fastest", "openai/gpt-oss-20b / v1 (p50 0.93 s · 87.5%)"),
+        ),
+        (
+            "1 pipeline error(s) excluded from scoring.",
+            "bug quality is below 70%.",
+            "edge_case quality is below 70%.",
+        ),
+    )
+    y += 32
+    left = c.warning(MARGIN, y - 1)
+    c.text(
+        left,
+        y,
+        "1 of 16 case(s) hit a pipeline error (API error) and are excluded from scores.",
+        WARN,
+        size=18,
+    )
+    y += 30
+    c.text(
+        MARGIN,
+        y,
+        "8 cases only show large differences. Aim for 50 or more before you decide.",
+        BODY,
+        size=18,
+    )
+    y += 20
+    y = verdict(c, y, "NEXT", "Try it on your data: evalblink init")
+    return c.svg(y + 40)
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
@@ -528,6 +716,7 @@ def main():
         name: TTFont(Path(sys.argv[1]) / f"{name}.ttf") for name in (SANS, BOLD, MONO)
     }
     for name, draw in (
+        ("demo", demo),
         ("run-output", run_output),
         ("dry-run", dry_run),
         ("compare", compare),
