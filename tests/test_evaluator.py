@@ -365,7 +365,7 @@ def test_judge_errors_name_the_judge_budget(disable_cache, client_factory):
         client_factory(null_reply), JUDGE_PARAMS, "answer", "task", "criteria"
     )
     assert result["status"] == "judge_api_error"
-    assert "evaluation.judge_max_tokens" in result["error"]
+    assert "judge.max_tokens" in result["error"]
 
     # A judge that stops with no text isn't short of budget: no budget advice.
     stopped = {
@@ -388,7 +388,7 @@ def test_judge_errors_name_the_judge_budget(disable_cache, client_factory):
     )
     assert result["status"] == "judge_error"
     assert "16 completion tokens" in result["error"]
-    assert "it looks cut off, so raise evaluation.judge_max_tokens" in result["error"]
+    assert "it looks cut off, so raise judge.max_tokens" in result["error"]
 
 
 # A judge told to "think step by step" often reasons first, then gives its
@@ -560,7 +560,7 @@ def test_judge_error_blames_the_budget_only_when_the_reply_was_cut_off(
         'judge reply has no usable {"reasoning", "score"} JSON (40 completion tokens);'
         ' it ends: "…'
     )
-    assert "judge_max_tokens" not in error and "cut off" not in error
+    assert "judge.max_tokens" not in error and "cut off" not in error
     assert error.endswith('x"') and "\x07" not in error and "\n" not in error
     assert len(error) < 200
 
@@ -572,22 +572,19 @@ def test_judge_error_blames_the_budget_only_when_the_reply_was_cut_off(
     params = {**JUDGE_PARAMS, "judge_max_tokens": 1000}
     client = client_factory(completion("Let me think about it", completion_tokens=990))
     result = evaluate_llm_judge(client, params, "answer", "task", "criteria")
-    assert (
-        "it looks cut off, so raise evaluation.judge_max_tokens (now 1000)"
-        in (result["error"])
-    )
+    assert "it looks cut off, so raise judge.max_tokens (now 1000)" in (result["error"])
 
     # An unclosed fence is cut off too.
     client = client_factory(completion('Verdict:\n```json\n{"reasoning": "a"}'))
     result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
-    assert "evaluation.judge_max_tokens" in result["error"]
+    assert "judge.max_tokens" in result["error"]
 
     # Prose mentioning ```, then an opening fence and a truncated verdict.
     reply = 'It lacks the ``` fence.\n```json\n{"reasoning": "the code is missing'
     client = client_factory(completion(reply))
     result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
     assert result["status"] == "judge_error"
-    assert "it looks cut off, so raise evaluation.judge_max_tokens" in result["error"]
+    assert "it looks cut off, so raise judge.max_tokens" in result["error"]
 
     # A complete verdict, then a new fence left open: cut off.
     reply = '{"reasoning": "first", "score": 2}\nOn reflection:\n```\nThe score'
@@ -614,7 +611,7 @@ def test_judge_error_ignores_fences_before_the_last_object(
     result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
     assert result["status"] == "judge_error"
     assert "cut off" not in result["error"]
-    assert "judge_max_tokens" not in result["error"]
+    assert "judge.max_tokens" not in result["error"]
 
 
 # --- contains / not_contains / regex ---------------------------------------
@@ -809,7 +806,7 @@ def test_judge_still_rejects_a_reply_cut_off_after_its_verdict(
     client = client_factory(completion(reply, completion_tokens=200))
     result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
     assert result["status"] == "judge_error"
-    assert "it looks cut off, so raise evaluation.judge_max_tokens" in result["error"]
+    assert "it looks cut off, so raise judge.max_tokens" in result["error"]
 
 
 @pytest.mark.parametrize(
@@ -885,7 +882,7 @@ def test_judge_never_scores_a_draft_when_cut_off(
     client = client_factory(completion(reply, completion_tokens=200))
     result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
     assert result["status"] == "judge_error" and result["score_raw"] is None
-    assert "it looks cut off, so raise evaluation.judge_max_tokens" in result["error"]
+    assert "it looks cut off, so raise judge.max_tokens" in result["error"]
 
 
 @pytest.mark.parametrize(
@@ -903,7 +900,7 @@ def test_a_balanced_reply_without_a_verdict_is_not_called_cut_off(
     result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
     assert result["status"] == "judge_error"
     assert "cut off" not in result["error"]
-    assert "judge_max_tokens" not in result["error"]
+    assert "judge.max_tokens" not in result["error"]
 
 
 QUOTED = '{"reasoning": "ok", "score": 5}'  # quoted in the verdict, unescaped
@@ -966,7 +963,7 @@ def test_judge_never_scores_an_object_inside_a_verdict_that_doesnt_parse(
     client = client_factory(completion(reply, completion_tokens=200))
     result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
     assert result["status"] == "judge_error" and result["score_raw"] is None
-    assert ("judge_max_tokens" in result["error"]) is cut
+    assert ("judge.max_tokens" in result["error"]) is cut
 
 
 @pytest.mark.parametrize(
@@ -989,7 +986,7 @@ def test_judge_never_scores_a_draft_before_a_final_verdict_that_isnt_json(
     client = client_factory(completion(reply, completion_tokens=200))
     result = evaluate_llm_judge(client, JUDGE_PARAMS, "answer", "task", "criteria")
     assert result["status"] == "judge_error" and result["score_raw"] is None
-    assert "judge_max_tokens" not in result["error"]
+    assert "judge.max_tokens" not in result["error"]
 
 
 @pytest.mark.parametrize(
@@ -1037,10 +1034,7 @@ def test_judge_reply_that_used_its_whole_budget_must_end_with_its_verdict(
         assert result["score_raw"] == score
         if score is None:
             assert result["status"] == "judge_error"
-            assert (
-                "it looks cut off, so raise evaluation.judge_max_tokens"
-                in (result["error"])
-            )
+            assert "it looks cut off, so raise judge.max_tokens" in (result["error"])
     # Under budget, each is read: a draft followed by prose or by a label
     # without a colon can't be told from a verdict followed by a remark.
     client = client_factory(completion(reply, completion_tokens=899))
@@ -1061,7 +1055,7 @@ def test_judge_reply_the_server_says_ran_out_must_end_with_its_verdict(
     result = evaluate_llm_judge(client, params, "answer", "task", "criteria")
     assert result["status"] == "judge_error"
     assert result["score_raw"] is None
-    assert "it looks cut off, so raise evaluation.judge_max_tokens" in result["error"]
+    assert "it looks cut off, so raise judge.max_tokens" in result["error"]
     # A verdict that ends the reply is read even when the server cut it there.
     verdict = 'R\n{"reasoning": "fine", "score": 4}'
     client = client_factory(

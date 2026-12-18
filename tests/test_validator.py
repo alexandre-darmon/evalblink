@@ -114,7 +114,7 @@ def test_llm_judge_without_judge_model_is_an_error():
     cfg = _llm_judge_config()
     cfg["evaluation"] = {}
     errors, _ = validate(cfg)
-    assert any("judge_model" in e for e in errors)
+    assert any("'judge.model' is not set" in e for e in errors)
 
 
 def test_unknown_evaluation_type_is_an_error():
@@ -402,7 +402,7 @@ def test_valid_weighted_config_returns_no_issues():
         (_set("concurrency", "4"), "concurrency must be a whole number"),
         (_set("concurrency", 2.5), "concurrency must be a whole number"),
         (_set("inference", "fast"), "'inference' must be a mapping"),
-        (_set("evaluation", ["x"]), "'evaluation' must be a mapping"),
+        (_set("evaluation", ["x"]), "'evaluation' must be a scorer name"),
         (_set("inference.temperature", "hot"), "inference.temperature must be"),
         (_set("prompts.0.id", 1), "'id' must be a string"),
         (_set("test_cases.0.id", 1), "'id' must be a string"),
@@ -784,6 +784,7 @@ def test_every_key_in_the_reference_config_table_is_known():
             (): "",
             ("inference",): "inference",
             ("evaluation",): "evaluation",
+            ("judge",): "judge",
             ("evaluation", "variables"): "evaluation.variables[]",
             ("prompts",): "prompts[]",
             ("test_cases",): "test_cases[]",

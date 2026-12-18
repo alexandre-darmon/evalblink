@@ -47,12 +47,12 @@ inference:                              # the same for every candidate call (not
   # response_format: json_object        # or {type: json_schema, json_schema: {name: …, schema: {…}}}
   # extra_body: {top_k: 20}             # any other request-body field
 
-evaluation:                             # shared by every test case
-  judge_model: "google/gemini-2.5-flash-lite"  # required by llm_judge cases: another vendor than the candidates
-  judge_threshold: 0.70                 # default 0.70: the judge's 1–5 score must be 4 or 5
-  judge_max_tokens: 4096                # default 4096: the judge's own output budget
-  # quality_threshold: 0.8              # weighted_match only: per-case pass threshold (0–1)
-  # variables: […]                      # weighted_match only: weights of use_case / percent / order
+evaluation: exact_match                 # the scorer of every test case without its own
+                                        # (weighted_match needs a mapping of settings here instead)
+judge:                                  # for llm_judge cases
+  model: "google/gemini-2.5-flash-lite" # required: another vendor than the candidates
+  threshold: 0.70                       # default 0.70: the judge's 1–5 score must be 4 or 5
+  max_tokens: 4096                      # default 4096: the judge's own output budget
 
 quality_threshold: 80                   # CI gate (0–100 %): `run` exits 1 below it; error cases count as failures
 gate: {model: "openai/gpt-4o-mini"}     # optional: gate this model's best prompt, not the run's best combo
@@ -85,12 +85,11 @@ prompts:
 test_cases:                             # this list, or {file: cases.csv, evaluation: exact_match}
   - id: "double_charge"                 # unique
     variables: {ticket: "I was charged twice this month."}
-    evaluation: exact_match             # the scorer: see Evaluation modes
     expected_output: "billing"          # what the scorer checks against
     tags: [billing, easy]               # per-tag pass rates in the report
   - id: "freeze_and_silence"
     variables: {ticket: "The app freezes on export and nobody answered my emails."}
-    evaluation: llm_judge
+    evaluation: llm_judge               # its own scorer: see Evaluation modes
     criteria: "The reply is the label bug: the freeze is what needs fixing. Anything else fails."
     reference: "bug"                    # optional gold answer shown to the judge
     tags: [bug, edge_case]
@@ -109,7 +108,8 @@ Templates are Jinja2: `{{ variable }}`, with double braces. Single braces are se
 | `variables` | none | Values every template can use; a test case's own `variables` override them |
 | `test_cases` | required | The cases, inline or from a CSV / TSV / JSONL file |
 | `inference` | `temperature: 0`, `max_tokens: 100` | Settings of every candidate call |
-| `evaluation` | none | The judge (`judge_model`, `judge_threshold`, `judge_max_tokens`) and `weighted_match` settings |
+| `evaluation` | none | The scorer of every test case without its own ([default scorer](reference.md#default-scorer)), or a mapping with the `weighted_match` settings |
+| `judge` | none | The judge of `llm_judge` cases: `model`, `threshold`, `max_tokens` (`evaluation.judge_model`, `judge_threshold` and `judge_max_tokens` in an older file) |
 | `quality_threshold` | no gate | The CI gate, a pass rate in % |
 | `gate` | the best combo | Which model and/or prompt the gate checks |
 | `max_cost_usd` | no budget | The budget `--dry-run` checks |
@@ -160,7 +160,7 @@ locked_out,"I can't log in since I changed my password, help.",account,account;m
 
 ## Evaluation modes
 
-Each test case picks its scorer with `evaluation:`, and one benchmark can mix them.
+Each test case picks its scorer with `evaluation:`, and one benchmark can mix them. A top-level `evaluation: exact_match` is the scorer of every case that names none.
 
 | Mode | Passes when | Cost |
 |---|---|---|
@@ -170,7 +170,7 @@ Each test case picks its scorer with `evaluation:`, and one benchmark can mix th
 | `json_match` | the reply's JSON has the expected values (extra keys ignored; partial credit shown) | free |
 | `json_schema` | the reply's JSON satisfies a JSON Schema | free |
 | `python` | your own function says so — `scorer: "scorers.py:my_check"` | free |
-| `llm_judge` | a judge model scores the reply ≥ `judge_threshold` against your `criteria` (1–5, chain of thought first, with verbosity and style guardrails and a self-preference warning) | one judge call |
+| `llm_judge` | a judge model scores the reply ≥ `judge.threshold` against your `criteria` (1–5, chain of thought first, with verbosity and style guardrails and a self-preference warning) | one judge call |
 | `weighted_match` | a JSON list of `{use_case, percent, order}` scores above `evaluation.quality_threshold` | free |
 
 ```yaml
@@ -191,7 +191,7 @@ Three settings are called thresholds. They coexist in one config and do differen
 | Setting | Scale | What it decides |
 |---|---|---|
 | `quality_threshold` (top level) | 0–100 % | The CI gate: `run` exits 1 when the best combo's pass rate (or the `gate` combo's) is below it. Cases that hit a pipeline error count as failures here |
-| `evaluation.judge_threshold` | 0–1, default 0.70 | When an `llm_judge` case passes: the judge's 1–5 score is mapped to 0–1, so 0.70 means 4 or 5 |
+| `judge.threshold` | 0–1, default 0.70 | When an `llm_judge` case passes: the judge's 1–5 score is mapped to 0–1, so 0.70 means 4 or 5 |
 | `evaluation.quality_threshold` | 0–1 | When a `weighted_match` case passes |
 
 ## Numbers you can trust

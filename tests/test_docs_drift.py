@@ -390,7 +390,7 @@ REFERENCE = (ROOT / "docs" / "reference.md").read_text(encoding="utf-8")
 # Sections whose keys the reference names in full (`inference.seed`).
 _QUALIFIED = {"": "{}", "inference": "inference.{}", "evaluation": "evaluation.{}"}
 _QUALIFIED |= {"prompts[]": "prompts[].{}", "test_cases[]": "test_cases[].{}"}
-_QUALIFIED["advanced_reco"] = "advanced_reco.{}"
+_QUALIFIED |= {"advanced_reco": "advanced_reco.{}", "judge": "judge.{}"}
 
 
 def _config_keys():
@@ -565,7 +565,7 @@ def test_the_sample_advisor_report_formats_its_call_like_reco():
 def _keys_used(config):
     """(section, key) pairs a config sets, for the sections of KNOWN_KEYS."""
     yield from (("", key) for key in config)
-    for section in ("inference", "evaluation", "gate", "advanced_reco"):
+    for section in ("inference", "evaluation", "judge", "gate", "advanced_reco"):
         yield from ((section, key) for key in config.get(section) or {})
     for provider in (config.get("providers") or {}).values():
         yield from (("providers.*", key) for key in provider)

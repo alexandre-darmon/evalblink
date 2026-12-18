@@ -21,6 +21,7 @@ import httpx
 from jinja2.sandbox import SandboxedEnvironment
 
 from . import analysis, labels, providers
+from .dataset import judge_setting
 from .evaluator import (
     TEXT_CHECKS,
     ScorerError,
@@ -279,6 +280,7 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
             use_cache=use_cache,
             providers_config=config.get("providers"),
             request_interval=config.get("request_interval"),
+            budget_setting=judge_setting(config, "judge_max_tokens"),
         )
         match_result = judge_result["match_result"]
         match_score = judge_result["score_normalized"]

@@ -7,7 +7,7 @@ Where the models run. One benchmark can mix all of these in one results table: a
 - [Local models](#local-models)
 - [Company LLM gateways](#company-llm-gateways)
 
-The judge (`evaluation.judge_model`) and the prompt advisor (`advanced_reco.model`) take the same ids, so they can run anywhere a candidate can. Every connection setting, the TLS and proxy rules and URL masking are in the reference: [Vendor APIs](reference.md#vendor-apis), [Local and self-hosted models](reference.md#local-and-self-hosted-models), [Company LLM gateways](reference.md#company-llm-gateways).
+The judge (`judge.model`) and the prompt advisor (`advanced_reco.model`) take the same ids, so they can run anywhere a candidate can. Every connection setting, the TLS and proxy rules and URL masking are in the reference: [Vendor APIs](reference.md#vendor-apis), [Local and self-hosted models](reference.md#local-and-self-hosted-models), [Company LLM gateways](reference.md#company-llm-gateways).
 
 ## OpenRouter
 
@@ -106,8 +106,8 @@ inference:
   temperature: 0
   max_tokens: 1024                     # headroom for reasoning models
 
-evaluation:
-  judge_model: "custom:gpt-4.1"        # the judge runs on the gateway too; pick one you don't benchmark
+judge:
+  model: "custom:gpt-4.1"              # the judge runs on the gateway too; pick one you don't benchmark
 
 quality_threshold: 80                  # `run` exits 1 below an 80 % pass rate (cases that hit an error count as failures)
 

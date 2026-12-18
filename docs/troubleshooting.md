@@ -26,7 +26,7 @@ On macOS, where `pip` is often missing, use `pipx` (`brew install pipx && pipx e
 | `Rate-limited: free models allow few calls per minute` | Lower `concurrency`, add `request_interval`, retry later, or use a paid model |
 | `✗ Unknown model '…': not in the OpenRouter catalog` | A misspelled or retired ID: the message suggests the closest one; `evalblink models` lists them |
 | Every `exact_match` case fails although the answers look right | The model adds punctuation or a sentence (`Billing.`): tighten the prompt ("the label only, no punctuation") or use `contains` |
-| `⚠ judge error: …` | The judge's reply was cut or unreadable: raise `evaluation.judge_max_tokens` (verbose reasoning judges need 2k–6k) |
+| `⚠ judge error: …` | The judge's reply was cut or unreadable: raise `judge.max_tokens` (`evaluation.judge_max_tokens` in an older file) (verbose reasoning judges need 2k–6k) |
 | `CERTIFICATE_VERIFY_FAILED` on a gateway | Set the provider's `ca_bundle` to your company's CA, or `system` (`pip install "evalblink[truststore]"`) |
 | The gateway's host doesn't resolve, or the proxy refuses it | Connect the VPN; put the gateway's host in `NO_PROXY` |
 | `⚠ API error: … error (HTTP 401): … Check <KEY> and how it is sent …` on each case, or `… refused the credentials (HTTP 401)` before the run (a built-in server, or `check_models: true`) | Check the key's variable, `api_key_header` and `api_key_prefix` |
