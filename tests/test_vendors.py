@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import io
 from pathlib import Path
 
@@ -268,6 +269,62 @@ def test_no_catalog_leaves_the_cost_unknown(monkeypatch):
     )
     assert "catalog unavailable" in out.getvalue()
     assert estimate.estimate(config, {})["missing_pricing"] == ["openai:gpt-x"]
+
+
+def test_an_unpriced_vendor_model_costs_0_in_a_run(monkeypatch, client_factory):
+    # `--dry-run` calls its cost unknown; a run counts $0 (never None), as
+    # the warning says.
+    monkeypatch.setattr(openrouter, "fetch_models", lambda client: {})
+    console, out = _console()
+    config = main._with_catalog_prices(
+        _config("openai:gpt-x"), ["openai:gpt-x"], console
+    )
+    assert "a run counts it as $0" in out.getvalue()
+    result = openrouter_request(
+        client_factory([_reply()]),
+        "p",
+        "openai:gpt-x",
+        use_cache=False,
+        providers_config=config["providers"],
+    )
+    assert result["cost"] == 0
+
+
+def _live_module():
+    """tests/test_vendors_live.py, imported without running its live tests."""
+    path = Path(__file__).with_name("test_vendors_live.py")
+    spec = importlib.util.spec_from_file_location("_vendors_live", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _live_combo(passes, cost):
+    cases = [
+        {"id": f"c{i}", "match_score": float(ok), "latency_s": 0.5}
+        for i, ok in enumerate(passes)
+    ]
+    success = sum(passes)
+    return {
+        "test_cases": cases,
+        "success": success,
+        "score": success / len(cases) * 100,
+        "latency_p50_s": 0.5,
+        "total_cost": cost,
+    }
+
+
+def test_the_live_run_check_holds_its_own_bars():
+    check = _live_module().check_run
+    check(_live_combo([True, True, False], 0.001), "openai", "")
+    # 1 of 3 passing (a score of 33.3 %) is not enough.
+    with pytest.raises(AssertionError):
+        check(_live_combo([True, False, False], 0.001), "openai", "")
+    # Priced: the cost must be positive; unpriced (warned), $0.
+    with pytest.raises(AssertionError):
+        check(_live_combo([True, True, True], 0.0), "openai", "")
+    check(_live_combo([True, True, True], 0.0), "openai", "⚠  No price for openai:x")
+    check(_live_combo([True, True, True], 0.0), "ollama", "")
 
 
 def test_the_judge_warning_knows_the_vendors():
