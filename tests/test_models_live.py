@@ -26,6 +26,13 @@ pytestmark = pytest.mark.skipif(
 ROOT = Path(__file__).resolve().parent.parent
 # conftest blocks real HTTP for every test; this one is the deliberate exception.
 _REAL_SEND = httpx.Client.send
+# conftest also clears the proxy and CA settings: keep the machine's.
+_NETWORK = {
+    name: value
+    for name, value in os.environ.items()
+    if name.upper()
+    in {"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+}
 
 
 def _configs():
@@ -68,6 +75,8 @@ def _referenced_models():
 
 def test_every_referenced_model_exists(monkeypatch):
     monkeypatch.setattr(httpx.Client, "send", _REAL_SEND)
+    for name, value in _NETWORK.items():
+        monkeypatch.setenv(name, value)
     resp = httpx.get("https://openrouter.ai/api/v1/models", timeout=30)
     resp.raise_for_status()
     catalog = {m["id"] for m in resp.json()["data"]}
