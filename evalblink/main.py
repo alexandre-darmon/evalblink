@@ -442,6 +442,9 @@ def cmd_run(args):
             _auto_reco(
                 result["json"], config, advisor_limit, use_cache, console, config_path
             )
+    small = _small_sample_note(results)
+    if small:
+        print(f"\n{small}")
     if errors and errors == total:
         print("\nFAIL: no case could be scored — every call hit a pipeline error.")
         sys.exit(1)
@@ -481,6 +484,26 @@ def cmd_run(args):
         sys.exit(1)
     print(f"\nFAIL: {subject} is below quality_threshold ({threshold}).")
     sys.exit(1)
+
+
+# Below this many distinct test cases, `run` says only large differences show.
+SMALL_SAMPLE = 30
+
+
+def _small_sample_note(results) -> str | None:
+    """The advice `run` prints when it ran fewer than :data:`SMALL_SAMPLE`
+    distinct test cases (repeats count once), else ``None``."""
+    ids = {
+        str(tc.get("id")) for combo in results for tc in combo.get("test_cases") or []
+    }
+    if not ids or len(ids) >= SMALL_SAMPLE:
+        return None
+    n = len(ids)
+    shows = "only shows" if n == 1 else "only show"
+    return (
+        f"{n} case{'' if n == 1 else 's'} {shows} large differences."
+        " Aim for 50 or more before you decide."
+    )
 
 
 def _keep_awake(args, config) -> bool:
@@ -2284,10 +2307,17 @@ def cmd_init(args):
         console.print(
             f"✓ Created {os.path.abspath(path)}", style="green", soft_wrap=True
         )
-    n = len(starter.cases(checks))
+    examples = starter.cases(checks)
+    unclear = sum(c["tag"] == starter.AMBIGUOUS_TAG for c in examples)
     console.print(
-        f"  {n} example test cases: {n - 1} meant to pass, 1 meant to fail"
+        f"  {len(examples)} example test cases: {len(examples) - unclear - 1} clear,"
+        f" {unclear} ambiguous (tagged {starter.AMBIGUOUS_TAG}), 1 meant to fail"
         f" (tagged {starter.FAIL_TAG}).",
+        soft_wrap=True,
+    )
+    console.print(
+        "  2 prompts to compare: v1 (short) and v2 (v1 plus explicit definitions"
+        " and rules).",
         soft_wrap=True,
     )
     _next_steps(console, s, out_path, csv_path, up, listed)
@@ -2426,12 +2456,12 @@ def _next_steps(console, s, out_path, csv_path, up, listed):
     if csv_path:
         console.print(
             f"  {step}. Put your test cases in {csv_path}, one row per case; the"
-            f" prompt is in {out_path}, under `prompts:`.",
+            f" prompts are in {out_path}, under `prompts:`.",
             soft_wrap=True,
         )
     else:
         console.print(
-            f"  {step}. Make {out_path} yours: the prompt is under `prompts:`, the"
+            f"  {step}. Make {out_path} yours: the prompts are under `prompts:`, the"
             " examples under `test_cases:`.",
             soft_wrap=True,
         )
@@ -2946,8 +2976,10 @@ def build_parser():
         description="Ask a name, how the models are reached (OpenRouter, a local"
         " server, a company gateway), the models, the checks to show and whether"
         " to ask an advisor after each run; then write a commented benchmark that"
-        " validates and runs as-is, with four example test cases (three meant to"
-        " pass, one meant to fail), and print what is left to set up.",
+        " validates and runs as-is, with two prompts to compare (v1 short, v2 with"
+        " explicit definitions and rules) and eight example test cases (clear"
+        " ones, two ambiguous, one meant to fail), and print what is left to set"
+        " up.",
         epilog=EXAMPLES_INIT,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

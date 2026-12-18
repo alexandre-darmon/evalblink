@@ -8,6 +8,10 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 - **Community files.** Issue forms for bugs and feature requests (questions go to GitHub Discussions), a pull request template, a security policy with private vulnerability reporting (`SECURITY.md`), the Contributor Covenant code of conduct, and `CITATION.cff` so the project can be cited.
 - **`evalblink demo`.** Replays a run recorded with evalblink and shipped with it: the results table, the recommendations, the quality by tag and the label metrics, as `run` prints them. No API key, no network call, no file written, from any directory: `uvx evalblink demo` shows what evalblink reports in a few seconds. The bare `evalblink` help lists it first in its quickstart.
 
+### Changed
+- **`evalblink init` writes a benchmark that compares something.** It now holds two prompts, `v1` (short) and `v2` (the same plus explicit definitions and output rules for the checks picked), so the first run shows two rows per model, and eight test cases instead of four: clear ones, two tagged `ambiguous` (a comment says why each could be read two ways, and why its expected output is the most defensible) and one tagged `meant_to_fail`, as before. The `--csv` file holds the same cases.
+- **`evalblink run` says when a test set is small.** After a run of fewer than 30 distinct test cases, it prints `8 cases only show large differences. Aim for 50 or more before you decide.` (with its own count). The exit code is unchanged, and `--dry-run` doesn't print it.
+
 ## [0.3.0] — 2026-12-18
 
 A minor release: calling the vendors' own APIs (`openai:`, `anthropic:`, `google:`, `mistral:`) is new, and the GitHub Action now installs its own release.
