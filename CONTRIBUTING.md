@@ -10,10 +10,17 @@ ruff check . && ruff format .
 ```
 
 - **Tests stay offline.** `tests/conftest.py` fails any real HTTP request; use the `client_factory` fake or a fake `httpx.Client.post`. The one network test (`tests/test_models_live.py`) only runs with `EVALBLINK_NETWORK_TESTS=1`, weekly in CI.
-- **Docs are tested.** `tests/test_docs_drift.py` checks that every complete YAML config in README.md, docs/internal/PRD.md, docs/reference.md and docs/guides/ validates, that every file in `benchmarks/` and `examples/` validates, that every flag in the README's CLI reference exists, and that every config key and CLI option is documented. Update the docs with the code.
+- **Docs are tested.** `tests/test_docs_drift.py` checks that every complete YAML config in README.md, docs/*.md, docs/internal/PRD.md and docs/guides/ validates, that every file in `benchmarks/` and `examples/` validates, that every flag in the reference's Commands block exists, that every config key and CLI option is documented, that links between the docs resolve (files and heading anchors), and that the README keeps its sections, stays under 1000 words and shows `evalblink demo`'s real output. Update the docs with the code.
 - **Where docs go.** A user-visible change usually touches several places:
-  - `README.md`: the overview, the quickstart, the annotated config (every key), recipes and troubleshooting. Links are absolute (`https://github.com/alexandre-darmon/evalblink#…`) so they work on PyPI.
-  - `docs/reference.md`: the exhaustive reference: every key, every validation rule, every mode, output file and exit code.
+  - `README.md`: the short overview (at most 1000 words): the demo, how to read its output, getting started, why evalblink and when to use something else. Its links are absolute (`https://github.com/alexandre-darmon/evalblink/blob/main/…`) so they work on PyPI. Anything longer goes in a docs page.
+  - `docs/configuration.md`: the annotated config (every key), environment variables, test cases from a file, evaluation modes, thresholds, what a run prints.
+  - `docs/connections.md`: OpenRouter, vendor APIs, local models, company gateways.
+  - `docs/prompt-recommendations.md`: `advanced-reco` and prompt variants.
+  - `docs/recipes.md`: common settings, cost estimation, comparing runs, CI/CD.
+  - `docs/troubleshooting.md`: install problems and common errors with their fixes.
+  - `docs/reference.md`: the exhaustive reference: every key, every validation rule, every mode, output file, exit code and command.
+  - `docs/assets/`: the images, drawn by `make_visuals.py`; the text next to each image shows the same output.
+  - Links among the docs pages are relative (`connections.md#local-models`).
   - `docs/guides/`: the methodology guides (test set, testable prompt, reading results, iterating), indexed in `docs/guides/README.md`: how to use evalblink well, not what each key does.
   - `examples/`: one ready-to-run config per setup, indexed in `examples/README.md`; `benchmarks/`: one per evaluation mode.
   - `CHANGELOG.md` under "Unreleased", and `AGENTS.md` when a module's job or the config schema changes.
@@ -23,7 +30,7 @@ ruff check . && ruff format .
 
 ## Releasing
 
-1. Bump `__version__` in `evalblink/__init__.py`, date the CHANGELOG section, and move every version pin to the new one: `action.yml` (`package` default and usage comment), the `@vX.Y.Z` examples in README.md and `docs/reference.md` (`tests/test_workflows.py` checks the action's), and `CITATION.cff` (`version` and `date-released`, which `tests/test_community.py` checks against `__version__` and the CHANGELOG date). Add the unreleased features to the README in this pull request.
+1. Bump `__version__` in `evalblink/__init__.py`, date the CHANGELOG section, and move every version pin to the new one: `action.yml` (`package` default and usage comment), the `@vX.Y.Z` examples in `docs/recipes.md` and `docs/reference.md` (`tests/test_workflows.py` checks the action's), and `CITATION.cff` (`version` and `date-released`, which `tests/test_community.py` checks against `__version__` and the CHANGELOG date). Add the unreleased features to the README in this pull request.
 2. Merge to `main` with CI green.
 3. `git tag -a vX.Y.Z -m "evalblink X.Y.Z" && git push origin vX.Y.Z`. The publish workflow checks the tag against the version and that it is on `main`, then waits for approval of the `pypi` environment.
 4. After the upload, the workflow's `verify-pypi` job installs that version from PyPI in a clean environment and validates every file in `examples/` and `benchmarks/` with it.

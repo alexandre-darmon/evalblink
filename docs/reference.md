@@ -1,6 +1,6 @@
 # evalblink reference
 
-Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) leaves out: every config key, what `validate` checks, each evaluation mode in detail, local models, how latency and the statistics are computed, caching, results files and CI. The README is the place to start, and the [methodology guides](guides/README.md) say how to build a test set and iterate on a prompt.
+Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) leaves out: every config key, what `validate` checks, each evaluation mode in detail, local models, how latency and the statistics are computed, caching, results files, CI and every command. The README is the place to start. Shorter pages cover one topic each: [configuration](configuration.md), [connections](connections.md), [prompt recommendations](prompt-recommendations.md), [recipes](recipes.md) and [troubleshooting](troubleshooting.md). The [methodology guides](guides/README.md) say how to build a test set and iterate on a prompt.
 
 ## Contents
 
@@ -23,6 +23,8 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 - [CI/CD integration](#cicd-integration)
 - [Limitations](#limitations)
 - [CLI details](#cli-details)
+  - [Commands](#commands)
+  - [Keys, defaults and command options](#keys-defaults-and-command-options)
   - [Demo](#demo)
   - [Keeping the machine awake](#keeping-the-machine-awake)
   - [Run filters](#run-filters)
@@ -111,7 +113,7 @@ evalblink models --min-context 100k     # room for long inputs
 **The judge** (`evaluation.judge_model`, one per benchmark) scores every `llm_judge` case of every model and prompt:
 
 - **Another vendor than the candidates.** A judge tends to favour its own vendor's replies; `run` warns at start when the judge is a candidate or shares a candidate's vendor (`⚠️  Self-preference risk: judge '…' shares vendor 'openai' with candidate(s): …`).
-- **Capable enough for the criteria.** A judge weaker than the candidates can miss subtle mistakes; a small judge is fine for checks as simple as the Quickstart's.
+- **Capable enough for the criteria.** A judge weaker than the candidates can miss subtle mistakes; a small judge is fine for checks as simple as those of the [cost estimation example](recipes.md#cost-estimation).
 - **Free judges are rate-limited,** and some reason at length before their verdict: `nvidia/nemotron-3.5-lightning:free` takes 2,000–6,000 tokens, more than the default `evaluation.judge_max_tokens` of 4096 allows on its longest verdicts: give such a judge 6144 or more. The [LLM-as-judge](#llm-as-judge) examples use the more concise `nvidia/nemotron-3-ultra-550b-a55b:free`.
 - **Its cost is extra:** one judge call per `llm_judge` case, model, prompt and repeat. `--dry-run` shows it on a `Judge cost (llm_judge cases)` line unless it is $0.
 
@@ -683,7 +685,7 @@ A `weighted_match` score weighs three parts, each from 0 to 1: `use_case` (the F
 Before running a benchmark, estimate the cost without making any completion calls (only the public OpenRouter model catalog is fetched, cached for 24h; not at all when every model is local):
 
 ```bash
-evalblink run my_benchmark.yaml --dry-run    # the README Quickstart config
+evalblink run my_benchmark.yaml --dry-run    # the config in recipes.md, Cost estimation
 ```
 
 ```
@@ -1059,7 +1061,7 @@ The regression check compares pass rates point for point; `compare` also marks t
 
 ## Limitations
 
-What evalblink doesn't do today (some of it is on the [roadmap](https://github.com/alexandre-darmon/evalblink#roadmap)):
+What evalblink doesn't do today (some of it is planned: see the roadmap issue pinned in [Issues](https://github.com/alexandre-darmon/evalblink/issues)):
 
 - **One turn per prompt.** Each call sends an optional `system` message and one user message rendered from `template`: no multi-turn conversations and no few-shot message lists (put examples in the template text).
 - **Text only.** Messages are plain text: no images, audio or files in a prompt.
@@ -1070,6 +1072,68 @@ What evalblink doesn't do today (some of it is on the [roadmap](https://github.c
 - **It calls models, not your application.** A RAG pipeline or an agent can't be the thing under test.
 
 ## CLI details
+
+### Commands
+
+```bash
+# Replay a recorded run: no API key, no network call, no file written
+evalblink demo
+
+# Run a benchmark
+evalblink run benchmarks/classification.yaml
+evalblink run benchmarks/classification.yaml -v          # verbose: per-case detail
+evalblink run benchmarks/classification.yaml --no-cache  # bypass the response cache (candidate and judge calls)
+evalblink run benchmarks/classification.yaml --dry-run   # estimate cost, no completion calls, no API key needed
+evalblink run benchmarks/classification.yaml --no-keep-awake  # let the machine idle-sleep (kept awake by default)
+evalblink run my_benchmark.yaml -m openai/gpt-4o-mini -p v2   # one model, one prompt (repeatable)
+evalblink run my_benchmark.yaml --limit 10                    # only the first 10 test cases (all of them if fewer)
+evalblink run my_benchmark.yaml --tag edge_case --limit 5     # a slice of the test cases
+evalblink run my_benchmark.yaml -t edge_case -t billing -n 5  # short flags; cases with any of the tags, then the first 5
+python -m evalblink run …                                 # same CLI when `evalblink` isn't on PATH
+
+# Validate a config file (errors and warnings, no API calls)
+evalblink validate benchmarks/classification.yaml
+
+# Compare two runs (quality, cost and latency deltas; offline)
+evalblink compare                                        # the latest run vs the previous one with the same filters
+evalblink compare results/<run_a>.json results/<run_b>.json
+evalblink compare <run_a> <run_b> --detailed             # run IDs or unique prefixes; per-case transitions, label changes
+evalblink compare baseline.json --fail-on-regression 2   # CI: the latest run vs a kept baseline; exit 1 on a drop > 2 points
+
+# Regenerate a Markdown report from an existing JSON result
+evalblink report                                         # the latest run
+evalblink report results/<run>.json
+
+# Prompt recommendations from a run's failed cases (the config's advanced_reco block)
+evalblink advanced-reco                                  # the only YAML in benchmarks/, its latest run
+evalblink advanced-reco benchmarks/my.yaml --run <run>   # a run ID (prefix) or a results path
+evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b --no-cache   # another advisor, a fresh call
+evalblink advanced-reco benchmarks/my.yaml --variants 3 --prompt v1 --out benchmarks/my_v2.yaml --force   # 3 variants of v1 as a new benchmark
+
+# List past runs
+evalblink history
+
+# Browse available models from OpenRouter
+evalblink models
+evalblink models --provider anthropic
+evalblink models --free
+evalblink models --free --text     # text in, text-only out (drops audio/image generators)
+evalblink models --min-context 100k
+evalblink models --no-cache          # refetch instead of using the 24h catalog cache
+
+# Write a working starter benchmark: connection, models, checks, advisor (--yes for no questions)
+evalblink init
+evalblink init my-eval.yaml --yes
+evalblink init --csv                 # its test cases in a CSV next to it (my-benchmark.csv)
+evalblink init --yes --connection local --server ollama --models llama3.2 --checks contains,llm_judge --reco
+evalblink init --yes --connection gateway --models gpt-4o-mini --checks regex,json_schema --no-reco
+
+# Cache management
+evalblink cache stats
+evalblink cache clear --yes                              # without --yes it only prints the entry count
+```
+
+### Keys, defaults and command options
 
 **API key.** `OPENROUTER_API_KEY` comes from the environment or a `.env` file read from the directory you run `evalblink` in (or the nearest parent that has one), never from the installed package's directory. A variable already set in the environment wins over the same one in `.env`, for every variable it holds (`CUSTOM_API_KEY` too): `OPENROUTER_API_KEY=… evalblink run` overrides the file. `evalblink run` exits 1 with a clear message, before any API call, if it is unset, empty or whitespace-only — unless every model it calls is local (`ollama:…`), which needs none. A key with a non-ASCII character (a pasted `…` or curly quote) can't be sent in an HTTP header: every call fails with a clear `api_error` (and `models` / `--dry-run` / `init` say so in one line). Save `.env` as UTF-8 (a BOM is fine); a file in another encoding is ignored with a warning. `evalblink validate` and `evalblink run --dry-run` need no API key and make no completion calls (`--dry-run` only fetches the public model catalog).
 

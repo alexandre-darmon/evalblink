@@ -195,7 +195,7 @@ test_cases:
 
 ### Configuration reference
 
-The full reference, every key with its accepted values and every check `validate` runs, lives in [`docs/reference.md`](docs/reference.md#configuration-reference); the README shows [every key in one annotated file](README.md#configuration). The top-level keys:
+The full reference, every key with its accepted values and every check `validate` runs, lives in [`docs/reference.md`](../reference.md#configuration-reference); [`docs/configuration.md`](../configuration.md#every-key-in-one-annotated-file) shows every key in one annotated file. The top-level keys:
 
 | Key | Default | What it does |
 |---|---|---|
@@ -821,7 +821,7 @@ NO_PROXY=               # behind a corporate proxy: the internal gateway's host
 SSL_CERT_FILE=          # a CA bundle for every request (or ca_bundle per provider)
 ```
 
-Every variable and every file evalblink writes: [Environment variables and files](docs/reference.md#environment-variables-and-files).
+Every variable and every file evalblink writes: [Environment variables and files](../reference.md#environment-variables-and-files).
 
 ---
 
@@ -863,6 +863,11 @@ evalblink/
 ├── results/                 # git-ignored
 ├── .evalblink_cache/        # git-ignored
 ├── docs/reference.md        # full reference (the README is the overview)
+├── docs/configuration.md    # every key annotated, environment variables, evaluation modes, thresholds
+├── docs/connections.md      # OpenRouter, vendor APIs, local models, company gateways
+├── docs/prompt-recommendations.md  # advanced-reco and prompt variants
+├── docs/recipes.md          # common settings, cost estimation, comparing runs, CI/CD
+├── docs/troubleshooting.md  # common errors and their fixes
 ├── docs/guides/             # methodology guides: test set, testable prompt, reading results, iterating
 ├── action.yml               # the GitHub Action
 ├── pyproject.toml
@@ -900,16 +905,16 @@ Checked against promptfoo's documentation in November 2026.
 
 ---
 
-## 22. `[V1 — shipped]` Evaluation Methodology — [`docs/guides/`](docs/guides/README.md)
+## 22. `[V1 — shipped]` Evaluation Methodology — [`docs/guides/`](../guides/README.md)
 
 Four practitioner guides covering the full evaluation workflow, on one running example (labeling customer conversations). Their complete YAML configs are validated by `tests/test_docs_drift.py`.
 
 | Guide | What it covers |
 |---|---|
-| [`01_design_your_test_set.md`](docs/guides/01_design_your_test_set.md) | Real inputs, unambiguous expected outputs, scoring mode per case, test-set size from the precision needed (a table computed with evalblink's own intervals), 50/30/20 distribution, tag taxonomy, holdout split, contamination risk, stable ids |
-| [`02_write_a_testable_prompt.md`](docs/guides/02_write_a_testable_prompt.md) | Checkable output formats, variable isolation, noise-reducing settings, one change per version, judge criteria, common anti-patterns |
-| [`03_read_your_results.md`](docs/guides/03_read_your_results.md) | Pipeline errors first, scores with their intervals and ties within noise, aggregate vs subgroup scores, sorting failures (wrong answer, format, wrong expected output, ambiguous), parse errors |
-| [`04_refine_your_prompt.md`](docs/guides/04_refine_your_prompt.md) | The run → read → change → compare loop, `advanced-reco` as hypotheses, `compare --detailed`, deciding, when to expand the test set, locking it in CI |
+| [`01_design_your_test_set.md`](../guides/01_design_your_test_set.md) | Real inputs, unambiguous expected outputs, scoring mode per case, test-set size from the precision needed (a table computed with evalblink's own intervals), 50/30/20 distribution, tag taxonomy, holdout split, contamination risk, stable ids |
+| [`02_write_a_testable_prompt.md`](../guides/02_write_a_testable_prompt.md) | Checkable output formats, variable isolation, noise-reducing settings, one change per version, judge criteria, common anti-patterns |
+| [`03_read_your_results.md`](../guides/03_read_your_results.md) | Pipeline errors first, scores with their intervals and ties within noise, aggregate vs subgroup scores, sorting failures (wrong answer, format, wrong expected output, ambiguous), parse errors |
+| [`04_refine_your_prompt.md`](../guides/04_refine_your_prompt.md) | The run → read → change → compare loop, `advanced-reco` as hypotheses, `compare --detailed`, deciding, when to expand the test set, locking it in CI |
 
 ---
 
