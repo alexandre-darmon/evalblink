@@ -1,0 +1,31 @@
+# examples/test_cases_file.yaml: test cases kept in a spreadsheet, not in the YAML.
+#
+#   evalblink run examples/test_cases_file.yaml            # needs OPENROUTER_API_KEY
+#
+# In cases/tickets.csv, `id`, `evaluation`, `expected_output`, `criteria` and `tags`
+# (separated by ;) are test-case fields; every other column (`ticket`) is a template
+# variable. cases/tickets.jsonl holds the same cases, one JSON object per line: easier when a
+# program writes the file.
+# Reference: docs/reference.md#test-cases-from-a-csv-or-jsonl-file
+name: "Ticket triage (test cases from a file)"
+
+models:
+  - "openai/gpt-oss-20b"
+
+inference:
+  max_tokens: 1024
+
+evaluation:
+  judge_model: "google/gemini-2.5-flash-lite"   # one row of the file is an llm_judge case
+
+prompts:
+  - id: "v1"
+    template: |
+      Label this support ticket with one of: billing, bug, account, other.
+      Answer with the label only.
+
+      Ticket: {{ ticket }}
+
+test_cases:
+  file: cases/tickets.csv                 # .csv, .tsv or .jsonl, relative to this file
+  evaluation: exact_match                 # for the rows whose `evaluation` cell is empty

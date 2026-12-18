@@ -21,7 +21,7 @@ from .evaluator import TEXT_CHECKS, ScorerError, load_scorer, plain_text, schema
 from .openrouter import is_number as _is_number
 from .openrouter import json_problem
 from .runner import JINJA_ENV, render_template, request_params
-from .schemas import DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE
+from .schemas import DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE, setting
 
 KNOWN_EVAL_TYPES = {
     *TEXT_CHECKS,
@@ -33,6 +33,9 @@ KNOWN_EVAL_TYPES = {
 }
 # Hardcoded in ``evaluator.weighted_match`` — every one must be weighted.
 WEIGHTED_DIMENSIONS = ("use_case", "percent", "order")
+
+# Weights such as 0.33 / 0.33 / 0.33 are meant to sum to 1.
+WEIGHT_SUM_MARGIN = 0.02
 
 # httpx's default pool holds 100 connections; more workers would only queue
 # (and time out) on it.
@@ -101,8 +104,23 @@ KNOWN_KEYS = {
 }
 
 
+# How close an unknown key must be to a known one to count as a typo of it:
+# `max_token` and `judge_treshold` are, `top_k` (next to `top_p`) is not.
+TYPO_RATIO = 0.85
+
+
+def _is_typo(name: str, known: str) -> bool:
+    """Whether ``name`` is ``known`` misspelled, or written ``maxTokens``."""
+    a, b = (re.sub(r"[-_ ]", "", key).lower() for key in (name, known))
+    return difflib.SequenceMatcher(None, a, b).ratio() >= TYPO_RATIO
+
+
 def _unknown_keys(config: dict) -> tuple[list[str], list[str]]:
     """Errors for unknown top-level keys, warnings for unknown nested ones.
+
+    A misspelled ``inference`` or ``evaluation`` key is an error too: the
+    default used instead (100 output tokens) would be paid for on every call.
+    Not when the real key is set too (``max_tokens_2`` next to ``max_tokens``).
 
     Keys starting with ``_`` or ``x-`` are free for the user (YAML anchors,
     notes), as in docker-compose.
@@ -110,7 +128,7 @@ def _unknown_keys(config: dict) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
 
-    def check(mapping, section, where, out):
+    def check(mapping, section, where, out, typos=None):
         if not isinstance(mapping, dict):
             return
         known = KNOWN_KEYS[section]
@@ -118,14 +136,17 @@ def _unknown_keys(config: dict) -> tuple[list[str], list[str]]:
             name = str(key)
             if name in known or name.startswith(("_", "x-")):
                 continue
-            close = difflib.get_close_matches(name, known, n=1)
+            typo_of = [k for k in sorted(known) if _is_typo(name, k)]
+            close = difflib.get_close_matches(name, known, n=1) or typo_of
             hint = f" — did you mean '{close[0]}'?" if close else ""
-            out.append(f"{where}unknown key '{name}'{hint}")
+            misspelled = any(mapping.get(k) is None for k in typo_of)
+            dest = typos if typos is not None and misspelled else out
+            dest.append(f"{where}unknown key '{name}'{hint}")
 
     check(config, "", "", errors)
-    check(config.get("inference"), "inference", "inference: ", warnings)
+    check(config.get("inference"), "inference", "inference: ", warnings, errors)
     evaluation = config.get("evaluation")
-    check(evaluation, "evaluation", "evaluation: ", warnings)
+    check(evaluation, "evaluation", "evaluation: ", warnings, errors)
     if isinstance(evaluation, dict) and isinstance(evaluation.get("variables"), list):
         for i, var in enumerate(evaluation["variables"]):
             check(
@@ -750,6 +771,100 @@ def _check_interval(where: str, value, errors: list, warnings: list) -> None:
         )
 
 
+# The case fields only some modes read, and those modes. A Python scorer gets
+# the whole case, so nothing in it is unused.
+CASE_FIELD_MODES = {
+    "criteria": {"llm_judge", "python"},
+    "reference": {"llm_judge", "python"},
+    "scorer": {"python"},
+    "expected_output": KNOWN_EVAL_TYPES - {"llm_judge"},
+}
+# What to do with a field its mode doesn't read, when there is a likely intent.
+_UNREAD_HINTS = {
+    ("expected_output", "llm_judge"): "put the ideal answer in 'reference'",
+}
+
+
+def _is_set(value) -> bool:
+    return value is not None and value != "" and value != [] and value != {}
+
+
+def _unused_settings(config: dict) -> list[str]:
+    """Warnings for valid settings that nothing reads in this benchmark."""
+    cases = config.get("test_cases")
+    cases = [c for c in cases if isinstance(c, dict)] if isinstance(cases, list) else []
+    evaluation = config.get("evaluation")
+    evaluation = evaluation if isinstance(evaluation, dict) else {}
+    modes = [c.get("evaluation") for c in cases]
+    if not modes or not all(
+        isinstance(m, str) and m in KNOWN_EVAL_TYPES for m in modes
+    ):
+        return []  # a mode is missing or misspelled: reported on its own
+    warnings = []
+    for mode, keys in (
+        # judge_model alone is harmless: a file can keep it for later.
+        ("llm_judge", ("judge_threshold", "judge_max_tokens")),
+        ("weighted_match", ("quality_threshold", "variables")),
+    ):
+        unused = [key for key in keys if _is_set(evaluation.get(key))]
+        if mode in modes or not unused:
+            continue
+        hint = (
+            " (the CI gate is the top-level quality_threshold, from 0 to 100)"
+            if "quality_threshold" in unused
+            else ""
+        )
+        warnings.append(
+            f"evaluation: {', '.join(unused)} unused — no test case uses {mode}{hint}"
+        )
+    # One line per field and mode: a CSV can hold hundreds of such cases.
+    unread: dict[tuple[str, str], list[str]] = {}
+    for i, case in enumerate(cases):
+        mode = case["evaluation"]
+        for field, readers in CASE_FIELD_MODES.items():
+            if mode not in readers and _is_set(case.get(field)):
+                unread.setdefault((field, mode), []).append(repr(case.get("id", i)))
+    for (field, mode), ids in unread.items():
+        shown = ", ".join(ids[:3]) + (f" and {len(ids) - 3} more" if ids[3:] else "")
+        hint = _UNREAD_HINTS.get((field, mode))
+        warnings.append(
+            f"test_cases[{shown}]: {mode} doesn't read '{field}'"
+            + (f" — {hint}" if hint else "")
+        )
+    return warnings
+
+
+def _weight_warnings(by_name: dict) -> list[str]:
+    """Warnings for ``weighted_match`` weights that can't be meant."""
+    warnings = []
+    unknown = [str(name) for name in by_name if name not in WEIGHTED_DIMENSIONS]
+    if unknown:
+        warnings.append(
+            f"evaluation.variables: never scored: {', '.join(unknown)} —"
+            " weighted_match only scores use_case, percent and order"
+        )
+    for dim in ("use_case", "order"):
+        if by_name[dim].get("tolerance"):
+            warnings.append(
+                f"evaluation.variables '{dim}': tolerance has no effect —"
+                " only percent has one"
+            )
+    weights = {dim: by_name[dim]["weight"] for dim in WEIGHTED_DIMENSIONS}
+    negative = [dim for dim, weight in weights.items() if weight < 0]
+    if negative:
+        warnings.append(
+            f"evaluation.variables: the weight of {', '.join(negative)} is negative,"
+            " so a correct value lowers the score"
+        )
+    total = sum(float(weight) for weight in weights.values())  # may be inf
+    if abs(total - 1) > WEIGHT_SUM_MARGIN + 1e-9:
+        warnings.append(
+            f"evaluation.variables: the weights sum to {total:g}, not 1 — a perfect"
+            f" reply scores {total:g}, and evaluation.quality_threshold is from 0 to 1"
+        )
+    return warnings
+
+
 def _ends_anchored(pattern: str) -> bool:
     """Whether a regex, trailing whitespace aside, ends with an end anchor
     (``$``, ``\\Z``, ``\\z``), not an escaped ``\\$``."""
@@ -818,6 +933,12 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
             "quality_threshold (the CI gate) must be a number between 0 and 100"
             f" (got {threshold!r})"
         )
+    elif threshold is not None and 0 < threshold <= 1:
+        warnings.append(
+            f"quality_threshold (the CI gate) is a percentage: {threshold:g} means"
+            f" {threshold:g} %, so almost any run passes — write"
+            f" {threshold * 100:g} for {threshold * 100:g} %"
+        )
     concurrency = config.get("concurrency")
     if concurrency is not None and not (
         _is_number(concurrency)
@@ -855,7 +976,7 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
 
     # Inference
     inference = _mapping(config.get("inference"), "inference", errors)
-    max_tokens = inference.get("max_tokens", DEFAULT_MAX_TOKENS)
+    max_tokens = setting(inference, "max_tokens", DEFAULT_MAX_TOKENS)
     # An int: 100.0, 50.5, true, .inf and float-overflowing ints are rejected.
     if not (_is_number(max_tokens) and isinstance(max_tokens, int) and max_tokens > 0):
         errors.append(
@@ -863,7 +984,7 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
             f" (got {max_tokens!r})"
         )
         max_tokens = DEFAULT_MAX_TOKENS
-    temperature = inference.get("temperature", DEFAULT_TEMPERATURE)
+    temperature = setting(inference, "temperature", DEFAULT_TEMPERATURE)
     if not _is_number(temperature):
         errors.append(f"inference.temperature must be a number (got {temperature!r})")
     _check_inference(inference, errors)
@@ -1184,15 +1305,19 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
                     f" {', '.join(absent)} — use_case, percent and order all need"
                     " an entry with a weight"
                 )
+            bad_number = False
             for dim in WEIGHTED_DIMENSIONS:
                 v = by_name.get(dim)
                 if v is not None and not (
                     _is_number(v.get("weight")) and _is_number(v.get("tolerance", 0))
                 ):
+                    bad_number = True
                     errors.append(
                         f"evaluation.variables '{dim}': weight (and tolerance, if"
                         " set) must be numbers"
                     )
+            if not absent and not bad_number:
+                warnings += _weight_warnings(by_name)
 
     # CI gate on one combo instead of the best one
     gate = _mapping(config.get("gate"), "gate", errors)
@@ -1205,6 +1330,8 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
         warnings.append("gate has no effect without a top-level quality_threshold")
 
     _check_advanced_reco(config, prompt_ids, errors)
+
+    warnings += _unused_settings(config)
 
     # Heuristic warnings
     if has_llm_judge and max_tokens < 200:

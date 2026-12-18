@@ -1,0 +1,4 @@
+{"id": "double_charge", "ticket": "I was charged twice for my subscription this month.", "expected_output": "billing", "tags": ["billing", "easy"]}
+{"id": "locked_out", "ticket": "I can't log in since I changed my password, help.", "expected_output": "account", "tags": ["account", "medium"]}
+{"id": "export_crash", "ticket": "The app crashes every time I click Export.", "expected_output": "bug", "tags": ["bug", "easy"]}
+{"id": "freeze_and_silence", "ticket": "The app freezes on export, and nobody answered my last two emails.", "evaluation": "llm_judge", "criteria": "The reply is the label bug: the freeze is what needs fixing, the slow support is a side issue. Any other label, or more than the label, fails.", "tags": ["bug", "edge_case"]}

@@ -26,7 +26,7 @@ import math
 
 from . import providers, reco
 from .runner import render_template
-from .schemas import DEFAULT_JUDGE_MAX_TOKENS, DEFAULT_MAX_TOKENS
+from .schemas import DEFAULT_JUDGE_MAX_TOKENS, DEFAULT_MAX_TOKENS, setting
 
 
 def _est_tokens(text) -> int:
@@ -99,7 +99,7 @@ def estimate(config, models_meta) -> dict:
     no price; the totals leave such costs out rather than count them as $0.
     """
     inference = config.get("inference") or {}
-    max_tokens = inference.get("max_tokens", DEFAULT_MAX_TOKENS)
+    max_tokens = setting(inference, "max_tokens", DEFAULT_MAX_TOKENS)
     evaluation = config.get("evaluation") or {}
     judge_model = evaluation.get("judge_model")
     judge_max_tokens = evaluation.get("judge_max_tokens")
