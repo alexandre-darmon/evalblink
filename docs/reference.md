@@ -981,7 +981,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: eval
-        uses: alexandre-darmon/evalblink@v0.2.4
+        uses: alexandre-darmon/evalblink@v0.2.3
         with:
           config: benchmarks/my-benchmark.yaml
           openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
@@ -999,7 +999,7 @@ jobs:
 | `openrouter-api-key` | the job's `OPENROUTER_API_KEY` | Pass a secret; not needed with `--dry-run` |
 | `baseline` | — | A kept run record; adds `compare <baseline> --fail-on-regression <max-drop>`. Make it with the same `args` filters as the run, or the compare step fails |
 | `max-drop` | `2` | Pass-rate drop, in points, the baseline tolerates |
-| `package` | `evalblink` | What to `pip install`: `evalblink==0.2.4` to pin, `.` for a checkout |
+| `package` | `evalblink` | What to `pip install`: `evalblink==0.2.3` to pin, `.` for a checkout |
 | `python-version` | `3.12` | |
 
 Outputs: `json` and `markdown`, the paths of the run record and report (empty on a dry run).
@@ -1009,11 +1009,11 @@ Outputs: `json` and `markdown`, the paths of the run record and report (empty on
 ```yaml
     steps:
       - uses: actions/checkout@v4
-      - uses: alexandre-darmon/evalblink@v0.2.4   # estimate only
+      - uses: alexandre-darmon/evalblink@v0.2.3   # estimate only
         with:
           config: benchmarks/my-benchmark.yaml
           args: --dry-run
-      - uses: alexandre-darmon/evalblink@v0.2.4   # the live run
+      - uses: alexandre-darmon/evalblink@v0.2.3   # the live run
         with:
           config: benchmarks/my-benchmark.yaml
           openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
