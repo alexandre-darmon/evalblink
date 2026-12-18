@@ -39,7 +39,7 @@ body:
       multiple: true
       options:
         - OpenRouter
-        - Vendor API (openai, anthropic, google, mistral)
+        - Vendor API (openai, anthropic)
         - Local server (Ollama, LM Studio, llama.cpp, vLLM)
         - Gateway or other provider under providers
         - None (validate, compare, report, history)

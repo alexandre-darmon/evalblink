@@ -179,7 +179,7 @@ jobs:
   eval:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: alexandre-darmon/evalblink@v0.3.0   # installs evalblink 0.3.0, the same release
         with:
           config: benchmarks/my-benchmark.yaml

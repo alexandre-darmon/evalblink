@@ -664,16 +664,49 @@ def test_unknown_top_level_key_is_an_error_with_a_suggestion():
 
 def test_unknown_nested_keys_are_warnings_naming_their_place():
     config = _llm_judge_config()
-    config["inference"]["max_token"] = 50
-    config["evaluation"]["judge_modle"] = "x"
+    config["inference"]["top_k"] = 40  # a real parameter, not a misspelled top_p
+    config["evaluation"]["notes"] = "x"
     config["prompts"][0]["sytem"] = "s"
     config["test_cases"][0]["tag"] = ["a"]
     errors, warnings = validate(config)
     assert errors == []
-    assert "inference: unknown key 'max_token' — did you mean 'max_tokens'?" in warnings
-    assert any(w.startswith("evaluation: unknown key 'judge_modle'") for w in warnings)
+    assert any(w.startswith("inference: unknown key 'top_k'") for w in warnings)
+    assert "evaluation: unknown key 'notes'" in warnings
     assert "prompts['v1']: unknown key 'sytem' — did you mean 'system'?" in warnings
     assert "test_cases['tc_001']: unknown key 'tag' — did you mean 'tags'?" in warnings
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "meant"),
+    [
+        ("inference", "max_token", "max_tokens"),
+        ("inference", "maxTokens", "max_tokens"),
+        ("inference", "max-tokens", "max_tokens"),
+        ("inference", "maxToken", "max_tokens"),
+        ("inference", "MAXTOKENS", "max_tokens"),
+        ("inference", "temprature", "temperature"),
+        ("evaluation", "judge_modle", "judge_model"),
+        ("evaluation", "judge_treshold", "judge_threshold"),
+    ],
+)
+def test_a_misspelled_inference_or_evaluation_key_is_an_error(section, key, meant):
+    config = _llm_judge_config()
+    config[section][key] = 1
+    config[section].pop(meant, None)
+    errors, warnings = validate(config)
+    errors = [e for e in errors if "is not set" not in e]  # judge_model
+    assert errors == [f"{section}: unknown key '{key}' — did you mean '{meant}'?"]
+    assert not any("unknown key" in w for w in warnings)
+
+
+def test_a_spare_key_next_to_the_real_one_is_a_warning():
+    config = _llm_judge_config()
+    config["evaluation"]["judge_model_2"] = "a/b"
+    errors, warnings = validate(config)
+    assert errors == []
+    assert warnings == [
+        "evaluation: unknown key 'judge_model_2' — did you mean 'judge_model'?"
+    ]
 
 
 def test_user_keys_starting_with_underscore_or_x_dash_are_free():
@@ -902,3 +935,203 @@ def test_a_verbose_regex_ending_in_whitespace_is_not_warned_about(pattern, reply
 def test_unknown_provider_message_is_punctuated(model, message):
     errors, _ = validate(_exact_match_config(models=[model]))
     assert any(message in e for e in errors), errors
+
+
+# ── settings that are valid but can't be meant, or do nothing ─────────────────
+
+
+@pytest.mark.parametrize(
+    ("threshold", "percent"), [(0.8, "80"), (0.07, "7"), (1, "100")]
+)
+def test_a_gate_written_as_a_fraction_warns(threshold, percent):
+    errors, warnings = validate(_exact_match_config(quality_threshold=threshold))
+    assert errors == []
+    (warning,) = warnings
+    assert warning.startswith("quality_threshold (the CI gate) is a percentage")
+    assert warning.endswith(f"write {percent} for {percent} %")
+
+
+@pytest.mark.parametrize("threshold", [0, 1.5, 80, 100, None])
+def test_a_gate_in_percent_does_not_warn(threshold):
+    assert validate(_exact_match_config(quality_threshold=threshold)) == ([], [])
+
+
+def test_a_case_threshold_is_a_fraction_and_does_not_warn():
+    assert validate(_weighted_config()) == ([], [])
+
+
+def test_evaluation_settings_no_case_uses_warn():
+    config = _exact_match_config(
+        evaluation={"judge_model": "a/b", "judge_threshold": 70, "judge_max_tokens": 9}
+    )
+    assert validate(config) == (
+        [],
+        [
+            (
+                "evaluation: judge_threshold, judge_max_tokens unused — no test case"
+                " uses llm_judge"
+            )
+        ],
+    )
+
+
+def test_a_gate_put_under_evaluation_says_where_it_goes():
+    _, warnings = validate(_exact_match_config(evaluation={"quality_threshold": 80}))
+    assert warnings == [
+        (
+            "evaluation: quality_threshold unused — no test case uses weighted_match"
+            " (the CI gate is the top-level quality_threshold, from 0 to 100)"
+        )
+    ]
+
+
+def test_case_fields_the_mode_does_not_read_warn_once_per_field():
+    cases = [
+        {
+            "id": f"c{i}",
+            "evaluation": "exact_match",
+            "expected_output": "x",
+            "criteria": "polite",
+            "reference": "",
+        }
+        for i in range(5)
+    ]
+    errors, warnings = validate(_exact_match_config(test_cases=cases))
+    assert errors == []
+    assert warnings == [
+        "test_cases['c0', 'c1', 'c2' and 2 more]: exact_match doesn't read 'criteria'"
+    ]
+
+
+def test_an_expected_output_the_judge_never_sees_warns():
+    config = _llm_judge_config()
+    config["test_cases"][0]["expected_output"] = "The ideal summary"
+    _, warnings = validate(config)
+    assert warnings == [
+        (
+            "test_cases['tc_001']: llm_judge doesn't read 'expected_output' — put the"
+            " ideal answer in 'reference'"
+        )
+    ]
+
+
+@pytest.mark.parametrize("mode", ["llm_jugde", None, ["llm_judge"]])
+def test_a_case_without_a_valid_mode_gets_no_unused_warning(mode):
+    config = _llm_judge_config()
+    config["test_cases"][0]["evaluation"] = mode
+    config["test_cases"] += _exact_match_config()["test_cases"]
+    config["test_cases"][1]["id"] = "other"
+    errors, warnings = validate(config)
+    assert len(errors) == 1 and warnings == []
+
+
+@pytest.mark.parametrize("field", ["criteria", "reference", "scorer"])
+def test_a_field_exact_match_does_not_read_warns(field):
+    config = _exact_match_config()
+    config["test_cases"][0][field] = "x"
+    assert validate(config) == (
+        [],
+        [f"test_cases['tc_001']: exact_match doesn't read '{field}'"],
+    )
+
+
+def test_a_python_scorer_gets_the_whole_case(tmp_path):
+    (tmp_path / "s.py").write_text("def ok(response, case):\n    return True\n")
+    case = {
+        "id": "a",
+        "evaluation": "python",
+        "scorer": "s.py:ok",
+        "criteria": "x",
+        "reference": "y",
+        "expected_output": "z",
+    }
+    config = _exact_match_config(test_cases=[case], _base_dir=str(tmp_path))
+    assert validate(config) == ([], [])
+
+
+def test_weights_without_a_weighted_case_warn():
+    config = _exact_match_config(evaluation={"variables": [{"name": "percent"}]})
+    assert validate(config) == (
+        [],
+        ["evaluation: variables unused — no test case uses weighted_match"],
+    )
+
+
+def test_weights_that_cannot_be_meant_warn():
+    config = _weighted_config()
+    config["evaluation"]["variables"] = [
+        {"name": "use_case", "weight": 50, "tolerance": 0.1},
+        {"name": "percent", "weight": 25, "tolerance": 0.1},
+        {"name": "order", "weight": -25},
+        {"name": "sentiment", "weight": 1},
+    ]
+    errors, warnings = validate(config)
+    assert errors == []
+    text = "\n".join(warnings)
+    assert len(warnings) == 4
+    assert "never scored: sentiment" in text
+    assert "'use_case': tolerance has no effect" in text
+    assert "the weight of order is negative" in text
+    assert "the weights sum to 50, not 1" in text
+
+
+def _with_weights(*weights, tolerance=None):
+    config = _weighted_config()
+    names = ("use_case", "percent", "order")
+    config["evaluation"]["variables"] = [
+        {"name": n, "weight": w} for n, w in zip(names, weights, strict=True)
+    ]
+    if tolerance is not None:
+        for variable in config["evaluation"]["variables"]:
+            variable["tolerance"] = tolerance
+    return config
+
+
+@pytest.mark.parametrize(
+    "weights", [(0.33,) * 3, (0.34,) * 3, (0.33, 0.33, 0.32), (1, 0, 0)]
+)
+def test_rounded_weights_do_not_warn(weights):
+    assert validate(_with_weights(*weights)) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("weights", "total"), [((0.3,) * 3, "0.9"), ((10**308,) * 3, "inf")]
+)
+def test_weights_that_do_not_sum_to_one_warn(weights, total):
+    errors, (warning,) = validate(_with_weights(*weights))
+    assert errors == []
+    assert f"the weights sum to {total}, not 1" in warning
+
+
+def test_only_a_nonzero_tolerance_warns_and_only_off_percent():
+    assert validate(_with_weights(0.5, 0.25, 0.25, tolerance=0)) == ([], [])
+    _, warnings = validate(_with_weights(0.5, 0.25, 0.25, tolerance=0.1))
+    assert [w.split(":")[0] for w in warnings] == [
+        "evaluation.variables 'use_case'",
+        "evaluation.variables 'order'",
+    ]
+
+
+def test_an_empty_inference_value_means_the_default(monkeypatch):
+    from evalblink import estimate, reco, reporter, runner
+
+    config = _exact_match_config(inference={"temperature": None, "max_tokens": None})
+    assert validate(config) == ([], [])
+    absent = _exact_match_config(inference={})
+    assert estimate.estimate(config, {}) == estimate.estimate(absent, {})
+    advisor = reco.settings(config)
+    assert reco.estimate_tokens(config, advisor) == reco.estimate_tokens(
+        absent, advisor
+    )
+    record = reporter._build_data(config, [], "t")
+    assert (record["temperature"], record["max_tokens"]) == (0, 100)
+
+    sent = []
+
+    def request(client, prompt, model, temperature, max_tokens, *args, **kwargs):
+        sent.append((temperature, max_tokens))
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(runner, "openrouter_request", request)
+    runner.run(config, use_cache=False)
+    assert sent == [(0, 100)]

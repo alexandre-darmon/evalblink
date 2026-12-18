@@ -24,7 +24,7 @@ ruff check . && ruff format .
   - `docs/assets/`: the images, drawn by `make_visuals.py`; the text next to each image shows the same output.
   - Links among the docs pages are relative (`connections.md#local-models`).
   - `docs/guides/`: the methodology guides (test set, testable prompt, reading results, iterating), indexed in `docs/guides/README.md`: how to use evalblink well, not what each key does.
-  - `examples/`: one ready-to-run config per setup, indexed in `examples/README.md`; `benchmarks/`: one per evaluation mode.
+  - `examples/`: one ready-to-run config per setup or topic (every config key is in at least one), indexed in `examples/README.md`; `benchmarks/`: one per evaluation mode.
   - `CHANGELOG.md` under "Unreleased", and `AGENTS.md` when a module's job or the config schema changes.
 - **Architecture.** AGENTS.md (which `CLAUDE.md` imports) describes each module's job and the config schema the code actually reads. `openrouter.py` is the only module that calls the API.
 - **Changes.** One topic per pull request, with a test for each behaviour change and an entry under "Unreleased" in CHANGELOG.md.

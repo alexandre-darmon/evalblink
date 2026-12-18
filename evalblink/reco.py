@@ -21,7 +21,7 @@ import math
 import re
 
 from . import analysis, reporter
-from .schemas import DEFAULT_JUDGE_MAX_TOKENS
+from .schemas import DEFAULT_JUDGE_MAX_TOKENS, setting
 from .schemas import DEFAULT_MAX_TOKENS as DEFAULT_CANDIDATE_MAX_TOKENS
 
 DEFAULT_MAX_FAILURES = 30
@@ -410,7 +410,7 @@ def estimate_tokens(config, s) -> tuple[int, int]:
 
     inference = config.get("inference") or {}
     evaluation = config.get("evaluation") or {}
-    reply = min(inference.get("max_tokens", DEFAULT_CANDIDATE_MAX_TOKENS), clipped)
+    reply = min(setting(inference, "max_tokens", DEFAULT_CANDIDATE_MAX_TOKENS), clipped)
     judge = evaluation.get("judge_max_tokens") or DEFAULT_JUDGE_MAX_TOKENS
     prompts = [
         p for p in config["prompts"] if s["prompts"] is None or p["id"] in s["prompts"]
