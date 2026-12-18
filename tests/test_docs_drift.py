@@ -17,10 +17,12 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import httpx
 import pytest
 import yaml
 
-from evalblink import main, validator
+from evalblink import main, reco, validator
+from evalblink.openrouter import openrouter_request
 from evalblink.validator import validate
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -492,3 +494,66 @@ def test_one_pitch_everywhere():
         )
     for text in (pitch, main.__doc__):
         assert "via OpenRouter" not in text
+
+
+def _md_docs():
+    return [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
+
+
+def test_every_compare_sample_shows_its_noise_test():
+    # A row flagged within noise always names its test: `within noise
+    # (p = 0.250)` or `(unpaired test)` (reporter._comparison_note_and_style).
+    note = re.compile(r"within noise \((p [=<] [0-9.]+|unpaired test)\)")
+    for doc in _md_docs():
+        for line in doc.read_text(encoding="utf-8").splitlines():
+            if line.startswith("│") and "within noise" in line:
+                assert note.search(line), f"{doc.name}: {line}"
+    drawn = (ROOT / "docs" / "assets" / "make_visuals.py").read_text(encoding="utf-8")
+    cells = re.findall(r'\("(within noise[^"]*)"', drawn)
+    assert cells and all(note.fullmatch(cell) for cell in cells), cells
+    # The same sample in the recipes and the reference.
+    start = "DELTA: 2026-06-08_101500_customer-support-classification"
+
+    def sample(name):
+        text = (ROOT / "docs" / name).read_text(encoding="utf-8")
+        block = text[text.index(start) :]
+        return block[: block.index("Verdict:")].strip()
+
+    assert sample("recipes.md") == sample("reference.md")
+
+
+def test_the_troubleshooting_row_for_a_refused_key_quotes_the_real_error(
+    monkeypatch,
+):
+    # A gateway checks no model list by default: a wrong key shows on each
+    # case, worded by openrouter_request.
+    class Refusing:
+        def post(self, **kwargs):
+            request = httpx.Request("POST", kwargs["url"])
+            return httpx.Response(
+                401, json={"error": {"message": "bad"}}, request=request
+            )
+
+    monkeypatch.setenv("GATEWAY_API_KEY", "wrong")
+    block = {
+        "gw": {"base_url": "https://gw.example/v1", "api_key_env": "GATEWAY_API_KEY"}
+    }
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(
+            Refusing(), "p", "gw:m", use_cache=False, providers_config=block
+        )
+    row = next(
+        line
+        for line in (ROOT / "docs" / "troubleshooting.md").read_text().splitlines()
+        if "api_key_prefix" in line and "(HTTP 401)" in line
+    )
+    for phrase in ("error (HTTP 401)", "and how it is sent"):
+        assert phrase in str(exc.value) and phrase in row
+
+
+def test_the_sample_advisor_report_formats_its_call_like_reco():
+    line = reco.call_summary(
+        {"prompt_tokens": 1980, "completion_tokens": 1450, "cost": 0.000412}
+    )
+    text = (ROOT / "docs" / "prompt-recommendations.md").read_text(encoding="utf-8")
+    assert f"- **Advisor call:** {line}" in text

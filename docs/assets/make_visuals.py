@@ -489,7 +489,7 @@ def compare(fonts):
             ("Quality ∆", 9, False),  # U+2206: Geist has no Greek Δ
             ("Cost ∆", 10, False),
             ("p50 latency ∆", 13, False),
-            ("Notes", 12, False),
+            ("Notes", 24, False),
         ),
         (
             (
@@ -498,7 +498,7 @@ def compare(fonts):
                 ("+4.0% ↑", INK),
                 "+0.0002 ↑",
                 "-0.08 s ↓",
-                ("within noise", WARN),
+                ("within noise (p = 0.500)", WARN),
             ),
             (
                 "openai/gpt-4o-mini",
@@ -506,7 +506,7 @@ def compare(fonts):
                 ("+6.0% ↑", INK),
                 "stable",
                 "stable",
-                ("within noise", WARN),
+                ("within noise (p = 0.250)", WARN),
             ),
             ("anthropic/claude-sonnet-4.6", "v2", "stable", "stable", "-0.12 s ↓", ""),
         ),

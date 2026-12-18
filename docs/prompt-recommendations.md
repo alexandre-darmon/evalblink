@@ -73,7 +73,7 @@ The strategies come in this order: `fix` (minimal general edits for the failure 
 - **Advisor model:** openai/gpt-oss-20b
 - **Prompts:** v1
 - **Failed cases sent:** 5
-- **Advisor call:** 1980 prompt + 1450 completion tokens, $0.000412
+- **Advisor call:** 1,980 prompt + 1,450 completion tokens, $0.000412
 
 ## Pass rates
 
