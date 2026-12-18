@@ -11,9 +11,9 @@
 
 ## Checklist
 
-- [ ] A test for each behaviour change
+- [ ] A test for each behaviour change or fixed bug
 - [ ] An entry under "Unreleased" in `CHANGELOG.md`
-- [ ] `docs/reference.md` updated for a user-visible change (marked *unreleased*)
+- [ ] The docs pages (`docs/`, `docs/reference.md`, marked *unreleased*) are updated for a user-visible change
 - [ ] An example in `examples/` for a new config key
 - [ ] `AGENTS.md` updated if a module's job or the config schema changed
 - [ ] `README.md` untouched, unless this is a release pull request (see CONTRIBUTING.md)

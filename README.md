@@ -85,7 +85,7 @@ Try it on your data: evalblink init
 - **Within noise** lists the combos you can't tell apart from the best one. A paired test compares them case by case on the same test cases. Here the two models tie: add cases, or choose on cost or speed.
 - **Cost** is what each model × prompt cost, judge calls included. **p50 latency** is its median time per call. **Best value** and **Fastest** pick from them.
 - **Quality by tag** shows the best combo's pass rate per tag, so an average can't hide a weak category.
-- **Labels** appear when the expected outputs are labels: precision, recall and F1 per label, and what the model gave instead. **To fix first** says what to change in the prompt.
+- **Labels** appear when the expected outputs are labels: precision, recall and F1 per label, and what the model gave instead. **To fix first** says what to change in the prompt. Details: [labeling tasks](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#labeling-tasks-precision-recall-and-confusions).
 
 More: [Read your results](https://github.com/alexandre-darmon/evalblink/blob/main/docs/guides/03_read_your_results.md).
 
