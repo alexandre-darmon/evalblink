@@ -61,6 +61,21 @@ A 96 % average can hide 50 % on the cases that matter. The **Quality by tag** ta
 - **With `dev` / `holdout` tags**, a dev score well above the holdout one means the prompt fits the dev cases more than the task.
 - **For another combo than the best, or a single tag:** rerun a slice from the cache, `evalblink run bench.yaml -m <model> -p <prompt>` or `-t non_english`. The cache makes it free.
 
+### Labels: which ones the model mixes up
+
+For a labeling task (`exact_match` cases sharing a few labels), a **Labels** table gives each label's precision, recall and F1, and the wrong answer it most often got:
+
+```
+│ account   │    14 │       93% │    93% │  93% │ billing (1)              │
+│ billing   │    12 │       92% │   100% │  96% │ —                        │
+│ other     │     8 │      100% │    88% │  93% │ account (1)              │
+```
+
+- **Low recall** (the model misses the label) and **low precision** on another label (the model overuses it) usually point at the same pair: two definitions that overlap. Sharpen the boundary between them in the prompt, with one example on each side.
+- **Replies that are no label** (`Label: billing`, a sentence) are a format problem, not a judgement one: fix the output instructions first.
+- **Macro F1** weighs a rare label as much as a common one. A pass rate of 90 % with a macro F1 of 70 % means a small label is failing.
+- The Markdown report has each combo's full confusion matrix, and `compare --detailed` the labels that moved between two runs. As with tags, read the **Cases** column before the percentage.
+
 ## 4. Read the failed cases themselves
 
 Scores say how often; the failed cases say why. Open `results/<run>.md`: each combo has a table with every case's score, pass / fail and latency. For the replies themselves, rerun with `-v` (cached, so free and instant):

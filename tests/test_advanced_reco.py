@@ -137,7 +137,7 @@ def _exit_message(argv) -> str:
 def test_record_stores_prompts_variables_and_case_inputs(http, tmp_path):
     path = _run(http, tmp_path, _reply("yes"), _reply("no"), _reply("yes"))
     record = json.loads(path.read_text())
-    assert record["schema_version"] == 3
+    assert record["schema_version"] == 4
     assert record["prompts"] == [
         {"id": "v1", "template": "Q: {{ q }}", "system": "Answer yes or no."}
     ]

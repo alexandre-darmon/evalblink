@@ -42,6 +42,7 @@ New to prompt evaluation? Four short [methodology guides](https://github.com/ale
 | Cost | Per call, judge calls included; a dry-run estimate and a budget |
 | Latency | p50 / p95 per combo, and its change in `compare` |
 | Per-category breakdown | Tags, with automatic warnings |
+| Labeling tasks | Precision, recall and F1 per label, a confusion matrix, and their change in `compare --detailed` |
 | Run comparison | `compare`, per-case transitions with `--detailed`, a CI regression gate |
 | Prompt advice | `advanced-reco`: a model of your choice reads the failed cases and proposes general prompt edits and a revised template; `--variants N` writes N rewrites of a prompt (one much more concise) into a new benchmark, ready to run on the same test cases |
 | CI | Exit codes, a quality gate, a GitHub Action |
@@ -54,7 +55,7 @@ New to prompt evaluation? Four short [methodology guides](https://github.com/ale
 
 Define a benchmark in YAML. Run one command. Get a results matrix, a Markdown report, a JSON record, and a local cache so prompt iteration costs almost nothing.
 
-![Results of evalblink run: a progress line per case, a table of six model and prompt combinations with score and 95% interval, pass count, errors, tokens, cost and p50 latency, quality by tag, a recommendation with the combos within noise and the fastest one, and a PASS verdict.](https://raw.githubusercontent.com/alexandre-darmon/evalblink/main/docs/assets/run-output.svg)
+![Results of evalblink run: a progress line per case, a table of six model and prompt combinations with score and 95% interval, pass count, errors, tokens, cost and p50 latency, quality by tag, precision and recall per label, a recommendation with the combos within noise and the fastest one, and a PASS verdict.](https://raw.githubusercontent.com/alexandre-darmon/evalblink/main/docs/assets/run-output.svg)
 
 <details>
 <summary>Full output as text</summary>
@@ -88,6 +89,16 @@ Running 300 cases (3 models × 2 prompts × 50 test cases), 5 at a time
 │ easy        │    30 │    100% │      0 │    │
 │ medium      │    15 │    100% │      0 │    │
 └─────────────┴───────┴─────────┴────────┴────┘
+           LABELS — best combo (anthropic/claude-sonnet-4.6 / v2)
+┏━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━┳━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Label     ┃ Cases ┃ Precision ┃ Recall ┃   F1 ┃ Most often confused with ┃
+┡━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━╇━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ account   │    14 │       93% │    93% │  93% │ billing (1)              │
+│ billing   │    12 │       92% │   100% │  96% │ —                        │
+│ other     │     8 │      100% │    88% │  93% │ account (1)              │
+│ technical │    16 │      100% │   100% │ 100% │ —                        │
+└───────────┴───────┴───────────┴────────┴──────┴──────────────────────────┘
+Macro F1 96% · accuracy 96% over 50 case(s), 4 labels. Confusion matrix: the Markdown report.
 
 RECOMMENDATION
 Best quality : anthropic/claude-sonnet-4.6 / v2 (96.0%, 95% CI 87–99%)
@@ -112,6 +123,7 @@ A sample 50-case run (3 models × 2 prompts, `quality_threshold: 85`) in which t
 - **Score (95% CI)** is the pass rate over the cases that could be scored, and the range it would plausibly take on other cases like yours. A failed API call or judge reply is a *pipeline error*: counted under **Errors**, never as a wrong answer.
 - **Within noise** lists the combos that can't be told apart from the best one. Here, with 50 cases, five combos tie: pick on cost (**Best value**) or speed (**Fastest**), or add cases.
 - **Quality by tag** shows where the best combo breaks: a 96 % average can hide 50 % on non-English messages.
+- **Labels** appears for a labeling task (`exact_match` cases sharing a few expected labels): per label, how often the model is right when it gives that label (**Precision**), how many of its cases it labels right (**Recall**), their balance (**F1**), and the wrong answer it most often gave instead. Here one `account` message was labeled `billing`. The Markdown report adds the full confusion matrix for every combo.
 - The last line is the CI gate. Progress goes to stderr and results to stdout, so `evalblink run bench.yaml > results.txt` keeps only the results.
 
 ---
@@ -578,7 +590,7 @@ The estimate is a ceiling (every reply assumed to use `max_tokens`), from OpenRo
 
 ```bash
 evalblink compare                       # the latest run vs the previous one with the same filters
-evalblink compare <run_a> <run_b> --detailed   # which test cases changed
+evalblink compare <run_a> <run_b> --detailed   # which test cases (and labels) changed
 ```
 
 ![Output of evalblink compare: quality, cost and p50 latency changes per model and prompt between two runs; both quality gains are flagged within noise.](https://raw.githubusercontent.com/alexandre-darmon/evalblink/main/docs/assets/compare.svg)
@@ -807,7 +819,7 @@ evalblink validate benchmarks/classification.yaml
 # Compare two runs (quality, cost and latency deltas; offline)
 evalblink compare                                        # the latest run vs the previous one with the same filters
 evalblink compare results/<run_a>.json results/<run_b>.json
-evalblink compare <run_a> <run_b> --detailed             # run IDs or unique prefixes; per-case transitions
+evalblink compare <run_a> <run_b> --detailed             # run IDs or unique prefixes; per-case transitions, label changes
 evalblink compare baseline.json --fail-on-regression 2   # CI: the latest run vs a kept baseline; exit 1 on a drop > 2 points
 
 # Regenerate a Markdown report from an existing JSON result

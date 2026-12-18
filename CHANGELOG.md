@@ -4,6 +4,9 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+- **Precision, recall and a confusion matrix for labeling tasks.** When a benchmark's `exact_match` cases share a few expected labels (at least two labels, two test cases per label on average), the run adds per label its precision (when the model gives the label, how often it is right), recall (how many of its cases it gets), F1, the wrong answer it most often got, and the macro F1 over labels. The terminal shows them for the best combo after **Quality by tag**; the Markdown report adds a **Labels** section to each combo with its confusion matrix, whose last column counts the replies that are no label (a list of the confusions instead past 12 labels); the JSON gains each combo's `labels` (`schema_version` 4, additive). `compare --detailed` shows, per shared combo, the labels whose F1, precision or recall changed and each run's macro F1. `report` and `compare` compute them from the cases of older records. A question-answer benchmark whose expected answers all differ gets none.
+
 ## [0.2.4] — 2026-12-18
 
 ### Added

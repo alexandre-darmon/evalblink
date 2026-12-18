@@ -31,7 +31,9 @@ ERROR_LABELS = {
 # `latency_p50_s` / `latency_p95_s` / `latency_mean_s`, `repeats`, `flaky`.
 # v3 (additive): top-level `prompts`, `variables` and `test_cases` — the
 # templates and test-case inputs that ran, read by `advanced-reco`.
-SCHEMA_VERSION = 3
+# v4 (additive): per-combo `labels` — per-label precision / recall / F1 and the
+# confusion matrix of the combo's `exact_match` cases (`analysis.label_metrics`).
+SCHEMA_VERSION = 4
 
 # Applied when a config omits ``inference:`` or one of its keys. Shared by the
 # runner, reporter, estimator and validator so they can never disagree.
@@ -159,6 +161,36 @@ class TestCaseResult(TypedDict, total=False):
     sample: int  # repeat index, only with `repeats` > 1
 
 
+class LabelRow(TypedDict):
+    label: str
+    support: int  # cases expecting this label
+    predicted: int  # replies giving it
+    correct: int
+    precision: float | None  # 0-1; None when never predicted
+    recall: float | None  # 0-1; None when none of its cases was scored
+    f1: float | None  # 0-1; None when none of its cases was scored
+
+
+class Confusion(TypedDict):
+    expected: str
+    predicted: str | None  # None: the reply was no label
+    count: int
+
+
+class LabelMetrics(TypedDict):
+    """A labeling task's scores (``analysis.label_metrics``)."""
+
+    cases: int
+    labels: list[LabelRow]  # alphabetical
+    # matrix[i][j]: cases of labels[i] answered with labels[j]; last column:
+    # replies that were no label.
+    matrix: list[list[int]]
+    confusions: list[Confusion]  # most frequent first
+    other: int  # replies that were no label
+    accuracy: float  # 0-1
+    macro_f1: float  # 0-1, over the labels with an f1
+
+
 class RunResult(TypedDict, total=False):
     model: str
     prompt_id: str
@@ -174,6 +206,7 @@ class RunResult(TypedDict, total=False):
     latency_mean_s: float | None
     repeats: int
     flaky: list[str]  # test-case ids whose repeats disagree
+    labels: LabelMetrics | None  # v4; None unless a labeling task
     test_cases: list[TestCaseResult]
 
 

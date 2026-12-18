@@ -223,7 +223,8 @@ def run_output(fonts):
         fonts,
         "evalblink run: a progress line per case, a results table of six model and"
         " prompt combinations with score and 95% interval, cost and p50 latency,"
-        " quality by tag, a recommendation naming the combos within noise and the"
+        " quality by tag, precision and recall per label, a recommendation naming"
+        " the combos within noise and the"
         " fastest one, and a PASS verdict.",
     )
     y = header(c, "evalblink run bench.yaml") + 6
@@ -359,10 +360,32 @@ def run_output(fonts):
         width=half,
         note="best combo: anthropic/claude-sonnet-4.6 / v2",
     )
+    labels_bottom = table(
+        c,
+        y,
+        "Labels",
+        (
+            ("Label", 9, False),
+            ("Cases", 5, True),
+            ("Precision", 9, True),
+            ("Recall", 6, True),
+            ("F1", 4, True),
+            ("Confused with", 13, False),
+        ),
+        (
+            ("account", "14", "93%", "93%", "93%", "billing (1)"),
+            ("billing", "12", "92%", "100%", "96%", "—"),
+            ("other", "8", "100%", "88%", "93%", "account (1)"),
+            ("technical", "16", "100%", "100%", "100%", "—"),
+        ),
+        width=half,
+        x=MARGIN + half + 16,
+        note="macro F1 96% · accuracy 96% over 50 cases",
+    )
     y = recommendation(
         c,
         MARGIN,
-        tags_bottom + 16,
+        max(tags_bottom, labels_bottom) + 16,
         WIDTH - 2 * MARGIN,
         (
             ("Best quality", "anthropic/claude-sonnet-4.6 / v2 (96.0%, 95% CI 87–99%)"),

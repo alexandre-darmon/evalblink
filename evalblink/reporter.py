@@ -106,6 +106,112 @@ def _text(value) -> str:
     return "—" if value is None else str(value)
 
 
+# A confusion matrix wider than this many labels is listed, not drawn.
+_MATRIX_MAX_LABELS = 12
+_NOT_A_LABEL = "not a label"
+
+
+def _fmt_rate(value) -> str:
+    """A 0-1 rate as a whole percentage, ``—`` when undefined."""
+    return "—" if value is None else f"{value * 100:.0f}%"
+
+
+def _md_cell(text) -> str:
+    """Free text (a label) safe inside a Markdown table cell."""
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def _confused_with(metrics, label) -> str:
+    """The wrong answer most often given for ``label``: ``refund (3)``."""
+    for c in metrics["confusions"]:
+        if c["expected"] == label:
+            return f"{c['predicted'] or _NOT_A_LABEL} ({c['count']})"
+    return "—"
+
+
+def _labels_line(metrics) -> str:
+    """``Macro F1 78% · accuracy 85% over 40 cases · 2 replies were no label``."""
+    other = metrics["other"]
+    tail = (
+        f" · {other} repl{'y was' if other == 1 else 'ies were'} no label"
+        if other
+        else ""
+    )
+    return (
+        f"Macro F1 {_fmt_rate(metrics['macro_f1'])} · accuracy"
+        f" {_fmt_rate(metrics['accuracy'])} over {metrics['cases']} case(s),"
+        f" {len(metrics['labels'])} labels{tail}"
+    )
+
+
+def _label_markdown(metrics) -> list:
+    """A combo's ``### Labels`` section: per-label scores, then the matrix."""
+    lines = [
+        "",
+        "### Labels",
+        "",
+        _labels_line(metrics) + ".",
+        "",
+        "| Label | Cases | Predicted | Precision | Recall | F1 | Most often confused with |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in metrics["labels"]:
+        lines.append(
+            f"| {_md_cell(row['label'])} | {row['support']} | {row['predicted']} |"
+            f" {_fmt_rate(row['precision'])} | {_fmt_rate(row['recall'])} |"
+            f" {_fmt_rate(row['f1'])} |"
+            f" {_md_cell(_confused_with(metrics, row['label']))} |"
+        )
+    names = [row["label"] for row in metrics["labels"]]
+    if len(names) > _MATRIX_MAX_LABELS:
+        if metrics["confusions"]:
+            lines += ["", "Confusions (expected → reply):", ""]
+            lines += [
+                f"- {_md_cell(c['expected'])} → {_md_cell(c['predicted'] or _NOT_A_LABEL)}: {c['count']}"
+                for c in metrics["confusions"]
+            ]
+        return lines
+    columns = names + ([_NOT_A_LABEL] if metrics["other"] else [])
+    lines += [
+        "",
+        "Confusion matrix (rows: expected label, columns: the reply):",
+        "",
+        "| Expected | " + " | ".join(_md_cell(c) for c in columns) + " |",
+        "| --- |" + " --- |" * len(columns),
+    ]
+    for name, row in zip(names, metrics["matrix"]):
+        cells = row[: len(columns)]
+        lines.append(
+            f"| {_md_cell(name)} | " + " | ".join(str(n) for n in cells) + " |"
+        )
+    return lines
+
+
+def _print_labels(metrics, top, console: Console) -> None:
+    """The best combo's per-label scores, for a labeling task."""
+    table = Table(title=f"LABELS — best combo ({_combo_label(top)})")
+    table.add_column("Label", overflow="fold")
+    for header in ("Cases", "Precision", "Recall", "F1"):
+        table.add_column(header, justify="right", overflow="fold")
+    table.add_column("Most often confused with", overflow="fold")
+    for row in metrics["labels"]:
+        weak = row["f1"] is not None and row["f1"] * 100 < analysis.WARN_THRESHOLD
+        table.add_row(
+            row["label"],
+            str(row["support"]),
+            _fmt_rate(row["precision"]),
+            _fmt_rate(row["recall"]),
+            _fmt_rate(row["f1"]),
+            _confused_with(metrics, row["label"]),
+            style="yellow" if weak else None,
+        )
+    console.print(table)
+    console.print(
+        _labels_line(metrics) + ". Confusion matrix: the Markdown report.",
+        style="dim",
+    )
+
+
 def _modes(results) -> set:
     """The evaluation modes the run's cases used."""
     return {
@@ -292,6 +398,9 @@ def _write_markdown(data) -> str:
                 f" {fmt_usd(tc['total_cost'])} |"
                 f" {_fmt_seconds(latency if isinstance(latency, (int, float)) else None)} |"
             )
+        metrics = analysis.label_metrics(run)
+        if metrics:
+            lines += _label_markdown(metrics)
 
     summary = data.get("insights")
     if summary and not summary["best_quality"]:
@@ -481,6 +590,8 @@ def _print_insights(summary, console: Console) -> None:
         )
     if summary["tag_breakdown"]:  # no tags: no empty table
         console.print(tags)
+    if summary.get("labels"):
+        _print_labels(summary["labels"], top, console)
 
     console.print("\nRECOMMENDATION", style="bold")
     console.print(
@@ -912,6 +1023,55 @@ def _render_case_combo(combo, console: Console) -> None:
     console.print(f"{unchanged} unchanged", style="dim")
 
 
+def _fmt_rate_change(a, b) -> str:
+    return f"{_fmt_rate(a)} → {_fmt_rate(b)}"
+
+
+def _fmt_rate_delta(delta) -> str:
+    """An F1 change in points: ``+12 ↑``, ``0``, ``—``."""
+    if delta is None:
+        return "—"
+    points = round(delta * 100)
+    if not points:
+        return "0"
+    return f"{points:+d} {'↑' if points > 0 else '↓'}"
+
+
+def _render_label_combo(combo, console: Console) -> None:
+    """One shared combo's per-label changes, for a labeling task."""
+    labels = combo.get("labels")
+    if not labels:
+        return
+    label = f"{combo['model']} / {combo['prompt_id']}"
+    macro = f"macro F1 {_fmt_rate_change(labels['macro_f1_a'], labels['macro_f1_b'])}"
+    changed = [r for r in labels["rows"] if r["changed"]]
+    if not changed:
+        console.print(f"{label}: no label changes ({macro})", style="dim")
+        return
+    table = Table(title=f"LABEL CHANGES — {label}")
+    table.add_column("Label", overflow="fold")
+    table.add_column("F1 A → B", justify="right", overflow="fold")
+    table.add_column("F1 Δ", justify="right", overflow="fold")
+    table.add_column("Precision A → B", justify="right", overflow="fold")
+    table.add_column("Recall A → B", justify="right", overflow="fold")
+    for row in changed:
+        delta = row["f1_delta"]
+        style = None
+        if delta is not None and round(delta * 100):
+            style = "green" if delta > 0 else "red"
+        table.add_row(
+            row["label"],
+            _fmt_rate_change(row["f1_a"], row["f1_b"]),
+            _fmt_rate_delta(delta),
+            _fmt_rate_change(row["precision_a"], row["precision_b"]),
+            _fmt_rate_change(row["recall_a"], row["recall_b"]),
+            style=style,
+        )
+    console.print(table)
+    unchanged = len(labels["rows"]) - len(changed)
+    console.print(f"{macro} · {unchanged} label(s) unchanged", style="dim")
+
+
 def render_detailed(detailed_result, console: Console | None = None) -> None:
     """Print the combo table, per-combo case changes, and the global summary."""
     console = console or make_console()
@@ -924,6 +1084,7 @@ def render_detailed(detailed_result, console: Console | None = None) -> None:
     for combo in detailed_result["case_combos"]:
         console.print()
         _render_case_combo(combo, console)
+        _render_label_combo(combo, console)
 
     summary = detailed_result["summary"]
     console.print("\nGLOBAL SUMMARY", style="bold")

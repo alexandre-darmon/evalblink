@@ -522,6 +522,8 @@ def run(config, verbose=False, use_cache=True):
                     **analysis.latency_stats(test_case_results),
                     "repeats": repeats,
                     "flaky": analysis.flaky_cases(combo),
+                    # Per-label precision / recall and confusions (exact_match labels).
+                    "labels": analysis.label_metrics(combo),
                     "test_cases": test_case_results,
                 }
             )

@@ -19,6 +19,7 @@ from .analysis import (
     case_label,
     combo_score,
     fail_safe_score,
+    label_metrics,
     latency_p50,
     within_noise,
 )
@@ -27,6 +28,8 @@ from .openrouter import is_number
 # Score deltas smaller than this (in percentage points) read as "stable" — keeps
 # floating-point noise from showing as spurious ↑/↓.
 _SCORE_EPS = 0.05
+# A label's F1 / precision / recall change smaller than this (0-1) is no change.
+_RATE_EPS = 0.0005
 
 
 class RecordError(ValueError):
@@ -521,11 +524,64 @@ def case_diff(combo_a, combo_b) -> dict:
     return {"rows": rows, "rollup": rollup}
 
 
+def _moved(a, b) -> bool:
+    if a is None or b is None:
+        return (a is None) != (b is None)
+    return abs(b - a) >= _RATE_EPS
+
+
+def label_diff(combo_a, combo_b) -> dict | None:
+    """Per-label F1 / precision / recall in both runs of one combo, for a
+    labeling task (:func:`analysis.label_metrics`); ``None`` when neither run
+    reads as one.
+
+    ``rows`` holds every label of either run (alphabetical, as in the
+    metrics; a label only one run expected has ``None`` on the other side),
+    each ``{label, f1_a, f1_b, f1_delta, precision_a, precision_b, recall_a,
+    recall_b, changed}``; ``macro_f1_a`` / ``macro_f1_b`` are each run's
+    macro F1 (``None`` when that run isn't a labeling task).
+    """
+    metrics_a, metrics_b = label_metrics(combo_a), label_metrics(combo_b)
+    if metrics_a is None and metrics_b is None:
+        return None
+
+    def by_key(metrics):
+        rows = metrics["labels"] if metrics else []
+        return {row["label"].strip().lower(): row for row in rows}
+
+    rows_a, rows_b = by_key(metrics_a), by_key(metrics_b)
+    names = {
+        **{k: r["label"] for k, r in rows_a.items()},
+        **{k: r["label"] for k, r in rows_b.items()},
+    }
+    rows = []
+    for key in sorted(names, key=lambda k: (names[k].casefold(), names[k])):
+        a, b = rows_a.get(key) or {}, rows_b.get(key) or {}
+        row = {"label": names[key]}
+        for field in ("f1", "precision", "recall"):
+            row[f"{field}_a"], row[f"{field}_b"] = a.get(field), b.get(field)
+        row["f1_delta"] = (
+            row["f1_b"] - row["f1_a"]
+            if row["f1_a"] is not None and row["f1_b"] is not None
+            else None
+        )
+        row["changed"] = not (a and b) or any(
+            _moved(row[f"{f}_a"], row[f"{f}_b"]) for f in ("f1", "precision", "recall")
+        )
+        rows.append(row)
+    return {
+        "rows": rows,
+        "macro_f1_a": metrics_a["macro_f1"] if metrics_a else None,
+        "macro_f1_b": metrics_b["macro_f1"] if metrics_b else None,
+    }
+
+
 def detailed_diff(record_a, record_b) -> dict:
     """Combo diff plus a per-case breakdown and a global summary.
 
     Extends :func:`diff` with ``case_combos`` (one entry per *shared* combo,
-    carrying its :func:`case_diff`) and ``summary`` — change totals + verdict,
+    carrying its :func:`case_diff` and, as ``labels``, its :func:`label_diff`)
+    and ``summary`` — change totals + verdict,
     the cases that regressed across the most combos, and net change per tag.
     """
     result = diff(record_a, record_b)
@@ -542,7 +598,14 @@ def detailed_diff(record_a, record_b) -> dict:
             continue
         key = (row["model"], row["prompt_id"])
         cd = case_diff(index_a[key], index_b[key])
-        case_combos.append({"model": key[0], "prompt_id": key[1], **cd})
+        case_combos.append(
+            {
+                "model": key[0],
+                "prompt_id": key[1],
+                **cd,
+                "labels": label_diff(index_a[key], index_b[key]),
+            }
+        )
         for k in totals:
             totals[k] += cd["rollup"][k]
         for case_row in cd["rows"]:
