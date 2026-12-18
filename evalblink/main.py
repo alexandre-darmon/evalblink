@@ -2889,8 +2889,10 @@ def build_parser():
         description="Ask a name, how the models are reached (OpenRouter, a local"
         " server, a company gateway), the models, the checks to show and whether"
         " to ask an advisor after each run; then write a commented benchmark that"
-        " validates and runs as-is, with four example test cases (three meant to"
-        " pass, one meant to fail), and print what is left to set up.",
+        " validates and runs as-is, with two prompts to compare (v1 short, v2 with"
+        " explicit definitions and rules) and eight example test cases (clear"
+        " ones, two ambiguous, one meant to fail), and print what is left to set"
+        " up.",
         epilog=EXAMPLES_INIT,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

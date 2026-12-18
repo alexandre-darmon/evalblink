@@ -307,6 +307,26 @@ def test_v2_adds_each_rule_once_in_check_order():
     assert max(len(line) for line in system.split("\n")) <= 74
 
 
+def test_v2_rules_about_replies_in_sentences_say_so():
+    # v2 runs on every case, a label, number or JSON task included: a rule that
+    # adds text to a reply is scoped to replies in sentences, and the order
+    # number rule defers to the format the task asks for (rx_order_number).
+    rules = starter.v2_rules(list(starter.CHECKS))
+    adds = [r for r in rules if "30-day window, in digits" in r or "return it" in r]
+    assert adds and all(r.startswith("When you answer in sentences") for r in adds)
+    assert any("in the format the task asks for" in r for r in rules)
+    assert not any("number only" in r for r in rules)
+
+
+def test_the_init_help_describes_the_starter(capsys):
+    with pytest.raises(SystemExit):
+        main.build_parser().parse_args(["init", "-h"])
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "two prompts to compare" in help_text
+    assert "eight example test cases" in help_text
+    assert "four example" not in help_text
+
+
 @pytest.mark.parametrize("connection", list(starter.CONNECTIONS))
 def test_every_connection_and_set_of_checks_validates_clean(connection, tmp_path):
     models = {

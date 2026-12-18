@@ -266,8 +266,14 @@ CHECKS = {
             ),
         ],
         (
-            "Whenever returns or refunds come up, give the 30-day window, in digits.",
-            "When an item is not what the customer expected, say they can return it.",
+            (
+                "When you answer in sentences and returns or refunds come up, give the"
+                " 30-day window, in digits."
+            ),
+            (
+                "When you answer in sentences and an item is not what the customer"
+                " expected, say they can return it."
+            ),
         ),
     ),
     "not_contains": Check(
@@ -405,8 +411,14 @@ CHECKS = {
             ),
         ],
         (
-            "Write order numbers exactly as the customer did, leading zeros included.",
-            "When asked for a number only, write the digits alone, with no unit.",
+            (
+                "Keep an order number's digits exactly as the customer wrote them,"
+                " leading zeros included, in the format the task asks for."
+            ),
+            (
+                "When asked for a number of days only, write the digits alone, with no"
+                " unit."
+            ),
         ),
     ),
     "json_match": Check(
@@ -632,7 +644,10 @@ CHECKS = {
         ],
         (
             "Apply the 30-day return window as written: promise no exception.",
-            "When a message is unclear, ask one short question instead of guessing.",
+            (
+                "When you answer in sentences and the message is unclear, ask one short"
+                " question instead of guessing."
+            ),
             (
                 "Never invent a fact you were not given, such as a price or a date:"
                 " say you will check."
