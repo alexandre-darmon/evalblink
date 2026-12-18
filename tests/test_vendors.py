@@ -109,6 +109,104 @@ def test_a_refused_temperature_is_dropped_and_said_once(client_factory, capsys):
     assert other.calls[0]["json"]["temperature"] == 0
 
 
+ANTHROPIC_JSON_REFUSAL = {
+    "type": "error",
+    "error": {
+        "type": "invalid_request_error",
+        "message": "response_format.type: Input should be 'json_schema'",
+    },
+}
+JSON_MODE = {"response_format": {"type": "json_object"}}
+
+
+@pytest.mark.parametrize("kind", ["json_object", "text"])
+def test_a_refused_format_hint_is_dropped_and_said_once(client_factory, capsys, kind):
+    params = {"response_format": {"type": kind}}
+    refusal = httpx.Response(400, json=ANTHROPIC_JSON_REFUSAL)
+    client = client_factory([refusal, _reply("{}"), _reply("{}")])
+    for prompt in ("p", "q"):
+        result = openrouter_request(
+            client, prompt, "anthropic:m", use_cache=False, params=params
+        )
+        assert result["response"] == "{}"
+    sent = ["response_format" in c["json"] for c in client.calls]
+    assert sent == [True, False, False]
+    # The temperature and the rest of the request are kept.
+    assert client.calls[1]["json"]["temperature"] == 0
+    err = capsys.readouterr().err
+    assert err.count(f"anthropic:m doesn't accept response_format {kind}") == 1
+
+
+def test_a_refused_json_mode_leaves_a_schema_alone(client_factory):
+    # Remembered for json_object only: a schema is still sent, and its own
+    # refusal is the user's to see.
+    refusal = httpx.Response(400, json=ANTHROPIC_JSON_REFUSAL)
+    client = client_factory([refusal, _reply("{}")])
+    openrouter_request(client, "p", "anthropic:m", use_cache=False, params=JSON_MODE)
+    schema = {
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "x", "schema": {"type": "object"}},
+        }
+    }
+    bad_schema = httpx.Response(
+        400, json={"error": {"message": "response_format: invalid schema"}}
+    )
+    other = client_factory([bad_schema])
+    with pytest.raises(RuntimeError, match="invalid schema"):
+        openrouter_request(other, "p", "anthropic:m", use_cache=False, params=schema)
+    assert other.calls[0]["json"]["response_format"]["type"] == "json_schema"
+
+
+def test_a_gateway_names_the_refused_json_mode_by_param(client_factory):
+    refusal = _refusal("Unsupported value", "response_format.type")
+    client = client_factory([refusal, _reply("{}")])
+    openrouter_request(
+        client, "p", "gw:m", use_cache=False, providers_config=GW, params=JSON_MODE
+    )
+    assert "response_format" not in client.calls[1]["json"]
+
+
+OPENAI_JSON_WORD = {
+    "error": {
+        "message": "'messages' must contain the word 'json' in some form, to use"
+        " 'response_format' of type 'json_object'.",
+        "type": "invalid_request_error",
+        "param": "messages",
+        "code": None,
+    }
+}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        OPENAI_JSON_WORD,
+        # The same message, passed on by a gateway without its `param`.
+        {"error": {"message": OPENAI_JSON_WORD["error"]["message"]}},
+    ],
+)
+def test_a_prompt_without_the_word_json_is_the_users_error(
+    client_factory, capsys, body
+):
+    # OpenAI takes JSON mode, but only when the prompt says "json": the
+    # server's message says how to fix the prompt, and JSON mode stays on.
+    client = client_factory([httpx.Response(400, json=body)])
+    with pytest.raises(RuntimeError, match="must contain the word 'json'"):
+        openrouter_request(client, "p", "openai:m", use_cache=False, params=JSON_MODE)
+    assert len(client.calls) == 1 and openrouter._refused_by == {}
+    assert "accept" not in capsys.readouterr().err
+
+
+def test_json_mode_is_kept_when_the_error_is_elsewhere(client_factory):
+    client = client_factory([_refusal("model m not found")])
+    with pytest.raises(RuntimeError, match="not found"):
+        openrouter_request(
+            client, "p", "anthropic:m", use_cache=False, params=JSON_MODE
+        )
+    assert len(client.calls) == 1 and openrouter._refused_by == {}
+
+
 def test_the_param_field_is_enough(client_factory):
     client = client_factory([_refusal("Unsupported value", "temperature"), _reply()])
     openrouter_request(client, "p", "openai:m", use_cache=False)

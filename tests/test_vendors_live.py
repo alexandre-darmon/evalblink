@@ -1,7 +1,8 @@
 """Live checks of each vendor's API on its own: OpenRouter, OpenAI and
 Anthropic, each with its own key, and Ollama. tests/test_live.py runs the whole
 command on whichever key is set; this module checks every vendor's request
-path (renamed fields, refused temperature, JSON, judge, wrong key).
+path (renamed fields, refused temperature, JSON, judge, wrong key). The
+JSON check calls `JSON_MODELS`' model where it names one (OpenRouter).
 
 Skipped unless ``EVALBLINK_VENDOR_TESTS=1``. Ollama runs too when
 ``EVALBLINK_LIVE_MODEL_OLLAMA`` names a pulled model (``ollama:qwen2.5:3b``). A vendor whose key is unset is
@@ -167,19 +168,33 @@ def test_a_nonzero_temperature(client, vendor, capsys):
         assert openrouter._refused_by  # remembered, so said only once
 
 
-def test_inference_params_and_json(client, vendor):
-    # seed is `random_seed` at Mistral; response_format is ignored by some.
+# JSON mode on OpenRouter: gpt-oss-20b (`starter.PAID_MODEL`) sometimes leaks
+# its reasoning channel into the JSON under some of OpenRouter's providers
+# (`{"analysis to=repo_browser.open_file code":""}`), a fault of theirs this
+# test isn't about. gpt-4o-mini has no reasoning channel, and the docs'
+# example configs use it, so the weekly models check covers its id.
+JSON_MODELS = {"openrouter": "openai/gpt-4o-mini"}
+
+
+def test_inference_params_and_json(client, vendor, capsys):
+    # Anthropic refuses `json_object` (it takes `json_schema` only): the
+    # request is repeated without it, with one warning.
     params = runner.request_params(
         {"seed": 7, "top_p": 1, "response_format": "json_object"}
     )
-    result = _ask(
+    override = os.environ.get(f"EVALBLINK_LIVE_MODEL_{vendor.upper()}")
+    model = override or JSON_MODELS.get(vendor) or _model(vendor)
+    result = openrouter_request_live(
         client,
-        vendor,
         'Return the JSON object {"word": "pong"} and nothing else.',
+        model,
+        max_tokens=BUDGET,
         params=params,
     )
     data = evaluator._extract_json(result["response"])
     assert data == {"word": "pong"}, result["response"]
+    if vendor == "anthropic":
+        assert "doesn't accept response_format json_object" in capsys.readouterr().err
 
 
 def test_a_judge_on_the_vendor(client, vendor):
