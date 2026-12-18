@@ -480,13 +480,12 @@ def test_one_pitch_everywhere():
     pitch = re.search(r'^description = "(.+)"$', pyproject, re.MULTILINE)[1]
     assert main.__doc__.strip() == pitch
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    # The first prose line, after the banner and the badges.
-    first_paragraph = next(
+    first_prose = next(
         line
         for line in readme.splitlines()
-        if line.strip() and not line.startswith(("![", "[!["))
+        if line.strip() and not line.startswith(("#", "![", "[!["))
     )
-    assert first_paragraph == pitch
+    assert first_prose == pitch
     action = ROOT / "action.yml"
     if action.is_file():  # not in the sdist
         assert (
