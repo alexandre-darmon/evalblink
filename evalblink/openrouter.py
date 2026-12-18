@@ -804,7 +804,7 @@ def _content_text(content):
 # the value None for a field refused whatever it holds (`max_tokens`).
 _refused_by: dict = {}
 # Refusals remembered with the value refused (another value is still sent).
-_BY_VALUE = ("temperature", "response_format")
+_BY_VALUE = ("temperature", "top_p", "response_format")
 # `response_format` values that only hint at the reply's form: dropped when
 # refused, since the prompt asks for the form too. A schema never is.
 FORMAT_HINTS = ({"type": "json_object"}, {"type": "text"})
@@ -850,8 +850,8 @@ def _refused_field(
     endpoint: Endpoint, status, error, full, body: dict, text: str = ""
 ) -> str | None:
     """The field of ``body`` a vendor or gateway says its model doesn't take:
-    ``temperature`` (recent Claude models and OpenAI's reasoning models accept
-    only their default), ``max_tokens`` (OpenAI's reasoning models want
+    ``temperature`` or ``top_p`` (recent Claude models and OpenAI's reasoning
+    models accept only their default), ``max_tokens`` (OpenAI's reasoning models want
     ``max_completion_tokens``) or a ``json_object`` / ``text``
     ``response_format`` (Anthropic takes only ``json_schema``). ``text`` is the raw body, read when it isn't a
     JSON object (``full`` is None). OpenRouter adapts the request itself."""
@@ -865,6 +865,11 @@ def _refused_field(
         or ("max_tokens" in named and _UNSUPPORTED.search(said))
     ):
         return "max_tokens"
+    # `top_p` first: "`temperature` and `top_p` cannot both be specified"
+    # (Anthropic) keeps the run's temperature, 0 by default for repeatable
+    # replies. "`top_p` is deprecated for this model" (recent Claude models).
+    if is_number(body.get("top_p")) and ("top_p" in said.lower() or "top_p" in named):
+        return "top_p"
     # A value outside 0–1 may just be out of range: the user's error to see.
     sent = body.get("temperature")
     in_range = is_number(sent) and 0 <= sent <= 1
@@ -908,9 +913,9 @@ def _remember_refusal(endpoint: Endpoint, refused: str, model, value) -> None:
         if entry in known:
             return
         _refused_by[_served(endpoint)] = (*known, entry)
-    if refused == "temperature":
+    if refused in ("temperature", "top_p"):
         print(
-            f"⚠  {model} doesn't accept temperature {value:g}: it runs at its"
+            f"⚠  {model} doesn't accept {refused} {value:g}: it runs at its"
             " own default, so its replies may vary from one run to the next",
             file=sys.stderr,
             flush=True,
