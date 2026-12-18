@@ -746,7 +746,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: alexandre-darmon/evalblink@v0.2.3
+      - uses: alexandre-darmon/evalblink@v0.2.4
         with:
           config: benchmarks/my-benchmark.yaml
           openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
