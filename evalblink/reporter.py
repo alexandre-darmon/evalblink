@@ -241,8 +241,9 @@ def _label_markdown(entry) -> list:
     return lines
 
 
-def _print_labels(entry, top, console: Console) -> None:
-    """The best combo's per-label scores for one field, then what to fix."""
+def _print_labels(entry, top, console: Console, report: bool = True) -> None:
+    """The best combo's per-label scores for one field, then what to fix.
+    ``report``: a Markdown report was written, so point to its full detail."""
     table = Table(title=f"{_label_title(entry)} — best combo ({_combo_label(top)})")
     table.add_column("Label", overflow="fold")
     for header in ("Cases", "Precision", "Recall", "F1"):
@@ -260,11 +261,13 @@ def _print_labels(entry, top, console: Console) -> None:
             style="yellow" if weak else None,
         )
     console.print(table)
-    where = (
-        " Confusion matrix: the Markdown report."
-        if entry["kind"] == "single"
-        else " Every confusion: the Markdown report."
-    )
+    where = ""
+    if report:
+        where = (
+            " Confusion matrix: the Markdown report."
+            if entry["kind"] == "single"
+            else " Every confusion: the Markdown report."
+        )
     console.print(_labels_line(entry) + "." + where, style="dim")
     if entry["findings"]:
         console.print("TO FIX FIRST", style="bold")
@@ -618,7 +621,7 @@ def _print_table(data, console: Console) -> None:
     console.print(_results_table(data, console.width))
 
 
-def _print_insights(summary, console: Console) -> None:
+def _print_insights(summary, console: Console, report: bool = True) -> None:
     top = summary["best_quality"]
     value = summary["best_value"]
     if top is None:  # every case a pipeline error: nothing to rank
@@ -652,7 +655,7 @@ def _print_insights(summary, console: Console) -> None:
     if summary["tag_breakdown"]:  # no tags: no empty table
         console.print(tags)
     for entry in summary.get("labels") or []:
-        _print_labels(entry, top, console)
+        _print_labels(entry, top, console, report)
 
     console.print("\nRECOMMENDATION", style="bold")
     console.print(
@@ -720,34 +723,27 @@ def write(config, results, timestamp) -> dict:
         data["run_id"], n = f"{base}-{n}", n + 1
     json_path = _write_json(data)
     md_path = _write_markdown(data)
-    console = make_console()
-    _print_table(data, console)
-    if summary:
-        _print_insights(summary, console)
+    _print_run(data, make_console())
     print(f"Results saved to {json_path}")
     print(f"Markdown report saved to {md_path}")
     passed = True if summary is None else summary["passed"]
     return {"json": json_path, "markdown": md_path, "passed": passed}
 
 
-def write_from_record(record: dict) -> str:
-    """Regenerate the Markdown report from a persisted JSON record.
-
-    ``record`` comes from ``compare.load_record`` (shape already checked). The
-    insights are recomputed from ``results`` rather than trusted from the file,
+def _replayed(record: dict) -> dict:
+    """A persisted record as ``report`` and ``demo`` show it: its ``run_id``
+    reduced to a basename (or derived, for records that predate the field) and
+    its insights recomputed from ``results`` rather than trusted from the file,
     so old records get current semantics (e.g. the run-total error count), with
     the run's own CI gate: the stored ``insights.quality_threshold`` and
-    ``insights.gate`` (a record from before gates has neither: no gate). The
-    filename is the record's ``run_id`` (basename only), or a derived fallback for
-    records that predate the field.
-    """
+    ``insights.gate`` (a record from before gates has neither: no gate)."""
     run_id = record.get("run_id")
     if not isinstance(run_id, str) or not os.path.basename(run_id):
         run_id = f"{record['timestamp']}_{_slugify(record['benchmark'])}"
     stored = record.get("insights")
     stored = stored if isinstance(stored, dict) else {}
     threshold = stored.get("quality_threshold")
-    record = {
+    return {
         **record,
         "run_id": os.path.basename(run_id),
         "insights": analysis.summarize(
@@ -756,11 +752,35 @@ def write_from_record(record: dict) -> str:
             _stored_gate(stored.get("gate")),
         ),
     }
+
+
+def _print_run(data, console: Console, report: bool = True) -> None:
+    """The terminal end of a run: the results table, then the insights.
+    ``report``: a Markdown report was written (``demo`` writes none)."""
+    _print_table(data, console)
+    if data.get("insights"):
+        _print_insights(data["insights"], console, report)
+
+
+def show_record(record: dict, console: Console | None = None) -> dict:
+    """Print a persisted record's table and insights, as ``run`` printed them,
+    without writing any file (``demo``). Returns the record as shown."""
+    data = _replayed(record)
+    _print_run(data, console or make_console(), report=False)
+    return data
+
+
+def write_from_record(record: dict) -> str:
+    """Regenerate the Markdown report from a persisted JSON record.
+
+    ``record`` comes from ``compare.load_record`` (shape already checked); see
+    ``_replayed`` for what is recomputed. The filename is the record's
+    ``run_id`` (basename only), or a derived fallback for records that predate
+    the field.
+    """
+    record = _replayed(record)
     md_path = _write_markdown(record)
-    console = make_console()
-    _print_table(record, console)
-    if record.get("insights"):
-        _print_insights(record["insights"], console)
+    _print_run(record, make_console())
     print(f"Markdown report saved to {md_path}")
     return md_path
 

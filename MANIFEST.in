@@ -6,3 +6,5 @@ recursive-include benchmarks *.yaml *.csv *.tsv *.jsonl *.py
 recursive-include examples *.yaml *.md
 include docs/*.md
 recursive-include docs/guides *.md
+# The recorded run `evalblink demo` replays (also package data).
+include evalblink/data/*.json

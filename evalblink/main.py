@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import datetime
 import difflib
+import importlib.resources
+import json
 import math
 import os
 import re
@@ -435,14 +437,7 @@ def cmd_run(args):
 
         # Pipeline errors (api_error / judge errors) are excluded from scores;
         # say so loudly, and fail outright when nothing at all could be scored.
-        errors = sum(r["errors"] for r in results)
-        total = sum(r["total"] for r in results)
-        if errors:
-            console.print(
-                f"\n⚠  {errors} of {total} case(s) hit a pipeline error"
-                f" ({_error_kinds(results)}) and are excluded from scores.",
-                style="bold red",
-            )
+        errors, total = _warn_pipeline_errors(results, console)
         if advisor:  # never changes the exit code below
             _auto_reco(
                 result["json"], config, advisor_limit, use_cache, console, config_path
@@ -494,6 +489,28 @@ def _keep_awake(args, config) -> bool:
     if getattr(args, "no_keep_awake", False):
         return False
     return config.get("keep_awake") is not False
+
+
+def _warn_pipeline_errors(results, console) -> tuple[int, int]:
+    """Say loudly how many cases hit a pipeline error (excluded from scores);
+    return that count and the run's total."""
+    errors = sum(_combo_errors(r) for r in results)
+    total = sum(r["total"] for r in results)
+    if errors:
+        console.print(
+            f"\n⚠  {errors} of {total} case(s) hit a pipeline error"
+            f" ({_error_kinds(results)}) and are excluded from scores.",
+            style="bold red",
+        )
+    return errors, total
+
+
+def _combo_errors(combo) -> int:
+    """The combo's pipeline-error count: its ``errors``, or, in a record from
+    before that field, its cases with no score."""
+    if combo.get("errors") is not None:
+        return combo["errors"]
+    return sum(tc.get("match_score") is None for tc in combo.get("test_cases") or [])
 
 
 def _error_kinds(results) -> str:
@@ -763,6 +780,56 @@ def cmd_report(args):
         reporter.write_from_record(record)
     except (OSError, ValueError) as exc:  # read-only .md, NUL / too-long run_id
         sys.exit(f"Could not write the report: {exc}")
+    sys.exit(0)
+
+
+# The recorded run `demo` replays, shipped as package data (evalblink/data/).
+DEMO_RECORD = "demo_run.json"
+
+_MONTHS = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+]
+
+
+def _long_date(timestamp) -> str:
+    """``2026-12-18_072551`` → ``18 December 2026`` (the timestamp as is when
+    it doesn't start with a date)."""
+    try:
+        day = datetime.date.fromisoformat(str(timestamp)[:10])
+    except ValueError:
+        return str(timestamp)
+    return f"{day.day} {_MONTHS[day.month - 1]} {day.year}"
+
+
+def cmd_demo(args):
+    """Replay the recorded run shipped with evalblink: the end of what `run`
+    prints, with no API key, no network call and no file written."""
+    resource = importlib.resources.files("evalblink") / "data" / DEMO_RECORD
+    try:
+        record = compare.checked_record(
+            json.loads(resource.read_text(encoding="utf-8")), DEMO_RECORD
+        )
+    except (OSError, ValueError, RecursionError) as exc:  # RecordError included
+        sys.exit(f"The demo run can't be read: {exc}. Reinstall evalblink.")
+    print(
+        f"Replaying a recorded run from {_long_date(record['timestamp'])}."
+        " No API call is made."
+    )
+    console = reporter.make_console()
+    shown = reporter.show_record(record, console)
+    _warn_pipeline_errors(shown["results"], console)
+    print("\nTry it on your data: evalblink init")
     sys.exit(0)
 
 
@@ -2616,6 +2683,7 @@ EXAMPLES
 
 _ROOT_EPILOG = """\
 QUICKSTART
+  evalblink demo              see what a run reports, from a recorded run (no API key)
   evalblink init              write a starter benchmark (a few questions, Enter = defaults)
                               --csv: with its test cases in a CSV file next to it
   evalblink run --dry-run     estimate its cost (no API key needed)
@@ -2640,6 +2708,25 @@ def build_parser():
     parser.add_argument("--version", action="version", version=__version__)
     # Not required: a bare `evalblink` prints the help and the quickstart.
     subparsers = parser.add_subparsers(dest="command")
+
+    # --- demo ---
+    demo_p = subparsers.add_parser(
+        "demo",
+        help="replay a recorded run: what `run` reports, with no API key",
+        description=(
+            "Replay a run recorded with evalblink and shipped with it: the results"
+            " table (score with its 95% interval, cost, latency), the"
+            " recommendations, the quality by tag and the label metrics, as"
+            " `evalblink run` prints them. No API key, no network call, no file"
+            " written."
+        ),
+        epilog="""EXAMPLES
+  evalblink demo
+  uvx evalblink demo                     # without installing evalblink
+""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    demo_p.set_defaults(func=cmd_demo)
 
     # --- run ---
     run_p = subparsers.add_parser(
