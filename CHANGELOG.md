@@ -4,15 +4,21 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-18
+
+A minor release: calling OpenAI's and Anthropic's own APIs (`openai:`, `anthropic:`) is new, the GitHub Action now installs its own release, and a misspelled `inference` or `evaluation` key now stops a benchmark until it is fixed (see **Changed**).
+
 ### Added
 - **Vendor APIs without OpenRouter.** `openai:` and `anthropic:` models call the vendor directly with its own key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`), as candidates, judge or advisor, next to any other model. Their API differences are handled (a refused `temperature` is dropped with a warning, `max_completion_tokens` for OpenAI), and their cost comes from OpenRouter's public price list unless `providers.<name>.pricing` is set. A `providers:` entry of that name with its own `base_url` stays your own server, as before. Example: `examples/vendors.yaml`.
 - **Gateway models that refuse `temperature` or `max_tokens`.** When a gateway passes on a model's refusal (recent Claude models, OpenAI's reasoning models), the call is repeated without the temperature, with one warning, or with `max_completion_tokens`, instead of failing every case. The refusal is read wherever the server puts it (`param`, FastAPI's `loc`, `details`, plain text), doesn't use up a retry, and applies to the refused temperature only: a judge refused 0 leaves its model's 0.7 as a candidate.
 - **End-to-end and live tests.** CI runs the real command against a fake server, from the checkout and from the built wheel; a weekly job, also required before a PyPI release, runs it on real models.
-
 - **An example for each configuration.** New files in `examples/`: free models, test cases from a spreadsheet, JSON output and request parameters, the LLM judge, a CI gate, a gateway's own authentication, and prompt variants. `examples/README.md` lists them by setup, scoring mode and setting.
 - `SECURITY.md`, issue forms and a pull request template.
 
 ### Changed
+- **The GitHub Action installs its own release.** `uses: alexandre-darmon/evalblink@v0.3.0` now runs evalblink 0.3.0 (`package` defaults to `evalblink==0.3.0`) instead of whatever is latest on PyPI, so a workflow pinned to a tag keeps the same behaviour. `package: evalblink` takes the latest again.
+- **One description everywhere.** PyPI, `evalblink --help`, the Action and the README open with the same sentence: "Benchmark LLM prompts and models on your own data: quality, cost and latency, and whether the difference is real." OpenRouter is one way to reach models, not the only one; the PyPI keywords add `llm-evaluation`, `evals`, `prompt-engineering`, `openai`, `anthropic`, `ollama` and `python`.
+- **Release check from PyPI.** After each upload, the publish workflow installs the new version from PyPI in a clean environment and validates every shipped config with it.
 - **A shorter README.** It goes from about 870 to 200 lines. The annotated config and the command list are now in `docs/reference.md`, with the recipes and the troubleshooting table in `docs/recipes.md` and `docs/troubleshooting.md`.
 - **`run --limit N` above the number of test cases** says that it runs them all, and no longer records the limit as a filter, so `compare` pairs that run with the full ones, runs that 0.2.3 and older recorded with such a limit included. A run recorded with a limit equal to the number of cases can't be told from one that was cut: refresh a baseline made that way.
 - **An unknown cost reads `unknown`, not $0.** A model whose provider has `pricing` but no price for it (a vendor model missing from OpenRouter's catalog too) shows `unknown`, or the known part and `+ ?`, in the results, the Markdown report and `history`, and is never picked as **Best value** nor preferred on cost for **Best quality**.
@@ -184,7 +190,8 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 First release: `run`, `validate`, `compare` (`--detailed`), `report`, `history`, `models`, `init` and `cache`, with exact-match, weighted-match and LLM-as-judge scoring through OpenRouter.
 
-[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.0...v0.2.1

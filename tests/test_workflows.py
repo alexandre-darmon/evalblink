@@ -134,3 +134,24 @@ def test_each_action_has_one_version_across_workflows():
                 if ref:
                     versions.setdefault(action, set()).add(ref)
     assert {a: v for a, v in versions.items() if len(v) > 1} == {}
+
+
+def test_the_action_installs_its_own_release():
+    """``uses: …/evalblink@vX.Y.Z`` must run evalblink X.Y.Z, not the latest."""
+    from evalblink import __version__
+
+    action = yaml.safe_load(
+        (WORKFLOWS.parent.parent / "action.yml").read_text(encoding="utf-8")
+    )
+    assert action["inputs"]["package"]["default"] == f"evalblink=={__version__}"
+    usage = (WORKFLOWS.parent.parent / "action.yml").read_text(encoding="utf-8")
+    assert f"alexandre-darmon/evalblink@v{__version__}" in usage
+
+
+def test_a_release_is_checked_from_pypi_after_the_upload():
+    job = _load("publish.yml")["jobs"]["verify-pypi"]
+    assert _needs(job) == {"publish-pypi"}
+    script = "\n".join(step.get("run", "") for step in job["steps"])
+    assert "evalblink==$version" in script
+    assert "examples/*.yaml benchmarks/*.yaml" in script
+    assert 'evalblink" validate' in script

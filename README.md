@@ -7,7 +7,9 @@
 [![CI](https://github.com/alexandre-darmon/evalblink/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/alexandre-darmon/evalblink/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/alexandre-darmon/evalblink/blob/main/LICENSE)
 
-**Which model and which prompt work best on your own data, and for how much?** Describe your test cases in a YAML file, run one command, and compare quality, cost and latency, with the confidence interval that tells you whether a difference is real.
+Benchmark LLM prompts and models on your own data: quality, cost and latency, and whether the difference is real.
+
+Describe your test cases in a YAML file, run one command, and see which model and which prompt work best on your data, for how much and how fast, each score with its 95 % confidence interval.
 
 ```bash
 pipx install evalblink          # or: uv tool install evalblink / pip install evalblink
@@ -134,7 +136,7 @@ The prefix says where a model runs. All of them work in one run, as candidates o
 | [Your machine](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#local-and-self-hosted-models) | `ollama:llama3.2`, or `lmstudio:`, `llamacpp:`, `vllm:` | the server running, no key |
 | [Your gateway](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#company-llm-gateways), or any OpenAI-compatible server | `custom:mistral-large` | a `providers:` entry |
 
-`openai:` and `anthropic:` need a version above 0.2.3. A gateway is declared once, and the YAML never holds a secret:
+`openai:` and `anthropic:` need evalblink 0.3.0 or later. A gateway is declared once, and the YAML never holds a secret:
 
 ```yaml
 providers:
@@ -170,7 +172,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: alexandre-darmon/evalblink@v0.2.3
+      - uses: alexandre-darmon/evalblink@v0.3.0   # installs evalblink 0.3.0, the same release
         with:
           config: benchmarks/my-benchmark.yaml
           openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
