@@ -130,6 +130,8 @@ def test_each_action_has_one_version_across_workflows():
                 if ref:
                     versions.setdefault(action, set()).add(ref)
     assert {a: v for a, v in versions.items() if len(v) > 1} == {}
+
+
 def _vendor_steps():
     workflow = _load("vendors.yml")
     return [step for job in workflow["jobs"].values() for step in job.get("steps", [])]
