@@ -4,6 +4,7 @@ runs, plus the next steps for the chosen connection."""
 from __future__ import annotations
 
 import itertools
+import json
 import os
 import subprocess
 from collections import deque
@@ -89,6 +90,12 @@ def _meant_to_fail(config):
     return [tc["id"] for tc in config["test_cases"] if starter.FAIL_TAG in tc["tags"]]
 
 
+def _ambiguous(config):
+    return [
+        tc["id"] for tc in config["test_cases"] if starter.AMBIGUOUS_TAG in tc["tags"]
+    ]
+
+
 # ── The default path ──────────────────────────────────────────────────────────
 
 
@@ -104,8 +111,19 @@ def test_enter_at_every_question_writes_a_valid_openrouter_starter(
     assert config["inference"] == {"temperature": 0, "max_tokens": 2048}
     assert config["concurrency"] == 2  # free models rate-limit parallel bursts
     assert {tc["evaluation"] for tc in config["test_cases"]} == {"exact_match"}
-    assert len(config["test_cases"]) == 4
+    assert len(config["test_cases"]) == 8
     assert _meant_to_fail(config) == ["em_unknown_label"]
+    assert _ambiguous(config) == [
+        "em_ambiguous_delivery_fee",
+        "em_ambiguous_tracking_page",
+    ]
+    # Two prompts to compare: v2 is v1 plus definitions, on the same variables.
+    v1, v2 = config["prompts"]
+    assert (v1["id"], v2["id"]) == ("v1", "v2")
+    assert v1["template"] == v2["template"]
+    assert v1["system"] == starter.SYSTEM
+    assert v2["system"].startswith(v1["system"] + "\n\nDefinitions and rules:\n- ")
+    assert "billing = money" in v2["system"]
     assert config["advanced_reco"] == {"model": starter.JUDGE_MODEL, "auto": False}
 
 
@@ -128,7 +146,86 @@ def test_the_absolute_path_of_the_written_file_is_printed(
     path = tmp_path / "benchmarks" / "my-benchmark.yaml"
     out = capsys.readouterr().out
     assert f"Created {path}\n" in out
-    assert "4 example test cases: 3 meant to pass, 1 meant to fail" in out
+    assert (
+        "8 example test cases: 5 clear, 2 ambiguous (tagged ambiguous), 1 meant to"
+        " fail (tagged meant_to_fail)."
+    ) in out
+    assert "2 prompts to compare: v1 (short) and v2" in out
+
+
+def _fake_completions(monkeypatch, content="billing"):
+    """Every completion call answers ``content``; returns the calls made."""
+    calls = []
+
+    def post(self, **kwargs):
+        calls.append(kwargs)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": content}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0.0},
+            },
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", post)
+    return calls
+
+
+def _run(argv):
+    with pytest.raises(SystemExit) as exc:
+        main.main(["run", *argv])
+    return exc.value.code
+
+
+def test_init_then_run_compares_two_prompts(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert _init(monkeypatch, ["--yes"]) == 0
+    capsys.readouterr()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    calls = _fake_completions(monkeypatch)
+    assert _run(["--no-cache"]) == 0  # the only YAML in benchmarks/
+    assert len(calls) == 16  # 1 model × 2 prompts × 8 cases
+    [record] = (tmp_path / "results").glob("*.json")
+    results = json.loads(record.read_text())["results"]
+    assert [(r["model"], r["prompt_id"]) for r in results] == [
+        (starter.DEFAULT_MODEL, "v1"),
+        (starter.DEFAULT_MODEL, "v2"),
+    ]
+    out = capsys.readouterr().out
+    note = "8 cases only show large differences. Aim for 50 or more before you decide."
+    assert f"\n{note}\n" in out
+    assert out.index("Results saved to") < out.index(note)
+
+
+def test_the_small_sample_note_is_never_in_a_dry_run(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert _init(monkeypatch, ["--yes"]) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(main.openrouter, "fetch_models", lambda *a, **k: CATALOG)
+    assert _run(["--dry-run"]) == 0
+    assert "only show large differences" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("ids", "note"),
+    [
+        (["a"], "1 case only shows large differences."),
+        (["a", "b", "a"], "2 cases only show large differences."),  # repeats: once
+        ([f"c{i}" for i in range(29)], "29 cases only show large differences."),
+        ([f"c{i}" for i in range(30)], None),
+        ([], None),
+    ],
+)
+def test_the_small_sample_note_counts_distinct_test_cases(ids, note):
+    results = [
+        {"test_cases": [{"id": i} for i in ids]},
+        {"test_cases": [{"id": i} for i in ids[:1]]},
+    ]
+    found = main._small_sample_note(results)
+    if note is None:
+        assert found is None
+    else:
+        assert found == f"{note} Aim for 50 or more before you decide."
 
 
 # ── Checks ────────────────────────────────────────────────────────────────────
@@ -166,16 +263,48 @@ def test_a_bad_checks_answer_is_asked_again(monkeypatch, tmp_path, capsys):
 
 
 @pytest.mark.parametrize("k", range(1, len(starter.CHECKS) + 1))
-def test_four_cases_three_to_pass_one_to_fail_or_one_per_check(k):
+def test_eight_cases_two_ambiguous_one_to_fail_or_one_per_check(k):
     for checks in itertools.combinations(starter.CHECKS, k):
         cases = starter.cases(checks)
-        assert len(cases) == max(starter.TOTAL_CASES, k)
+        assert len(cases) == max(starter.TOTAL_CASES, k) == 8
         assert [c["evaluation"] for c in cases] == sorted(
             (c["evaluation"] for c in cases), key=list(starter.CHECKS).index
         )
         assert {c["evaluation"] for c in cases} == set(checks)  # every check shown
-        assert [bool(c["why"]) for c in cases] == [False] * (len(cases) - 1) + [True]
+        kinds = [c["tag"] for c in cases]
+        assert kinds[-1] == starter.FAIL_TAG and kinds.count(starter.FAIL_TAG) == 1
+        assert kinds.count(starter.AMBIGUOUS_TAG) == starter.AMBIGUOUS_CASES == 2
         assert len({c["id"] for c in cases}) == len(cases)
+        for c in cases:
+            # Every ambiguous or failing case says why, in its YAML comment.
+            assert bool(c["why"]) == bool(c["tag"])
+            assert starter.tags(c) == [c["evaluation"], *filter(None, [c["tag"]])]
+        # Within a check: clear cases, then ambiguous ones, then the failing one.
+        for check in checks:
+            own = [c["tag"] for c in cases if c["evaluation"] == check]
+            order = [None, starter.AMBIGUOUS_TAG, starter.FAIL_TAG]
+            assert own == sorted(own, key=order.index)
+
+
+def test_every_check_can_fill_the_starter_alone():
+    for check, spec in starter.CHECKS.items():
+        assert len(spec.passing) >= starter.TOTAL_CASES - starter.AMBIGUOUS_CASES - 1
+        assert len(spec.ambiguous) == starter.AMBIGUOUS_CASES
+        assert all(c["why"].startswith("Ambiguous: ") for c in spec.ambiguous)
+        assert spec.failing["why"].startswith("Meant to fail: ")
+        assert spec.rules, check  # v2 has something to add for every check
+
+
+def test_v2_adds_each_rule_once_in_check_order():
+    rules = starter.v2_rules(["json_schema", "exact_match"])
+    assert rules == list(starter.CHECKS["json_schema"].rules)  # categories once
+    system = starter.v2_system(["json_schema", "exact_match"])
+    head = starter.SYSTEM + "\n\nDefinitions and rules:\n"
+    assert system.startswith(head)
+    # One list item per rule, wrapped under its dash.
+    items = system.removeprefix(head).replace("\n  ", " ").split("\n")
+    assert items == [f"- {rule}" for rule in rules]
+    assert max(len(line) for line in system.split("\n")) <= 74
 
 
 @pytest.mark.parametrize("connection", list(starter.CONNECTIONS))
@@ -205,7 +334,10 @@ def test_every_connection_and_set_of_checks_validates_clean(connection, tmp_path
                     (tmp_path / csv_file).write_text(starter.cases_csv(s))
                 (tmp_path / "b.yaml").write_text(starter.render(s))
                 config = _load(tmp_path / "b.yaml")
-                assert len(config["test_cases"]) == max(4, k)
+                assert len(config["test_cases"]) == max(8, k)
+                v1, v2 = config["prompts"]
+                assert v2["system"] == starter.v2_system(checks)
+                assert v1["system"] == starter.SYSTEM
 
 
 def test_the_csv_holds_the_same_cases_as_the_inline_starter(tmp_path):
@@ -613,15 +745,22 @@ def test_csv_writes_the_cases_as_a_spreadsheet_next_to_the_yaml(
     assert raw["test_cases"] == {"file": "support.csv"}
     config = _load(out)
     assert [tc["evaluation"] for tc in config["test_cases"]] == [
-        "exact_match",
-        "exact_match",
-        "json_match",
-        "python",
+        *["exact_match"] * 3,
+        *["json_match"] * 3,
+        *["python"] * 2,
     ]
-    assert config["test_cases"][2]["expected_output"] == {
+    assert config["test_cases"][3]["expected_output"] == {
         "order_id": "4417",
         "issue": "damaged",
     }
+    assert config["test_cases"][2]["tags"] == ["exact_match", "ambiguous"]
+    assert config["test_cases"][-1]["tags"] == ["python", "meant_to_fail"]
+    # The CSV has no comments: the YAML says why each odd case is there.
+    text = " ".join(out.read_text(encoding="utf-8").split())
+    for case in config["test_cases"][2], config["test_cases"][5]:
+        assert "ambiguous" in case["tags"]
+        assert f"# {case['id']} — Ambiguous: " in text
+    assert "# py_detailed_policy — Meant to fail: " in text
     stdout = capsys.readouterr().out
     assert f"Created {csv_file}\n" in stdout and f"Created {out}\n" in stdout
     assert "Put your test cases in" in stdout
@@ -666,7 +805,7 @@ def test_csv_with_a_long_spaced_name_loads_back(monkeypatch, tmp_path):
     stem = " ".join(["word"] * 17)  # past PyYAML's default 80-column fold
     out = tmp_path / f"{stem}.yaml"
     assert _init(monkeypatch, [str(out), "--csv", "--yes", "--checks", "8"]) == 0
-    assert len(_load(out)["test_cases"]) == 4
+    assert len(_load(out)["test_cases"]) == 8
 
 
 def test_csv_refuses_a_path_without_a_file_name(monkeypatch, tmp_path):
