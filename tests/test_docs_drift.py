@@ -508,9 +508,10 @@ def test_every_compare_sample_shows_its_noise_test():
         for line in doc.read_text(encoding="utf-8").splitlines():
             if line.startswith("│") and "within noise" in line:
                 assert note.search(line), f"{doc.name}: {line}"
-    drawn = (ROOT / "docs" / "assets" / "make_visuals.py").read_text(encoding="utf-8")
-    cells = re.findall(r'\("(within noise[^"]*)"', drawn)
-    assert cells and all(note.fullmatch(cell) for cell in cells), cells
+    script = ROOT / "docs" / "assets" / "make_visuals.py"
+    if script.is_file():  # not in the sdist
+        cells = re.findall(r'\("(within noise[^"]*)"', script.read_text("utf-8"))
+        assert cells and all(note.fullmatch(cell) for cell in cells), cells
     # The same sample in the recipes and the reference.
     start = "DELTA: 2026-06-08_101500_customer-support-classification"
 
