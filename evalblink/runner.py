@@ -34,7 +34,7 @@ from .evaluator import (
 )
 from .openrouter import CANCELLED, close_clients, make_client, openrouter_request
 from .reporter import fmt_usd
-from .schemas import DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE, ERROR_LABELS
+from .schemas import DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE, ERROR_LABELS, setting
 
 # Templates come from user-supplied YAML: parse (validator) and render them in a
 # sandbox so a template can't reach Python internals via attribute access.
@@ -194,8 +194,8 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
             client,
             rendered,
             model,
-            inference.get("temperature", DEFAULT_TEMPERATURE),
-            inference.get("max_tokens", DEFAULT_MAX_TOKENS),
+            setting(inference, "temperature", DEFAULT_TEMPERATURE),
+            setting(inference, "max_tokens", DEFAULT_MAX_TOKENS),
             rendered_system,
             use_cache=use_cache,
             sample=sample or 0,
