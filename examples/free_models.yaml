@@ -1,0 +1,37 @@
+# examples/free_models.yaml: a $0 run on OpenRouter's free models.
+#
+#   evalblink run examples/free_models.yaml                # needs OPENROUTER_API_KEY (a free account)
+#
+# Free models allow few calls per minute: one request at a time, with a pause between two.
+# A call that is still refused after its retries counts as an error, not as a wrong answer.
+# Reference: docs/reference.md#concurrency-and-retries
+name: "Ticket triage (free models)"
+
+models:                                   # more: `evalblink models --free --text`
+  - "liquid/lfm-3-1.7b:free"
+  - "nvidia/nemotron-3.5-lightning:free"
+
+concurrency: 1                            # requests at a time (default 5)
+request_interval: 5                       # seconds between two requests (default 0)
+keep_awake: true                          # the default: no idle sleep during a slow run; false allows it
+
+inference:
+  max_tokens: 2048                        # these models reason first: too low, the reply comes back empty
+
+prompts:
+  - id: "v1"
+    template: |
+      Label this support ticket with one of: billing, bug, account, other.
+      Answer with the label only.
+
+      Ticket: {{ ticket }}
+
+test_cases:
+  - id: "double_charge"
+    variables: {ticket: "I was charged twice for my subscription this month."}
+    evaluation: exact_match
+    expected_output: "billing"
+  - id: "export_crash"
+    variables: {ticket: "The app crashes every time I click Export."}
+    evaluation: exact_match
+    expected_output: "bug"

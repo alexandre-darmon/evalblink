@@ -1,0 +1,57 @@
+# examples/ci_gate.yaml: fail a build when the prompt you ship gets worse.
+#
+#   evalblink run examples/ci_gate.yaml --dry-run          # exit 1 above max_cost_usd, no call made
+#   evalblink run examples/ci_gate.yaml                    # exit 1 below quality_threshold
+#   evalblink compare benchmarks/baseline.json --fail-on-regression 2   # exit 1 on a drop (a run you kept)
+#
+# In a GitHub workflow:
+#   - uses: alexandre-darmon/evalblink@v0.3.0
+#     with:
+#       config: examples/ci_gate.yaml
+#       openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
+# Reference: docs/reference.md#cicd-integration
+name: "Ticket triage (CI gate)"
+
+models:
+  - "openai/gpt-oss-20b"                  # the one in production
+  - "google/gemini-2.5-flash-lite"        # a challenger: shown in the report, not gated
+
+quality_threshold: 80                     # a pass rate in %; cases that hit an error count as failures
+gate: {model: "openai/gpt-oss-20b", prompt: "v2"}   # without it, the best combo decides
+max_cost_usd: 0.10                        # read by --dry-run only
+repeats: 2                                # each case twice: one lucky answer doesn't hide a flaky case
+
+inference:
+  max_tokens: 1024
+
+prompts:
+  - id: "v1"
+    template: "Label this support ticket with one of: {{ labels }}. Answer with the label only. Ticket: {{ ticket }}"
+  - id: "v2"
+    system: "You route support tickets. Answer with one lowercase label and nothing else."
+    template: |
+      Labels: {{ labels }}.
+      billing: charges, refunds, invoices. bug: the product misbehaves.
+      account: login, password, profile. other: anything else.
+
+      Ticket: {{ ticket }}
+
+variables:
+  labels: "billing, bug, account, other"
+
+test_cases:
+  - id: "double_charge"
+    variables: {ticket: "I was charged twice for my subscription this month."}
+    evaluation: exact_match
+    expected_output: "billing"
+    tags: [billing]
+  - id: "export_crash"
+    variables: {ticket: "The app crashes every time I click Export."}
+    evaluation: exact_match
+    expected_output: "bug"
+    tags: [bug]
+  - id: "locked_out"
+    variables: {ticket: "I can't log in since I changed my password yesterday."}
+    evaluation: exact_match
+    expected_output: "account"
+    tags: [account]

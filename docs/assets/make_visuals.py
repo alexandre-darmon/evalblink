@@ -6,7 +6,7 @@
 Needs Geist-Regular.ttf, Geist-SemiBold.ttf and GeistMono-Regular.ttf (OFL,
 https://github.com/vercel/geist-font). Text becomes outlines, like the banner's,
 because an SVG shown through <img> can't load fonts. Glyphs are defined once and
-reused, which keeps the files small. The figures are the README's text samples;
+reused, which keeps the files small. The figures are docs/reference.md's text samples;
 change both together.
 """
 

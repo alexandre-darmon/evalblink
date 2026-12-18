@@ -1,9 +1,10 @@
 # evalblink reference
 
-Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) leaves out: every config key, what `validate` checks, each evaluation mode in detail, local models, how latency and the statistics are computed, caching, results files and CI. The README is the place to start, and the [methodology guides](guides/README.md) say how to build a test set and iterate on a prompt.
+Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) leaves out: every command, every config key, what `validate` checks, each evaluation mode in detail, local models, how latency and the statistics are computed, caching, results files and CI. The README is the place to start, and the [methodology guides](guides/README.md) say how to build a test set and iterate on a prompt. See also the [recipes](recipes.md) and [troubleshooting](troubleshooting.md).
 
 ## Contents
 
+- [Commands](#commands)
 - [Configuration reference](#configuration-reference)
 - [Choosing models and a judge](#choosing-models-and-a-judge)
 - [Test cases from a CSV or JSONL file](#test-cases-from-a-csv-or-jsonl-file)
@@ -26,7 +27,151 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
   - [Keeping the machine awake](#keeping-the-machine-awake)
   - [Run filters](#run-filters)
 
+## Commands
+
+```bash
+# Run a benchmark
+evalblink run benchmarks/classification.yaml
+evalblink run benchmarks/classification.yaml -v          # verbose: per-case detail
+evalblink run benchmarks/classification.yaml --no-cache  # bypass the response cache (candidate and judge calls)
+evalblink run benchmarks/classification.yaml --dry-run   # estimate cost, no completion calls, no API key needed
+evalblink run benchmarks/classification.yaml --no-keep-awake  # let the machine idle-sleep (kept awake by default)
+evalblink run my_benchmark.yaml -m openai/gpt-4o-mini -p v2   # one model, one prompt (repeatable)
+evalblink run my_benchmark.yaml --limit 10                    # only the first 10 test cases (all of them if fewer)
+evalblink run my_benchmark.yaml --tag edge_case --limit 5     # a slice of the test cases
+evalblink run my_benchmark.yaml -t edge_case -t billing -n 5  # short flags; cases with any of the tags, then the first 5
+python -m evalblink run …                                 # same CLI when `evalblink` isn't on PATH
+
+# Validate a config file (errors and warnings, no API calls)
+evalblink validate benchmarks/classification.yaml
+
+# Compare two runs (quality, cost and latency deltas; offline)
+evalblink compare                                        # the latest run vs the previous one with the same filters
+evalblink compare results/<run_a>.json results/<run_b>.json
+evalblink compare <run_a> <run_b> --detailed             # run IDs or unique prefixes; per-case transitions
+evalblink compare baseline.json --fail-on-regression 2   # CI: the latest run vs a kept baseline; exit 1 on a drop > 2 points
+
+# Regenerate a Markdown report from an existing JSON result
+evalblink report                                         # the latest run
+evalblink report results/<run>.json
+
+# Prompt recommendations from a run's failed cases (the config's advanced_reco block)
+evalblink advanced-reco                                  # the only YAML in benchmarks/, its latest run
+evalblink advanced-reco benchmarks/my.yaml --run <run>   # a run ID (prefix) or a results path
+evalblink advanced-reco benchmarks/my.yaml -m ollama:qwen3:8b --no-cache   # another advisor, a fresh call
+evalblink advanced-reco benchmarks/my.yaml --variants 3 --prompt v1 --out benchmarks/my_v2.yaml --force   # 3 variants of v1 as a new benchmark
+
+# List past runs
+evalblink history
+
+# Browse available models from OpenRouter
+evalblink models
+evalblink models --provider anthropic
+evalblink models --free
+evalblink models --free --text     # text in, text-only out (drops audio/image generators)
+evalblink models --min-context 100k
+evalblink models --no-cache          # refetch instead of using the 24h catalog cache
+
+# Write a working starter benchmark: connection, models, checks, advisor (--yes for no questions)
+evalblink init
+evalblink init my-eval.yaml --yes
+evalblink init --csv                 # its test cases in a CSV next to it (my-benchmark.csv)
+evalblink init --yes --connection local --server ollama --models llama3.2 --checks contains,llm_judge --reco
+evalblink init --yes --connection gateway --models gpt-4o-mini --checks regex,json_schema --no-reco
+
+# Cache management
+evalblink cache stats
+evalblink cache clear --yes                              # without --yes it only prints the entry count
+```
+
+More on each option, and the short flags: [CLI details](#cli-details).
+
 ## Configuration reference
+
+A benchmark is one YAML file. Only `name`, `models`, `prompts` and `test_cases` are required. Run `evalblink validate <file>` after every edit: it checks every key offline, suggests the right name for a typo (`qualty_threshold` → `quality_threshold`) and trial-renders every prompt against every test case.
+
+```yaml
+# benchmark.yaml — every key, with its default when it has one.
+name: "Ticket triage"                   # shown in reports; `compare` pairs runs of the same name
+
+models:                                 # one row per model × prompt
+  - "openai/gpt-4o-mini"                # OpenRouter: vendor/model (needs OPENROUTER_API_KEY)
+  - "ollama:qwen3:8b"                   # local: ollama: / lmstudio: / llamacpp: / vllm: (no key)
+  # - "anthropic:claude-haiku-5-5"      # a vendor's own API: openai: / anthropic: (its key)
+  # - "custom:mistral-large"            # a server you declare under providers: (a company gateway)
+
+# providers:                            # only for a server that isn't built in, or a built-in one that moved
+#   custom:                             # any lowercase name; models are "custom:<name on the server>"
+#     base_url: "${CUSTOM_URL}"         # the API root, before /chat/completions; ${VAR} reads the environment
+#     api_key_env: CUSTOM_API_KEY       # the variable's NAME, never the key
+#     api_key_header: X-API-Key         # default: Authorization
+#     api_key_prefix: ""                # default: "Bearer" in Authorization, nothing elsewhere
+#     headers: {X-Team: "evals"}        # sent with every request
+#     ca_bundle: certs/company-ca.pem   # your company's CA (PEM, relative to this file), or `system`
+#     check_models: false               # true: check model names against GET /models first (built-in servers: true)
+#     timeout: 600                      # seconds per attempt
+#     concurrency: 4                    # requests at a time to this server (built-in local servers: 1)
+#     request_interval: 0               # seconds between two requests to this server
+#     pricing: {"*": {input: 1.00, output: 4.00}}  # USD per million tokens, for --dry-run and the run's costs (default: none: $0 unless the server reports usage.cost)
+
+inference:                              # the same for every candidate call (not the judge)
+  temperature: 0                        # default 0: with the cache, a rerun is reproducible
+  max_tokens: 1024                      # default 100; reasoning models need 1024–2048 even for a label
+  # top_p: 0.9                          # request parameters, sent only when set
+  # seed: 42
+  # response_format: json_object        # or {type: json_schema, json_schema: {name: …, schema: {…}}}
+  # extra_body: {top_k: 20}             # any other request-body field
+
+evaluation:                             # shared by every test case
+  judge_model: "google/gemini-2.5-flash-lite"  # required by llm_judge cases: another vendor than the candidates
+  judge_threshold: 0.70                 # default 0.70: the judge's 1–5 score must be 4 or 5
+  judge_max_tokens: 4096                # default 4096: the judge's own output budget
+  # quality_threshold: 0.8              # weighted_match only: per-case pass threshold (0–1)
+  # variables: […]                      # weighted_match only: weights of use_case / percent / order
+
+quality_threshold: 80                   # CI gate (0–100 %): `run` exits 1 below it; error cases count as failures
+gate: {model: "openai/gpt-4o-mini"}     # optional: gate this model's best prompt, not the run's best combo
+max_cost_usd: 1.00                      # `run --dry-run` exits 1 when the estimate is above it
+concurrency: 5                          # default 5: requests at a time, 1–100
+request_interval: 0                     # default 0: seconds between two requests to a server (rate limits)
+repeats: 1                              # default 1: runs of each case; above 1, flaky cases are reported
+keep_awake: true                        # default true: no idle sleep while `run` calls models
+
+advanced_reco:                          # optional: prompt advice from failed cases (see Prompt recommendations)
+  model: "openai/gpt-oss-20b"           # the advisor: OpenRouter or provider:model
+  auto: false                           # default false; true asks it after every run with a failure
+  instructions: "Keep the bare-label output."  # context for the advisor
+  max_failures: 30                      # default 30: failed cases sent at most
+  max_tokens: 8192                      # default 8192: the advisor's output budget
+  # prompts: [v1]                       # default: every prompt of the run
+  # variants: 3                         # write 3 prompt variants as a new benchmark instead (1-5)
+
+variables:                              # shared by every prompt; a test case's own variables win
+  labels: "billing, bug, account, other"
+
+prompts:
+  - id: "v1"                            # unique; shown in every table
+    system: "You route support tickets."  # optional system message (the judge never sees it)
+    template: |                         # Jinja2: {{ variable }}, double braces
+      Label this ticket with one of: {{ labels }}. Answer with the label only.
+
+      Ticket: {{ ticket }}
+
+test_cases:                             # this list, or {file: cases.csv, evaluation: exact_match}
+  - id: "double_charge"                 # unique
+    variables: {ticket: "I was charged twice this month."}
+    evaluation: exact_match             # the scorer: see Evaluation modes
+    expected_output: "billing"          # what the scorer checks against
+    tags: [billing, easy]               # per-tag pass rates in the report
+  - id: "freeze_and_silence"
+    variables: {ticket: "The app freezes on export and nobody answered my emails."}
+    evaluation: llm_judge
+    criteria: "The reply is the label bug: the freeze is what needs fixing. Anything else fails."
+    reference: "bug"                    # optional gold answer shown to the judge
+    tags: [bug, edge_case]
+```
+
+The same keys, one by one:
 
 | Field | Required | Description |
 |---|---|---|
@@ -81,7 +226,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 > **Validation:** `evalblink validate` — and `evalblink run`, which validates first — reports config mistakes as errors (exit 1) instead of failing mid-run:
 >
 > - **Structure:** an empty or non-mapping file; missing `name` / `models` / `prompts` / `test_cases`; a non-string `name`, model ID, `prompts[].id` or `test_cases[].id`; duplicate entries in `models`; duplicate prompt or test-case ids; an `inference` / `evaluation` block that isn't a mapping (a bare `inference:` with no value counts as absent); an unknown `evaluation` type; a `repeats` that isn't a whole number from 1 to 100; a self-referencing YAML alias (`&a [*a]`), which could not be written to the results JSON.
-> - **Unknown keys:** a top-level key the code doesn't read is an error, with a suggestion when one is close (`unknown key 'qualty_threshold' — did you mean 'quality_threshold'?`): a misspelled `quality_threshold` would otherwise switch the CI gate off without a word. An unknown key inside `inference`, `evaluation`, a prompt or a test case is a warning naming where it is; one inside `advanced_reco` is an error (`advanced_reco: unknown key 'autp' — did you mean 'auto'?`), since a misspelled `auto` would silently turn the advice off. Keys starting with `_` or `x-` are yours (YAML anchors, notes) and never flagged.
+> - **Unknown keys:** a top-level key the code doesn't read is an error, with a suggestion when one is close (`unknown key 'qualty_threshold' — did you mean 'quality_threshold'?`): a misspelled `quality_threshold` would otherwise switch the CI gate off without a word. An unknown key inside `inference`, `evaluation`, a prompt or a test case is a warning naming where it is, but a misspelled `inference` or `evaluation` key is an error (`inference: unknown key 'max_token' — did you mean 'max_tokens'?`), since every call would be paid for with the default instead (a warning when the real key is set too); one inside `advanced_reco` is an error (`advanced_reco: unknown key 'autp' — did you mean 'auto'?`), since a misspelled `auto` would silently turn the advice off. Keys starting with `_` or `x-` are yours (YAML anchors, notes) and never flagged.
 > - **Numbers:** a top-level `quality_threshold` that isn't a number in 0–100; a `concurrency` that isn't a whole number from 1 to 100; a `request_interval` (top-level or a provider's) that isn't a number of seconds from 0 to 3600; a negative `max_cost_usd`; a non-numeric `inference.temperature`; an `inference.max_tokens` that isn't a positive whole number (`50.5`, `100.0` and `true` are rejected); and, anywhere a number is checked (`concurrency` included), a non-finite value (`.inf`, `.nan`) or one too large for a float (e.g. a 400-digit integer). An integer of more than 4300 digits, or YAML nested thousands of levels deep, makes the whole file `Invalid YAML`.
 > - **Per mode:** an `exact_match`, `contains`, `not_contains` or `regex` case without `expected_output`, or with one that isn't a string (YAML reads unquoted `yes`, `true` or `3` as a boolean or number — quote it; `contains` / `not_contains` also take a non-empty list of non-empty strings); an empty `contains` / `not_contains` text, which would match every reply; a `regex` that doesn't compile; a `json_match` `expected_output` that isn't a non-empty mapping or list; a `json_schema` `expected_output` that isn't a valid JSON Schema; a `python` case without `scorer`, or whose scorer file is missing, fails to import or has no such function (`validate` imports the file, so its module-level code runs); `llm_judge` cases without `criteria` or without `evaluation.judge_model`, or a `judge_threshold` outside 0–1, or a `judge_max_tokens` that isn't a positive whole number; an `evaluation.judge_model` that isn't a string (checked whenever it is present, even with no `llm_judge` cases); for `weighted_match`, a missing `evaluation.quality_threshold` (0–1), an `evaluation.variables` list missing any of `use_case` / `percent` / `order` or with non-numeric weights / tolerances, and an `expected_output` that is empty, not a list, or has items without a scalar `use_case` (not a list, map or set), a numeric `percent`, and an `order`.
 > - **Providers:** a model ID (or `judge_model`) whose `provider:` prefix is neither built in nor under `providers:` (`unknown provider 'olama' — did you mean 'ollama:'?`); a `providers` block that isn't a mapping, a provider name that isn't lowercase letters, digits, `-` or `_`, the reserved name `openrouter`, a new provider without `base_url`, a `base_url` that isn't an `http(s)://` URL, an `api_key_env` that isn't a variable name (`${NAME}` is named as the mistake; a pasted key is never repeated), a `concurrency` that isn't a whole number from 1 to 100, and a `timeout` that isn't a number of seconds above 0; a `base_url` that ends in `/chat/completions`, `/completions` or `/models` (it is the API root: the error gives it); an `api_key_header` that isn't a header name, an `api_key_prefix` that isn't text, `headers` that aren't a mapping of header names to text (an unquoted number is rejected), a header evalblink sets itself (`Content-Type`, `Content-Length`, `Host`, `Transfer-Encoding`) or the one `api_key_env` already fills, a non-ASCII header value; a header value or `api_key_prefix` with a line break or control character inside it (surrounding blanks, a final newline included, are stripped); a `base_url` that isn't usable once its `${VAR}` are expanded (a bad port or host, a `#fragment`); a `ca_bundle` that isn't a path or `system`, or names no file; a `check_models` that isn't `true` / `false`; a user:password in `base_url` together with a key or header sent in `Authorization`; a `pricing` that isn't a mapping of model name → `{input, output}` with both prices numbers from 0 up (see [Token prices for a gateway](#token-prices-for-a-gateway)). A `${VAR}` that is unset when you validate is checked by `run` instead. An unknown key inside a provider, `$VAR` without braces (sent as is), `api_key_header` / `api_key_prefix` without `api_key_env`, `ca_bundle: system` without the `truststore` package, a provider `concurrency` above the run's (which caps it), a `request_interval` above 60 (seconds, not milliseconds; top-level too), a plain `http://` `base_url` to another machine that sends credentials, a `pricing` entry for a model the config doesn't use with that provider, and a called model a `pricing` without `"*"` leaves unpriced are warnings.
@@ -89,7 +234,12 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 > - **Request parameters:** an `inference.top_p` outside 0–1, a non-whole `seed`, a `response_format` that isn't `text`, `json_object` or a mapping with one of those types or `json_schema` (which needs `json_schema.name` and a valid `json_schema.schema`), an `extra_body` that isn't a mapping or sets `model`, `messages`, `stream` or a field with its own key; a value in `extra_body` or `response_format` that isn't plain JSON (a YAML date, `.nan`).
 > - **Templates:** Jinja2 syntax errors in `template` / `system`, and template variables not provided by `variables`. Once everything else is valid, `validate` also trial-renders every prompt (`template` and `system`) against every test case — offline, with the runner's own render function and sandbox. Any exception (an undefined nested attribute, a `ZeroDivisionError`, a sandbox `SecurityError`, a `TypeError` from a filter…) is an error naming the prompt id and test case id, so a template that would fail at run time fails `validate` before any API call. (A template whose output is random — e.g. the `random` filter — can still fail on a later render; that case is then recorded as an `internal_error`, below.)
 >
-> Single-brace `{variable}` syntax, a `max_tokens` below 200 with `llm_judge`, a long `expected_output`, and a `regex` pattern ending in a newline or with whitespace after its end anchor (`^bill$  `, which can never match; neither applies with `(?x)`) are warnings (exit 0).
+> Single-brace `{variable}` syntax, a `max_tokens` below 200 with `llm_judge`, a long `expected_output`, and a `regex` pattern ending in a newline or with whitespace after its end anchor (`^bill$  `, which can never match; neither applies with `(?x)`) are warnings (exit 0). So are valid settings that can't be meant or that nothing reads:
+>
+> - a top-level `quality_threshold` above 0 and up to 1: it is a percentage, so `0.8` is 0.8 %, not 80 %
+> - `judge_threshold` or `judge_max_tokens` without an `llm_judge` case, and `evaluation.quality_threshold` or `evaluation.variables` without a `weighted_match` case
+> - `criteria`, `reference`, `scorer` or `expected_output` on a case whose mode doesn't read it (a `python` scorer gets the whole case)
+> - for `weighted_match`: weights that don't sum to 1 (within 0.02) or are negative, a nonzero `tolerance` on `use_case` or `order`, a name other than the three
 >
 > **Sandboxed templates:** `template` and `system` render in a Jinja2 `SandboxedEnvironment` — filters such as `{{ items | join(", ") }}` work, but unsafe attribute access is blocked: a single unsafe attribute such as `{{ x.__class__ }}` renders as empty, while calling or chaining through one (`{{ x.__class__() }}`, `{{ x.__class__.__mro__ }}`) raises `jinja2.exceptions.SecurityError` — which `evalblink validate` reports as an error.
 
@@ -110,7 +260,7 @@ evalblink models --min-context 100k     # room for long inputs
 **The judge** (`evaluation.judge_model`, one per benchmark) scores every `llm_judge` case of every model and prompt:
 
 - **Another vendor than the candidates.** A judge tends to favour its own vendor's replies; `run` warns at start when the judge is a candidate or shares a candidate's vendor (`⚠️  Self-preference risk: judge '…' shares vendor 'openai' with candidate(s): …`).
-- **Capable enough for the criteria.** A judge weaker than the candidates can miss subtle mistakes; a small judge is fine for checks as simple as the Quickstart's.
+- **Capable enough for the criteria.** A judge weaker than the candidates can miss subtle mistakes; a small judge is fine for simple checks, such as whether the reply is the right label.
 - **Free judges are rate-limited,** and some reason at length before their verdict: `nvidia/nemotron-3.5-lightning:free` takes 2,000–6,000 tokens, more than the default `evaluation.judge_max_tokens` of 4096 allows on its longest verdicts: give such a judge 6144 or more. The [LLM-as-judge](#llm-as-judge) examples use the more concise `nvidia/nemotron-3-ultra-550b-a55b:free`.
 - **Its cost is extra:** one judge call per `llm_judge` case, model, prompt and repeat. `--dry-run` shows it on a `Judge cost (llm_judge cases)` line unless it is $0.
 
@@ -409,7 +559,7 @@ Returns a weighted score, 0.0–1.0 when the weights sum to 1. Cases scoring bel
 - `percent`: fraction of expected items whose label the reply has, with a `percent` within `tolerance` of the expected value (bounds included). `tolerance` is read only on the `percent` entry; it defaults to `0.20`
 - `order`: fraction of expected items whose label the reply has, with the same `order`
 
-The case score is `use_case × its weight + percent × its weight + order × its weight`. Nothing checks that the weights sum to 1, and they are not rescaled, but `evaluation.quality_threshold` is on a 0–1 scale: weights summing to 3 let a perfect reply score 3.0, and weights summing to 0.6 cap every score at 0.6. Make them sum to 1. A reply that isn't JSON, or isn't a list of objects with `use_case`, `percent` (a number) and `order`, scores 0.0: a task failure, not a pipeline error.
+The case score is `use_case × its weight + percent × its weight + order × its weight`. The weights are not rescaled (`validate` warns when they don't sum to 1), and `evaluation.quality_threshold` is on a 0–1 scale: weights summing to 3 let a perfect reply score 3.0, and weights summing to 0.6 cap every score at 0.6. Make them sum to 1. A reply that isn't JSON, or isn't a list of objects with `use_case`, `percent` (a number) and `order`, scores 0.0: a task failure, not a pipeline error.
 
 ## Vendor APIs
 
@@ -639,8 +789,10 @@ These are statistics over your test set, not guarantees: they can't fix a test s
 Before running a benchmark, estimate the cost without making any completion calls (only the public OpenRouter model catalog is fetched, cached for 24h; not at all when every model is local):
 
 ```bash
-evalblink run my_benchmark.yaml --dry-run    # the README Quickstart config
+evalblink run my_benchmark.yaml --dry-run
 ```
+
+![Output of evalblink run --dry-run: estimated tokens and cost per model and prompt, $0.037360 in total, within the $10 budget.](https://raw.githubusercontent.com/alexandre-darmon/evalblink/main/docs/assets/dry-run.svg)
 
 ```
                           DRY RUN — estimated cost (no API calls)
@@ -659,6 +811,82 @@ Estimated total cost: $0.037360
 Estimate only — completion tokens assume max_tokens (capped at each model's output limit); prompt tokens ≈ chars/4.
 ✓ Within budget: estimate $0.037360 ≤ max_cost_usd $10.000000.
 ```
+
+<details>
+<summary>The benchmark behind these figures</summary>
+
+```yaml
+# my_benchmark.yaml
+name: "Customer Support Classification"
+quality_threshold: 85        # CI gate: exit 1 below an 85% pass rate on the best combo (errors count as failures)
+max_cost_usd: 10.00          # --dry-run exits 1 if estimated cost exceeds this
+
+models:
+  - "openai/gpt-4o-mini"
+  - "anthropic/claude-sonnet-4.6"
+  - "mistralai/mistral-small-2603"
+
+inference:
+  temperature: 0
+  max_tokens: 200            # enough for a label; give reasoning models more (1024+)
+
+evaluation:
+  judge_model: "google/gemini-2.5-flash-lite"  # vendor shared by no candidate (avoids self-preference)
+  judge_threshold: 0.70      # per-case pass threshold for llm_judge (default: 0.70)
+
+prompts:
+  - id: "v1"
+    template: >
+      Classify this conversation.
+      Return only the label — no JSON, no explanation.
+      Choose from: {{ labels }}.
+      Conversation: {{ conversation }}
+
+  - id: "v2"
+    system: "You are an expert classification assistant."
+    template: >
+      Classify the following conversation.
+      Return exactly one label — no JSON, no explanation.
+      Choose from: {{ labels }}.
+      Conversation: {{ conversation }}
+
+variables:
+  labels: "order_issue, billing, product_question, other"
+
+test_cases:
+  - id: "conv_001"
+    variables:
+      conversation: "I cannot find my last order."
+    expected_output: "order_issue"
+    evaluation: "exact_match"
+    tags: ["order", "easy"]
+
+  - id: "conv_002"
+    variables:
+      conversation: "What is included in my subscription plan?"
+    evaluation: "llm_judge"
+    criteria: >
+      Should identify a billing or subscription inquiry.
+      Must return a single label, no explanation.
+    reference: "billing"
+    tags: ["billing", "medium"]
+
+  - id: "conv_003"
+    variables:
+      conversation: "I was charged twice but the app shows one order."
+    expected_output: "billing"
+    evaluation: "exact_match"
+    tags: ["billing", "edge_case"]
+
+  - id: "conv_004"
+    variables:
+      conversation: "Bonjour, je ne trouve pas ma commande."
+    expected_output: "order_issue"
+    evaluation: "exact_match"
+    tags: ["order", "edge_case", "non_english"]
+```
+
+</details>
 
 Per combo, **Est completion tok** is `max_tokens` (or the model's output limit, if lower) × the number of test cases × `repeats` (a ceiling — real outputs are usually shorter), and **Est cost** includes that combo's share of judge calls. The `Judge cost` line appears only when the estimated judge cost is non-zero or unknown — so not with a free (`:free`) judge model. A model that isn't in the catalog at all is almost always a typo: `--dry-run` prints `✗ Unknown model 'openai/gpt-4o-mni': not in the OpenRouter catalog — did you mean 'openai/gpt-4o-mini'?` and exits 1. A model listed with a negative or non-numeric price (such as the `openrouter/*` routers) has unknown pricing: its cost is never shown as $0. Its row reads `unknown` (a priced candidate with an unpriced judge shows the known part, `$0.000060 + judge ?`, and an unpriced candidate with a priced judge `? + judge $0.000022`), and the total leaves it out and says so: `The total leaves out <model>: no price, cost unknown.` With `max_cost_usd`, the budget line then reads `Within budget without the unpriced models: …` instead of a ✓. A model missing from the catalog is shown the same way before the `Unknown model` error.
 
@@ -738,7 +966,55 @@ The model catalog (`.evalblink_cache/models.json`, used by `--dry-run`, `models`
 
 ## Results and history
 
-Every run produces two files:
+`run` prints a line per finished case (on stderr), then the results (on stdout, so `evalblink run bench.yaml > results.txt` keeps only those). A 50-case run, 3 models × 2 prompts, in which three calls timed out:
+
+```
+Running 300 cases (3 models × 2 prompts × 50 test cases), 5 at a time
+[  1/300] openai/gpt-4o-mini / v1 / conv_001  pass  0.58s
+[  2/300] openai/gpt-4o-mini / v1 / conv_002  fail  0.66s
+…
+[ 48/300] openai/gpt-4o-mini / v1 / conv_048  ⚠ API error: OpenRouter request timed out after 4 attempt(s) (120 s each, the default for OpenRouter).
+…
+                    Customer Support Classification — 2026-06-10_143205_customer-support-classification
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━┓
+┃ Model                        ┃ Prompt ┃ Score (95% CI) ┃ Pass/Scored ┃ Errors ┃ Tokens in/out ┃      Cost ┃ p50 latency ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━┩
+│ openai/gpt-4o-mini           │ v1     │  87.8% (76–94) │       43/49 │      1 │      4018/294 │ $0.000784 │      0.61 s │
+│ openai/gpt-4o-mini           │ v2     │  90.0% (79–96) │       45/50 │      0 │      5000/300 │ $0.000960 │      0.71 s │
+│ anthropic/claude-sonnet-4.6  │ v1     │  94.0% (84–98) │       47/50 │      0 │      4100/300 │ $0.017500 │      1.54 s │
+│ anthropic/claude-sonnet-4.6  │ v2     │  96.0% (87–99) │       48/50 │      0 │      5000/300 │ $0.021000 │      1.53 s │
+│ mistralai/mistral-small-2603 │ v1     │  85.4% (73–93) │       41/48 │      2 │      3936/288 │ $0.000768 │      0.52 s │
+│ mistralai/mistral-small-2603 │ v2     │  88.0% (76–94) │       44/50 │      0 │      5000/300 │ $0.000960 │      0.50 s │
+└──────────────────────────────┴────────┴────────────────┴─────────────┴────────┴───────────────┴───────────┴─────────────┘
+          QUALITY BY TAG — best combo
+      (anthropic/claude-sonnet-4.6 / v2)
+┏━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━┳━━━━━━━━┳━━━━┓
+┃ Tag         ┃ Cases ┃ Quality ┃ Errors ┃    ┃
+┡━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━╇━━━━━━━━╇━━━━┩
+│ edge_case   │     5 │     60% │      0 │ ⚠️ │
+│ non_english │     4 │     50% │      0 │ ⚠️ │
+│ billing     │    12 │    100% │      0 │    │
+│ easy        │    30 │    100% │      0 │    │
+│ medium      │    15 │    100% │      0 │    │
+└─────────────┴───────┴─────────┴────────┴────┘
+
+RECOMMENDATION
+Best quality : anthropic/claude-sonnet-4.6 / v2 (96.0%, 95% CI 87–99%)
+Within noise : anthropic/claude-sonnet-4.6 / v1 (94.0%), openai/gpt-4o-mini / v2 (90.0%) and 3 more — not distinguishable from the best at 95%; add test cases to separate them.
+Best value   : openai/gpt-4o-mini / v1 (87.8% · $0.0008/run)
+Fastest      : mistralai/mistral-small-2603 / v2 (p50 0.50 s · 88.0%)
+3 pipeline error(s) excluded from scoring.
+⚠️  Warning  : edge_case quality is below 70%.
+⚠️  Warning  : non_english quality is below 70%.
+Results saved to results/2026-06-10_143205_customer-support-classification.json
+Markdown report saved to results/2026-06-10_143205_customer-support-classification.md
+
+⚠  3 of 300 case(s) hit a pipeline error (API error) and are excluded from scores.
+
+PASS: best score meets quality_threshold (85).
+```
+
+Every run also writes two files:
 
 ```
 results/
@@ -941,7 +1217,7 @@ jobs:
   eval:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: eval
         uses: alexandre-darmon/evalblink@v0.3.0
         with:
@@ -949,7 +1225,7 @@ jobs:
           openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
           baseline: benchmarks/baseline.json   # optional
           max-drop: 2                          # points; default 2
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: evalblink-results, path: results/}
 ```
@@ -970,7 +1246,7 @@ Outputs: `json` and `markdown`, the paths of the run record and report (empty on
 
 ```yaml
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: alexandre-darmon/evalblink@v0.3.0   # estimate only
         with:
           config: benchmarks/my-benchmark.yaml
