@@ -9,7 +9,11 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 - **Gateway models that refuse `temperature` or `max_tokens`.** When a gateway passes on a model's refusal (recent Claude models, OpenAI's reasoning models), the call is repeated without the temperature, with one warning, or with `max_completion_tokens`, instead of failing every case. The refusal is read wherever the server puts it (`param`, FastAPI's `loc`, `details`, plain text), doesn't use up a retry, and applies to the refused temperature only: a judge refused 0 leaves its model's 0.7 as a candidate.
 - **End-to-end and live tests.** CI runs the real command against a fake server, from the checkout and from the built wheel; a weekly job, also required before a PyPI release, runs it on real models.
 
+- **An example for each configuration.** New files in `examples/`: free models, test cases from a spreadsheet, JSON output and request parameters, the LLM judge, a CI gate, a gateway's own authentication, and prompt variants. `examples/README.md` lists them by setup, scoring mode and setting.
+- `SECURITY.md`, issue forms and a pull request template.
+
 ### Changed
+- **A shorter README.** It goes from about 870 to 200 lines. The annotated config and the command list are now in `docs/reference.md`, with the recipes and the troubleshooting table in `docs/recipes.md` and `docs/troubleshooting.md`.
 - **`run --limit N` above the number of test cases** says that it runs them all, and no longer records the limit as a filter, so `compare` pairs that run with the full ones, runs that 0.2.3 and older recorded with such a limit included. A run recorded with a limit equal to the number of cases can't be told from one that was cut: refresh a baseline made that way.
 - **An unknown cost reads `unknown`, not $0.** A model whose provider has `pricing` but no price for it (a vendor model missing from OpenRouter's catalog too) shows `unknown`, or the known part and `+ ?`, in the results, the Markdown report and `history`, and is never picked as **Best value** nor preferred on cost for **Best quality**.
 - **HTTP 529** (Anthropic's "overloaded") is retried like a 503; an account without credits (OpenAI's `insufficient_quota`, a 429) is no longer retried.

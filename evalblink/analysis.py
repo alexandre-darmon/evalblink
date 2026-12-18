@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 
-# Any tag whose pass-rate falls below this gets flagged (README: "below 70%").
+# Any tag whose pass-rate falls below this gets flagged (docs/reference.md: "below 70%").
 WARN_THRESHOLD = 70.0
 
 # Floor on cost so best-value ranking never divides by zero (free models cost $0).

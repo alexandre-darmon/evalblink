@@ -1,0 +1,45 @@
+# examples/gateway_auth.yaml: a company gateway with its own key header, certificate and limits.
+# Start with company_gateway.yaml; take from here the settings yours needs.
+#
+#   # .env in the current folder or a parent, or the environment
+#   CUSTOM_URL=https://llm-gateway.example.com/v1    # the API root, before /chat/completions
+#   CUSTOM_API_KEY=...
+#   CUSTOM_APP_ID=...
+#   CUSTOM_CA_BUNDLE=/path/to/company-ca.pem
+#
+#   evalblink validate examples/gateway_auth.yaml
+#   evalblink run examples/gateway_auth.yaml --limit 1
+#
+# Reference: docs/reference.md#company-llm-gateways
+name: "Ticket triage (gateway with its own auth)"
+
+providers:
+  custom:
+    base_url: "${CUSTOM_URL}"
+    api_key_env: CUSTOM_API_KEY           # the variable's NAME, never the key
+    api_key_header: X-API-Key             # default: Authorization
+    api_key_prefix: ""                    # "" sends the bare key (default: "Bearer" in Authorization only)
+    headers: {X-App-Id: "${CUSTOM_APP_ID}"}   # sent with every request
+    ca_bundle: "${CUSTOM_CA_BUNDLE}"      # your company's CA (PEM); or `system` for the OS certificates
+                                          # (pip install "evalblink[truststore]")
+    check_models: true                    # ask GET /models first, stop on an unknown name (default false here)
+    timeout: 120                          # seconds per attempt (default 600)
+    concurrency: 2                        # requests at a time to this gateway (default: the run's)
+    request_interval: 1                   # seconds between two requests to it (default: the run's)
+
+models:
+  - "custom:mistral-large"
+
+prompts:
+  - id: "v1"
+    template: |
+      Label this support ticket with one of: billing, bug, account, other.
+      Answer with the label only.
+
+      Ticket: {{ ticket }}
+
+test_cases:
+  - id: "double_charge"
+    variables: {ticket: "I was charged twice for my subscription this month."}
+    evaluation: exact_match
+    expected_output: "billing"

@@ -5,13 +5,16 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "evalblink"
 dynamic = ["version"]
-description = "Benchmark LLM prompts × models on your own data — quality and cost in one command, via OpenRouter."
+description = "Benchmark LLM prompts × models on your own data: quality, cost and latency in one command."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Alexandre Darmon" }]
 requires-python = ">=3.10"
-keywords = ["llm", "evaluation", "benchmark", "openrouter", "llm-as-judge", "cli"]
+keywords = [
+    "llm", "evaluation", "evals", "benchmark", "prompt-engineering", "llm-as-judge",
+    "openrouter", "openai", "anthropic", "ollama", "cli",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -35,6 +38,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/alexandre-darmon/evalblink"
+Documentation = "https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md"
 Issues = "https://github.com/alexandre-darmon/evalblink/issues"
 Changelog = "https://github.com/alexandre-darmon/evalblink/blob/main/CHANGELOG.md"
 

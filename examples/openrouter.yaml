@@ -5,7 +5,7 @@
 #   evalblink run examples/openrouter.yaml --dry-run    # cost estimate: no key, no completion call
 #   evalblink run examples/openrouter.yaml
 #
-# Every example in this folder labels the same support tickets, so you can see
+# Most examples in this folder label the same support tickets, so you can see
 # what changes from one setup to the next. Reference: docs/reference.md
 name: "Ticket triage (OpenRouter)"
 
