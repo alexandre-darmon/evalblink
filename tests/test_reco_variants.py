@@ -1580,12 +1580,23 @@ def test_auto_variants_use_the_whole_config_despite_run_filters(http, tmp_path, 
     assert _cli(["run", "bench.yaml", "--limit", "1"]) == 0
     loaded = _load(tmp_path / "bench.variants.yaml")
     assert len(loaded["test_cases"]) == 3  # all of them, not the filtered one
-    # plain `compare` would refuse runs with other filters: the step names both
+    # its cases differ from the whole benchmark's: `compare` would check nothing
+    out = capsys.readouterr().out
+    assert "evalblink run bench.variants.yaml" in out and "compare" not in out.replace(
+        "compares", ""
+    )
+
+
+def test_a_run_of_one_prompt_gets_compare_with_both_runs_named(http, tmp_path, capsys):
+    two = _answer(_variant("A {{ q }}"), _variant("{{ q }}?", strategy="concise"))
+    http(_reply("no"), _reply("no"), _reply("no"), _reply(two))
+    _bench(tmp_path, AUTO)
+    assert _cli(["run", "bench.yaml", "--prompt", "v1"]) == 0
     out = capsys.readouterr().out
     [record] = (tmp_path / "results").glob("*.json")
     run_id = json.loads(record.read_text())["run_id"]
     assert f"evalblink compare {run_id} <new run ID>" in out
-    assert "that run used --limit 1: name both runs" in out
+    assert "that run used --prompt v1: name both runs" in out
     assert "checks the prompts both runs share" in out
     assert "  evalblink compare   " not in out
 

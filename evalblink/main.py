@@ -1266,22 +1266,23 @@ def _print_variants(console, summary) -> None:
     path = _shell_path(summary["out"])
     # True whatever changed since that run (a prompt, its filters).
     shared = "checks the prompts both runs share"
-    if summary.get("filters"):
+    filters = summary.get("filters")
+    # A run of some cases only: `compare` would leave every combo out.
+    sliced = isinstance(filters, dict) and (filters.get("tag") or filters.get("limit"))
+    if filters:
         # Plain `compare` pairs runs with the same filters only: name both.
         compare_step = (
             f"evalblink compare {_shell_path(str(summary['run']))} <new run ID>",
-            (
-                f"{shared} (that run used"
-                f" {_fmt_filters(summary['filters'])}: name both runs)"
-            ),
+            (f"{shared} (that run used {_fmt_filters(filters)}: name both runs)"),
         )
     else:
         compare_step = ("evalblink compare", shared)
     steps = [
         (f"evalblink run {path} --dry-run", "its cost"),
         (f"evalblink run {path}", "replies already in the cache are reused"),
-        compare_step,
     ]
+    if not sliced:
+        steps.append(compare_step)
     width = max(len(command) for command, _ in steps)
     print("\nNext:")
     for command, why in steps:
@@ -1289,10 +1290,16 @@ def _print_variants(console, summary) -> None:
     print(
         "The new run's results table compares the variants with their base: each"
         " score\nwith its 95% interval, and the Best value line the best score per"
-        ' dollar.\nA difference "within noise" is not a real gain. `compare` shows'
-        " the variants\nonly as new combos: it checks the prompts both runs share."
-        " The variants were\nwritten from these test cases' results: confirm a gain"
-        " on new inputs before\nshipping."
+        ' dollar.\nA difference "within noise" is not a real gain.'
+    )
+    if not sliced:
+        print(
+            "`compare` shows the variants only as new combos: it checks the prompts"
+            " both\nruns share."
+        )
+    print(
+        "The variants were written from these test cases' results:\nconfirm a gain"
+        " on new inputs before shipping."
     )
 
 

@@ -1155,7 +1155,10 @@ def test_a_wrong_budget_gets_its_error_only(inference, top):
     assert not any("too low" in w for w in warnings)
 
 
-@pytest.mark.parametrize("inference", [{}, {"max_tokens": 50}, {"_max_tokens": 400}])
+@pytest.mark.parametrize(
+    "inference",
+    [{}, {"max_tokens": None}, {"max_tokens": 50}, {"_max_tokens": 400}],
+)
 def test_a_low_budget_for_a_judged_answer_is_still_a_warning(inference):
     errors, warnings = validate(_llm_judge_config(inference=inference))
     assert not errors and any("too low for llm_judge" in w for w in warnings)

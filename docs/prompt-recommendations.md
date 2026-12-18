@@ -52,8 +52,8 @@ With `auto: true`, step 2 happens at the end of every `run` that has a failed ca
 
 ```bash
 evalblink advanced-reco bench.yaml --variants 3      # → bench.variants.yaml (+ results/<run>.variants-<advisor>.md)
-evalblink run bench.variants.yaml                    # the original prompt comes from the cache; each variant is scored
-evalblink compare                                    # the original prompt didn't move (a filtered run: name both)
+evalblink run bench.variants.yaml                    # replies already in the cache are reused; each variant is scored
+evalblink compare                                    # checks the prompts both runs share (after `run -m` / `-p`: name both)
 ```
 
 The new run's results table is where the variants are compared with their base: each score with its 95 % interval, `within noise` when a difference isn't real, and the **Best value** line. `evalblink compare` lists the variants only as new combos (`only in B`): it checks that the prompts both runs share didn't move.

@@ -1011,7 +1011,10 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
     extra_body = inference.get("extra_body")
     misplaced_budget = inference.get("max_tokens") is None and (
         any(_is_typo(str(k), "max_tokens") for k in _user_keys(config))
-        or any(_is_typo(str(k), "max_tokens") for k in _user_keys(inference))
+        or any(
+            _is_typo(str(k), "max_tokens") and k != "max_tokens"
+            for k in _user_keys(inference)
+        )
         or any(
             _is_typo(str(k), "inference") and k != "inference"
             for k in _user_keys(config)
