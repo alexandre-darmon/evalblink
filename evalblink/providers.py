@@ -7,8 +7,8 @@ that server's ``/chat/completions`` with the prefix removed. Every other id goes
 to OpenRouter: its ids always have a ``vendor/`` before any colon
 (``openai/gpt-4o:free``), so a prefix without ``/`` is never one of them.
 
-``openai:``, ``anthropic:``, ``google:`` and ``mistral:`` (``CLOUD``) call the
-vendor directly with its key. Four servers are built in at their default local address; the config's
+``openai:`` and ``anthropic:`` (``CLOUD``) call the vendor directly with its
+key. Four servers are built in at their default local address; the config's
 ``providers:`` block moves one (``ollama: {base_url: http://gpu-box:11434/v1}``)
 or adds any other OpenAI-compatible endpoint — a company LLM gateway included,
 with its own auth header, extra headers, CA bundle and ``${VAR}`` references to
@@ -69,17 +69,6 @@ CLOUD = {
         "base_url": "https://api.anthropic.com/v1",
         "api_key_env": "ANTHROPIC_API_KEY",
         "catalog": "anthropic",
-    },
-    "google": {
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "api_key_env": "GEMINI_API_KEY",
-        "catalog": "google",
-    },
-    "mistral": {
-        "base_url": "https://api.mistral.ai/v1",
-        "api_key_env": "MISTRAL_API_KEY",
-        "catalog": "mistralai",
-        "rename": {"seed": "random_seed"},
     },
 }
 

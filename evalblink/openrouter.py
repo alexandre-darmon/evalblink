@@ -13,6 +13,7 @@ cache, retries and checks — with the provider's headers, and its own
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import math
@@ -23,6 +24,7 @@ import ssl
 import sys
 import threading
 import time
+from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit
 
 import httpx
 
@@ -39,8 +41,12 @@ MODELS_CACHE_FORMAT = 2
 MODELS_TTL_SECONDS = 24 * 3600
 
 # OpenRouter / upstream errors that are worth retrying: gateway timeouts and
-# transient overload from the provider it routes to, plus rate limiting.
-RETRYABLE_CODES = {408, 429, 502, 503, 504}
+# transient overload from the provider it routes to (529 is Anthropic's
+# "overloaded"), plus rate limiting.
+RETRYABLE_CODES = {408, 429, 502, 503, 504, 529}
+# A rate limit (429) that no wait lifts: OpenAI's codes for an account without
+# credits.
+NO_CREDIT_CODES = {"insufficient_quota", "credit_balance_exhausted"}
 MAX_RETRIES = 4
 # Free models are rate-limited per minute and upstream providers return 429 for
 # tens of seconds: back off much longer than for a flaky gateway (5s, 10s, 20s).
@@ -200,14 +206,15 @@ def _message_of(value, depth: int = 0) -> str:
     return clean_text(str(value))
 
 
-def _error_detail(error, body=None) -> str:
+def _error_texts(error, body=None) -> list[str]:
     """Everything the server says about ``error`` (a body's ``error`` field, or
-    a choice's): its message, then what a generic one ("Provider returned
-    error", "Bad Request") leaves out — the upstream provider's own message and
-    the moderation reasons in OpenRouter's ``metadata``, and the message next to
-    ``error`` in ``body``."""
-    text = _message_of(error)
-    more = []
+    a choice's), uncut: its message, then what a generic one ("Provider returned
+    error", "Bad Request") leaves out — its other fields (``details``), the
+    upstream provider's own message and the moderation reasons in OpenRouter's
+    ``metadata``, and the message next to ``error`` in ``body``."""
+    more = [_message_of(error)]
+    if isinstance(error, dict):
+        more += [_message_of(_readable(error.get(k))) for k in _MESSAGE_KEYS]
     metadata = error.get("metadata") if isinstance(error, dict) else None
     if isinstance(metadata, dict):
         raw = _message_of(metadata.get("raw"))
@@ -221,21 +228,98 @@ def _error_detail(error, body=None) -> str:
             more.append(f"Reasons: {reasons}")
     if isinstance(body, dict):
         more += [_message_of(body.get(k)) for k in _MESSAGE_KEYS if k != "error"]
-    for extra in more:
-        text = with_hint(text, _cut(extra, ERROR_DETAIL_MAX))
+    return [text for text in more if text]
+
+
+def _readable(details):
+    """``details`` without the typed entries that hold no message, as a gateway
+    passes Gemini's on (``{"@type": "…ErrorInfo", …}``): noise after the message."""
+    if not isinstance(details, list):
+        return details
+    return [
+        d
+        for d in details
+        if not (isinstance(d, dict) and "@type" in d)
+        or any(d.get(k) for k in _MESSAGE_KEYS)
+    ]
+
+
+def _error_detail(error, body=None, secrets: dict | None = None) -> str:
+    """:func:`_error_texts` as one message, without the request's ``secrets``.
+    Each text is masked before it is cut: a cut in the middle of a key would
+    leave its start unrecognised."""
+    text = ""
+    for part in _error_texts(error, body):
+        text = with_hint(text, _cut(_masked(part, secrets), ERROR_DETAIL_MAX))
+    named = [
+        _cut(_masked(name, secrets), RETRY_DETAIL_MAX)
+        for name in sorted(_named_fields(body if body is not None else error))
+        if name.lower() not in text.lower()
+    ]
+    if text and named:
+        text = with_hint(text, _cut(f"Parameter: {', '.join(named)}", ERROR_DETAIL_MAX))
     return text
 
 
-def _masked(text: str, headers: dict) -> str:
-    """``text`` without the request's secrets, should the server quote them
-    back: the values of ``headers`` (the key with and without its prefix)."""
+def _secrets(endpoint: Endpoint, headers: dict) -> dict:
+    """What the request carries that must not be shown, should the server quote
+    it back, each with what replaces it: the values of ``headers`` (the key with
+    and without its prefix, and each ``${VAR}`` in them) and, in a ``base_url``,
+    the user:password, the query values and what each ``${VAR}`` holds (shown as
+    written, as in the label)."""
+    found = {}
     for name, value in headers.items():
         if name in ("HTTP-Referer", "X-OpenRouter-Title"):  # evalblink's own
             continue
-        for secret in {str(value), str(value).rpartition(" ")[2]}:
-            if len(secret) >= 8:  # shorter: a word like "risk", not a secret
-                text = text.replace(secret, "***")
-    return text
+        for secret in (str(value), str(value).rpartition(" ")[2]):
+            found[secret] = "***"
+    pair = None
+    if endpoint.local:
+        for _, value in endpoint.headers:
+            for name in providers.variables(value):  # `Token token=${VAR}`
+                found[(os.environ.get(name) or "").strip()] = "***"
+        parts = urlsplit(_endpoint_url(endpoint))
+        if "@" in parts.netloc:
+            user, password = parts.username or "", parts.password or ""
+            pair = f"{unquote(user)}:{unquote(password)}"
+            basic = base64.b64encode(pair.encode()).decode()
+            hidden = [password, unquote(password), basic]
+            # Without a password, the user is the token.
+            hidden += [] if password else [user, unquote(user)]
+            found.update(dict.fromkeys(hidden, "***"))
+        for field in parts.query.split("&"):
+            name, _, value = field.partition("=")
+            if "version" not in name.lower():  # Azure's api-version: no secret
+                for secret in (value, unquote(value), unquote_plus(value)):
+                    found[secret] = "***"
+        for name in providers.variables(endpoint.base_url):
+            value = (os.environ.get(name) or "").strip()
+            if "://" not in value:  # a whole URL: its secret parts are above
+                for secret in (value, unquote(value)):
+                    found.setdefault(secret, f"${{{name}}}")
+    # Shorter than 8: a word like "risk", not a secret.
+    found = {secret: shown for secret, shown in found.items() if len(secret) >= 8}
+    if pair and not pair.endswith(":"):  # even a short password, with its user
+        found[pair] = "***"
+    return found
+
+
+def _masked(text: str, secrets: dict | None) -> str:
+    """``text`` with each of ``secrets`` replaced, in any case, as is or as a
+    server may write it: URL-encoded, or escaped in JSON or a Python repr."""
+    shown = {}
+    for secret, mask in (secrets or {}).items():
+        escaped = [json.dumps(secret)[1:-1], repr(secret)[1:-1]]
+        escaped += [f(e)[1:-1] for e in escaped for f in (json.dumps, repr)]  # twice
+        encoded = (quote(secret, safe=""), quote(secret), quote_plus(secret))
+        for form in (secret, *escaped, *encoded):
+            shown.setdefault(form.lower(), mask)
+    if not shown:
+        return text
+    # The longest first: a key with its prefix before the key alone.
+    forms = sorted(shown, key=len, reverse=True)
+    pattern = re.compile("|".join(map(re.escape, forms)), re.IGNORECASE)
+    return pattern.sub(lambda m: shown.get(m.group().lower(), "***"), text)
 
 
 # The fields of a completion result, as returned and as cached.
@@ -246,7 +330,11 @@ def _result_problem(result) -> str | None:
     """Why a completion result (fresh or cached) is unusable, or ``None``."""
     content = result.get("response")
     if not isinstance(content, str) or not content.strip():
-        what = "null" if content is None else f"empty/non-text ({content!r})"
+        what = (
+            "null"
+            if content is None
+            else f"empty/non-text ({_cut(repr(content), RETRY_DETAIL_MAX)})"
+        )
         return f"{what} content"
     if not all(is_number(result.get(k)) for k in _RESULT_KEYS[1:]):
         return "malformed usage: " + str({k: result.get(k) for k in _RESULT_KEYS[1:]})
@@ -589,19 +677,6 @@ def _env_proxy(endpoint: Endpoint) -> str | None:
         return None
 
 
-_API_KEY = re.compile(r"\bapi[ _-]?key\b", re.IGNORECASE)
-
-
-def _bad_key(endpoint: Endpoint, status, error) -> bool:
-    """A vendor that answers a wrong key with HTTP 400 (Google: "API key not
-    valid", "Please pass a valid API key") rather than 401."""
-    return (
-        endpoint.cloud
-        and status == 400
-        and bool(_API_KEY.search(_message_of(error) if error is not None else ""))
-    )
-
-
 def auth_hint(endpoint: Endpoint) -> str:
     """What to check when ``endpoint`` rejects the request's credentials."""
     if not endpoint.local:
@@ -708,17 +783,6 @@ def _usage_value(usage: dict, key: str, endpoint: Endpoint):
     return 0 if value is None else value
 
 
-def _completion_tokens(usage: dict, endpoint: Endpoint):
-    """The billed output tokens. A vendor whose ``completion_tokens`` leaves out
-    the thinking (Gemini) still counts it in ``total_tokens``."""
-    count = _usage_value(usage, "completion_tokens", endpoint)
-    if endpoint.cloud:
-        total, prompt = usage.get("total_tokens"), usage.get("prompt_tokens")
-        if all(is_number(v) for v in (total, prompt, count)):
-            return max(count, total - prompt)
-    return count
-
-
 def _content_text(content):
     """A reply's text. A reasoning model may answer with a list of chunks
     (Mistral's ``thinking`` then ``text``): its text ones, joined. Anything
@@ -736,7 +800,8 @@ def _content_text(content):
     return content
 
 
-# (provider, address, model) → the request fields that model refuses.
+# (provider, address, model) → what that model refuses: (field, value) pairs,
+# the value None for a field refused whatever it holds (`max_tokens`).
 _refused_by: dict = {}
 _refused_lock = threading.Lock()
 
@@ -745,21 +810,59 @@ def _served(endpoint: Endpoint) -> tuple:
     return endpoint.provider, endpoint.base_url, endpoint.model
 
 
-def _refused_field(endpoint: Endpoint, status, error, full, body: dict) -> str | None:
+def _named_fields(value, depth: int = 0) -> set[str]:
+    """The request fields an error body points at: each ``param`` / ``field`` /
+    ``loc`` (FastAPI: ``["body", "temperature"]``) in it. Never any other text,
+    such as the request FastAPI quotes back under ``input``."""
+    if depth > 5:
+        return set()
+    if isinstance(value, list):
+        return set().union(*(_named_fields(v, depth + 1) for v in value))
+    if not isinstance(value, dict):
+        return set()
+    found = set()
+    for key in ("param", "field", "loc"):
+        named = value.get(key)
+        named = named if isinstance(named, list) else [named]
+        # `body` is FastAPI's word for where the field is; LiteLLM sends "None".
+        found |= {
+            n
+            for n in named
+            if isinstance(n, str) and n.lower() not in ("", "body", "none", "null")
+        }
+    for key in (*_MESSAGE_KEYS, "errors"):
+        found |= _named_fields(value.get(key), depth + 1)
+    return found
+
+
+_UNSUPPORTED = re.compile(
+    r"unsupported|not (supported|permitted|allowed)|unrecogni[sz]ed|unknown",
+    re.IGNORECASE,
+)
+
+
+def _refused_field(
+    endpoint: Endpoint, status, error, full, body: dict, text: str = ""
+) -> str | None:
     """The field of ``body`` a vendor or gateway says its model doesn't take:
     ``temperature`` (recent Claude models and OpenAI's reasoning models accept
     only their default) or ``max_tokens`` (OpenAI's reasoning models want
-    ``max_completion_tokens``). OpenRouter adapts the request itself."""
+    ``max_completion_tokens``). ``text`` is the raw body, read when it isn't a
+    JSON object (``full`` is None). OpenRouter adapts the request itself."""
     if not endpoint.local or status not in (400, 422):
         return None
-    said = _error_detail(error, full) or _message_of(full)
-    param = error.get("param") if isinstance(error, dict) else None
-    if "max_tokens" in body and "max_completion_tokens" in said:
+    said = " ".join(_error_texts(error, full)) or _message_of(full) or text
+    named = _named_fields(full)
+    # Named without its new name: only when refused, not for a value too large.
+    if "max_tokens" in body and (
+        "max_completion_tokens" in said
+        or ("max_tokens" in named and _UNSUPPORTED.search(said))
+    ):
         return "max_tokens"
     # A value outside 0–1 may just be out of range: the user's error to see.
     sent = body.get("temperature")
     in_range = is_number(sent) and 0 <= sent <= 1
-    if in_range and (param == "temperature" or "temperature" in said.lower()):
+    if in_range and ("temperature" in said.lower() or "temperature" in named):
         return "temperature"
     return None
 
@@ -773,13 +876,15 @@ def _without(body: dict, refused: str) -> dict:
 
 
 def _remember_refusal(endpoint: Endpoint, refused: str, model, temperature) -> None:
-    """Spare the model's next calls the refusal; a dropped temperature changes
-    the replies, so it is said, once per model."""
+    """Spare the model's next calls the refusal — of that temperature only: a
+    model that refuses the judge's 0 may take the candidates' 0.7. A dropped
+    temperature changes the replies, so it is said, once per model and value."""
+    entry = (refused, temperature if refused == "temperature" else None)
     with _refused_lock:
         known = _refused_by.get(_served(endpoint), ())
-        if refused in known:
+        if entry in known:
             return
-        _refused_by[_served(endpoint)] = (*known, refused)
+        _refused_by[_served(endpoint)] = (*known, entry)
     if refused == "temperature":
         print(
             f"⚠  {model} doesn't accept temperature {temperature:g}: it runs at its"
@@ -789,13 +894,18 @@ def _remember_refusal(endpoint: Endpoint, refused: str, model, temperature) -> N
         )
 
 
-def _priced(result: dict, endpoint: Endpoint) -> dict:
+def _priced(result: dict, endpoint: Endpoint, reported: bool = False) -> dict:
     """``result`` with its cost from the provider's ``pricing`` when it prices
     this model: prompt tokens × input + completion tokens × output. The price
     the user configured (their contract price) wins over a cost the server
     reports. Applied on the way out, to a fresh reply and a cache hit alike,
-    so the cache keeps the server's figures and a price change needs no refetch."""
+    so the cache keeps the server's figures and a price change needs no refetch.
+    ``reported``: the server gave a cost, 0 included."""
     if endpoint.price is None:
+        # `pricing` without this model, and no cost from the server: unknown,
+        # not free — unless the server says 0.
+        if endpoint.has_pricing and not (result["cost"] or reported):
+            return {**result, "cost_unknown": True}
         return result
     price_in, price_out = endpoint.price
     cost = result["prompt_tokens"] * price_in + result["completion_tokens"] * price_out
@@ -898,16 +1008,19 @@ def openrouter_request(
                     "from_cache": True,
                 },
                 endpoint,
+                cached.get("cost_reported") is True,
             )
 
     headers = _endpoint_headers(endpoint)
+    secrets = _secrets(endpoint, headers)
     label = _label(endpoint)
     # What is sent: the payload under the vendor's field names (the cache key
     # keeps ours), minus what this model is known to refuse (`_adapted`).
     names = dict(endpoint.rename)
     body = {names.get(k, k): v for k, v in payload.items()}
-    for refused in _refused_by.get(_served(endpoint), ()):
-        body = _without(body, refused)
+    for refused, value in _refused_by.get(_served(endpoint), ()):
+        if value is None or body.get(refused) == value:
+            body = _without(body, refused)
     adapted = []  # what this call leaves out after a refusal
     if endpoint.local:
         url = _endpoint_url(endpoint, "chat/completions")
@@ -919,8 +1032,11 @@ def openrouter_request(
     # OpenRouter free/slow models 504 intermittently; retry transient failures so a
     # single flaky call doesn't abort the whole benchmark run. Backoff: 1s, 2s, 4s,
     # longer for rate limits (see _backoff). A transient code may arrive on the
-    # HTTP status line or in the JSON error body.
-    for attempt in range(MAX_RETRIES):
+    # HTTP status line or in the JSON error body. A request repeated without a
+    # refused field is no retry: it doesn't use up an attempt (each field can be
+    # left out only once).
+    attempt = 0
+    while True:
         if CANCELLED.is_set():  # Ctrl-C: no new attempt, no more retries
             raise RuntimeError("cancelled")
         last = attempt == MAX_RETRIES - 1
@@ -973,40 +1089,46 @@ def openrouter_request(
                 flush=True,
             )
             time.sleep(2**attempt)
+            attempt += 1
             continue
 
         status = response.status_code
-        # Google wraps its error body in a list.
+        # A gateway to Gemini may pass on its error body as is: in a list.
         if isinstance(full, list) and len(full) == 1 and isinstance(full[0], dict):
             full = full[0] if "error" in full[0] else None
         if not isinstance(full, dict):  # also a bare JSON list / string / null
             full = None
         error = full.get("error") if full is not None else None
         code = error.get("code") if isinstance(error, dict) else None
-        transient = status in RETRYABLE_CODES or (
-            isinstance(code, int) and code in RETRYABLE_CODES
+        kind = error.get("type") if isinstance(error, dict) else None
+        no_credit = any(c in NO_CREDIT_CODES for c in (code, kind) if type(c) is str)
+        transient = not no_credit and (
+            status in RETRYABLE_CODES
+            or (isinstance(code, int) and code in RETRYABLE_CODES)
         )
         failed = status >= 400 or full is None or error is not None
         rate_limited = 429 in (status, code)
-        refused = _refused_field(endpoint, status, error, full, body)
-        if refused and not last:
+        raw = "" if full is not None else response.text
+        refused = _refused_field(endpoint, status, error, full, body, raw)
+        if refused:
             body = _without(body, refused)
             adapted.append(refused)
             continue
         if failed and transient and not last:
             headers_in = getattr(response, "headers", None) or {}
             wait = _backoff(attempt, rate_limited, headers_in.get("retry-after"))
-            said = _error_detail(error, full)
+            said = _error_detail(error, full, secrets)
             if error is None and not said:  # no message field: the body itself
-                said = _message_of(full or response.text)
-            said = _cut(_masked(said, headers), RETRY_DETAIL_MAX)
+                said = _masked(_message_of(full or response.text), secrets)
+            said = _cut(said, RETRY_DETAIL_MAX)
             print(
-                f"{label} {code or status} for {model} (attempt {attempt + 1}/{MAX_RETRIES});"
+                f"{label} {_masked(str(code or status), secrets)} for {model} (attempt {attempt + 1}/{MAX_RETRIES});"
                 f" retrying in {wait:.0f}s" + (f": {said}" if said else "..."),
                 file=sys.stderr,
                 flush=True,
             )
             time.sleep(wait)
+            attempt += 1
             continue
         break
 
@@ -1015,13 +1137,15 @@ def openrouter_request(
     # Refused credentials: which key (OPENROUTER_API_KEY, or the provider's).
     # OpenRouter's 403 is a moderation block, not the key: only its 401 is.
     refused = (401, 403) if endpoint.local else (401,)
-    if status in refused or code in refused or _bad_key(endpoint, status, error):
+    if status in refused or code in refused:
         hint = auth_hint(endpoint)
     if error is not None:
-        message = _masked(_error_detail(error, full), headers)
+        message = _error_detail(error, full, secrets)
         # The body's own code only when it says more than the status line
         # (local servers send `"code": null`).
-        shown = f" {code}" if code is not None and str(code) != str(status) else ""
+        shown = ""
+        if code is not None and str(code) != str(status):
+            shown = f" {_masked(str(code), secrets)}"
         detail = f": {message}" if message else ""
         raise RuntimeError(
             with_hint(f"{label} error{shown} (HTTP {status}){detail}", hint)
@@ -1030,21 +1154,23 @@ def openrouter_request(
         raise RuntimeError(
             with_hint(
                 f"{label} returned a non-JSON response (HTTP {status}):"
-                f" {_masked(response.text, headers)[:ERROR_DETAIL_MAX]!r}",
+                f" {_masked(response.text, secrets)[:ERROR_DETAIL_MAX]!r}",
                 hint,
             )
         )
     if status >= 400:
-        said = _masked(str(full), headers)[:ERROR_DETAIL_MAX]
+        # `{"object": "error", "message": …}` (vLLM), or a body in no known shape.
+        said = _error_detail(None, full, secrets)
+        said = said or _masked(str(full), secrets)[:ERROR_DETAIL_MAX]
         raise RuntimeError(with_hint(f"{label} HTTP {status}: {said}", hint))
     for refused in adapted:  # it answered without them: they were the problem
         _remember_refusal(endpoint, refused, model, temperature)
     try:
         usage = full["usage"] if not endpoint.local else full.get("usage") or {}
         request_result = {
-            "response": _content_text(full["choices"][0]["message"]["content"]),
+            "response": _content_text(full["choices"][0]["message"].get("content")),
             "prompt_tokens": _usage_value(usage, "prompt_tokens", endpoint),
-            "completion_tokens": _completion_tokens(usage, endpoint),
+            "completion_tokens": _usage_value(usage, "completion_tokens", endpoint),
             "cost": _usage_value(usage, "cost", endpoint),
             "latency_s": round(latency, 3),
             "finish_reason": _finish(full["choices"][0].get("finish_reason")),
@@ -1053,24 +1179,28 @@ def openrouter_request(
         raise RuntimeError(
             f"{label} returned a malformed response (HTTP {status},"
             f" {type(exc).__name__}: {exc}):"
-            f" {_masked(str(full), headers)[:ERROR_DETAIL_MAX]}"
+            f" {_masked(str(full), secrets)[:ERROR_DETAIL_MAX]}"
         ) from exc
     problem = _result_problem(request_result)
     if problem:
         finish = full["choices"][0].get("finish_reason")
-        reason = f" (finish_reason: {finish})" if finish else ""
+        reason = f" (finish_reason: {_masked(str(finish), secrets)})" if finish else ""
         # The provider failed midway: OpenRouter puts the error in the choice.
         failure = full["choices"][0].get("error")
         if failure:
-            said = _masked(_error_detail(failure), headers)
+            said = _error_detail(failure, secrets=secrets)
             raise RuntimeError(f"{label} returned {problem}{reason}: {said}")
         raise RuntimeError(
             f"{label} returned {problem}.{_empty_hint(problem, finish)}{reason}"
         )
     request_result["response"] = clean_text(request_result["response"])
+    cost = usage.get("cost") if endpoint.local else None
+    reported = is_number(cost) and cost >= 0
     if use_cache:
-        _cache_set(key, request_result)
-    return _priced({**request_result, "from_cache": False}, endpoint)
+        _cache_set(
+            key, {**request_result, **({"cost_reported": True} if reported else {})}
+        )
+    return _priced({**request_result, "from_cache": False}, endpoint, reported)
 
 
 def _finish(value) -> str | None:
@@ -1261,7 +1391,7 @@ def fetch_local_models(client: httpx.Client, endpoint: Endpoint) -> list[str] | 
             body = None
         said = ""
         if isinstance(body, dict):
-            said = _masked(_error_detail(body.get("error"), body), headers)
+            said = _error_detail(body.get("error"), body, _secrets(endpoint, headers))
         raise Rejected(with_hint(f"{what} (HTTP {response.status_code}): {said}", hint))
     try:
         data = response.json().get("data") if response.status_code < 400 else None
@@ -1269,8 +1399,6 @@ def fetch_local_models(client: httpx.Client, endpoint: Endpoint) -> list[str] | 
         return None
     if not isinstance(data, list):
         return None
-    ids = [
+    return [
         m["id"] for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)
     ]
-    # Google lists `models/gemini-…` and serves `gemini-…`.
-    return [i.removeprefix("models/") for i in ids] if endpoint.cloud else ids

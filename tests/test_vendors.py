@@ -1,4 +1,4 @@
-"""``openai:``, ``anthropic:``, ``google:``, ``mistral:``: the vendors' own APIs."""
+"""``openai:`` and ``anthropic:``: the vendors' own APIs."""
 
 from __future__ import annotations
 
@@ -17,8 +17,6 @@ from evalblink.validator import validate
 KEYS = {
     "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
-    "google": "GEMINI_API_KEY",
-    "mistral": "MISTRAL_API_KEY",
 }
 CATALOG = {
     "openai/gpt-x": {"prompt": 1e-6, "completion": 4e-6},
@@ -82,7 +80,7 @@ def test_each_vendor_gets_its_key_at_its_address(client_factory, name):
 
 def test_the_request_uses_the_vendors_field_names(client_factory):
     sent = {}
-    for model in ("openai:m", "mistral:m", "anthropic:m", "google:m"):
+    for model in ("openai:m", "anthropic:m"):
         client = client_factory([_reply()])
         openrouter_request(
             client, "p", model, max_tokens=7, use_cache=False, params={"seed": 3}
@@ -90,8 +88,7 @@ def test_the_request_uses_the_vendors_field_names(client_factory):
         body = client.calls[0]["json"]
         sent[model] = {k: v for k, v in body.items() if v in (3, 7)}
     assert sent["openai:m"] == {"max_completion_tokens": 7, "seed": 3}
-    assert sent["mistral:m"] == {"max_tokens": 7, "random_seed": 3}
-    assert sent["anthropic:m"] == sent["google:m"] == {"max_tokens": 7, "seed": 3}
+    assert sent["anthropic:m"] == {"max_tokens": 7, "seed": 3}
 
 
 def _refusal(message="`temperature` is not supported by this model", param=None):
@@ -137,49 +134,34 @@ def test_other_temperature_errors_are_shown(client_factory, model, temperature, 
         )
 
 
-def test_googles_listed_error_is_read(client_factory):
+def test_an_error_in_a_list_is_read(client_factory):
     body = [{"error": {"code": 400, "message": "API key not valid."}}]
     with pytest.raises(RuntimeError) as exc:
         openrouter_request(
             client_factory([httpx.Response(400, json=body)]),
             "p",
-            "google:m",
+            "gw:m",
             use_cache=False,
+            providers_config=GW,
         )
     assert "error (HTTP 400): API key not valid." in str(exc.value)
-    assert str(exc.value).endswith("Check GEMINI_API_KEY.")
-
-
-def test_a_bad_request_about_something_else_names_no_key(client_factory):
-    body = {"error": {"message": "Unknown model m", "code": 400}}
-    with pytest.raises(RuntimeError) as exc:
-        openrouter_request(
-            client_factory([httpx.Response(400, json=body)]),
-            "p",
-            "google:m",
-            use_cache=False,
-        )
-    assert "GEMINI_API_KEY" not in str(exc.value)
 
 
 def test_a_refused_key_names_its_variable(client_factory):
     refused = httpx.Response(401, json={"detail": "Unauthorized"})
-    with pytest.raises(RuntimeError, match=r"Check MISTRAL_API_KEY\.$"):
-        openrouter_request(client_factory([refused]), "p", "mistral:m", use_cache=False)
+    with pytest.raises(RuntimeError, match=r"Check ANTHROPIC_API_KEY\.$"):
+        openrouter_request(
+            client_factory([refused]), "p", "anthropic:m", use_cache=False
+        )
 
 
-def test_thinking_chunks_and_tokens(client_factory):
+def test_thinking_chunks(client_factory):
     chunks = [
         {"type": "thinking", "thinking": [{"type": "text", "text": "hmm"}]},
         {"type": "text", "text": "bil"},
         {"type": "text", "text": "ling"},
     ]
-    client = client_factory([_reply(chunks), _reply(total_tokens=60)])
-    first = openrouter_request(client, "p", "mistral:m", use_cache=False)
-    assert first["response"] == "billing" and first["completion_tokens"] == 2
-    # Gemini counts the thinking only in total_tokens, and bills it as output.
-    second = openrouter_request(client, "p", "google:m", use_cache=False)
-    assert second["completion_tokens"] == 50
+    assert _ask(client_factory([_reply(chunks)]))["response"] == "billing"
 
 
 def test_your_own_server_under_a_vendors_name_gets_none_of_its_defaults(
@@ -223,7 +205,6 @@ def test_a_missing_key_stops_the_run(monkeypatch):
         ("anthropic:claude-opus-5", "anthropic/claude-opus-5"),
         ("anthropic:claude-haiku-4-5-20251001", "anthropic/claude-haiku-4.5"),
         ("anthropic:claude-3-5-haiku-20241022", "anthropic/claude-3.5-haiku"),
-        ("mistral:mistral-medium-3-5", "mistralai/mistral-medium-3-5"),
         ("ollama:m", None),
     ],
 )
@@ -271,25 +252,6 @@ def test_no_catalog_leaves_the_cost_unknown(monkeypatch):
     assert estimate.estimate(config, {})["missing_pricing"] == ["openai:gpt-x"]
 
 
-def test_an_unpriced_vendor_model_costs_0_in_a_run(monkeypatch, client_factory):
-    # `--dry-run` calls its cost unknown; a run counts $0 (never None), as
-    # the warning says.
-    monkeypatch.setattr(openrouter, "fetch_models", lambda client: {})
-    console, out = _console()
-    config = main._with_catalog_prices(
-        _config("openai:gpt-x"), ["openai:gpt-x"], console
-    )
-    assert "a run counts it as $0" in out.getvalue()
-    result = openrouter_request(
-        client_factory([_reply()]),
-        "p",
-        "openai:gpt-x",
-        use_cache=False,
-        providers_config=config["providers"],
-    )
-    assert result["cost"] == 0
-
-
 def _live_module():
     """tests/test_vendors_live.py, imported without running its live tests."""
     path = Path(__file__).with_name("test_vendors_live.py")
@@ -329,7 +291,7 @@ def test_the_live_run_check_holds_its_own_bars():
 
 def test_the_judge_warning_knows_the_vendors():
     assert "shares vendor 'openai'" in judge_vendor_warning("openai:a", ["openai/b"])
-    assert "mistralai" in judge_vendor_warning("mistralai/a", ["mistral:b"])
+    assert "anthropic" in judge_vendor_warning("anthropic/a", ["anthropic:b"])
     assert judge_vendor_warning("openai:a", ["anthropic:b"]) is None
 
 

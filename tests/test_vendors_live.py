@@ -1,5 +1,7 @@
-"""Live checks of every vendor evalblink calls: OpenRouter, OpenAI, Anthropic,
-Google and Mistral, each through its own API and key.
+"""Live checks of each vendor's API on its own: OpenRouter, OpenAI and
+Anthropic, each with its own key, and Ollama. tests/test_live.py runs the whole
+command on whichever key is set; this module checks every vendor's request
+path (renamed fields, refused temperature, JSON, judge, wrong key).
 
 Skipped unless ``EVALBLINK_VENDOR_TESTS=1``. Ollama runs too when
 ``EVALBLINK_LIVE_MODEL_OLLAMA`` names a pulled model (``ollama:qwen2.5:3b``). A vendor whose key is unset is

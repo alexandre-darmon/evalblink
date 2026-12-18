@@ -455,9 +455,11 @@ def estimate_tokens(config, s) -> tuple[int, int]:
 
 def call_summary(result) -> str:
     """``1,234 prompt + 567 completion tokens, $0.000123``."""
+    unknown = result.get("cost_unknown")
+    cost = "cost unknown" if unknown else reporter.fmt_usd(result["cost"])
     text = (
         f"{result['prompt_tokens']:,} prompt + {result['completion_tokens']:,}"
-        f" completion tokens, {reporter.fmt_usd(result['cost'])}"
+        f" completion tokens, {cost}"
     )
     # A cache hit reports the original call's tokens and cost.
     return text + (
