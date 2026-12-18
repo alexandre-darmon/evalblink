@@ -33,7 +33,7 @@ dependencies = [
     "jsonschema>=4.18",  # the json_schema scorer
     "python-dotenv>=1.0",
     "PyYAML>=6.0",
-    "rich>=13.0",
+    "rich>=15.0.0",
 ]
 
 [project.urls]
