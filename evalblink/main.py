@@ -239,7 +239,8 @@ def _with_catalog_prices(config, called, console):
     """``config`` with a price for each called vendor model (``openai:…``) that
     ``providers.<name>.pricing`` doesn't price: the vendors' APIs report no
     cost, and a paid model must not read $0. The price is the same model's in
-    OpenRouter's public catalog; without one its cost is unknown, and said so."""
+    OpenRouter's public catalog; without one, ``--dry-run`` shows its cost as
+    unknown and a run counts it as $0, and a warning says so."""
     wanted = {}
     for model in called:
         if providers.is_local(model):
@@ -269,7 +270,9 @@ def _with_catalog_prices(config, called, console):
                 for key, cost in zip(providers.PRICE_KEYS, costs)
             }
             priced.append(model)
-        # Even empty, `pricing` makes an unpriced model "unknown", not $0.
+        # Even empty, `pricing` makes `--dry-run` show an unpriced model's cost
+        # as unknown, not $0; a run still counts it as $0 (the vendor's API
+        # reports no cost), which the warning below says.
         block[name] = {**entry, "pricing": pricing}
     if priced:
         console.print(

@@ -29,6 +29,9 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 - **The terminal points to the Markdown report only for what it holds**: the confusion matrix up to 12 labels, else the list of confusions when there are any, else nothing.
 - **`compare --detailed` lists a label as changed only when a figure it shows moves** by a whole point; its F1 Δ is the difference of the two figures shown, so a row never reads `100% → 100%` with Δ `0`.
 
+### Tests
+- **The live vendor checks report what broke.** `vendors.yml` runs pytest with `-rfEs`, so its job summary lists failed and errored tests (a required vendor without its key is an error), and runs on pull requests that change `evalblink/starter.py` (the OpenRouter model it calls). The whole-run check now requires 2 of its 3 cases to pass (it compared a percentage with 2/3) and accepts $0 only for a model the run warned it has no price for. The offline suite pins `COLUMNS=80`, so it passes in a narrow terminal.
+
 ## [0.3.0] — 2026-12-18
 
 A minor release: calling the vendors' own APIs (`openai:`, `anthropic:`, `google:`, `mistral:`) is new, and the GitHub Action now installs its own release.

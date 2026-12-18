@@ -5,11 +5,11 @@ A bug or an idea: open an issue with one of the [issue forms](https://github.com
 ```bash
 git clone https://github.com/alexandre-darmon/evalblink && cd evalblink
 pip install -e ".[dev]"
-pytest -q                         # offline, ~6 s: no API key, no network
+pytest -q                         # offline, ~30 s: no API key, no network
 ruff check . && ruff format .
 ```
 
-- **Tests stay offline.** `tests/conftest.py` fails any real HTTP request; use the `client_factory` fake or a fake `httpx.Client.post`. The one network test (`tests/test_models_live.py`) only runs with `EVALBLINK_NETWORK_TESTS=1`, weekly in CI.
+- **Tests stay offline.** `tests/conftest.py` fails any real HTTP request; use the `client_factory` fake or a fake `httpx.Client.post`. Two live suites are skipped unless asked for: `tests/test_models_live.py` (the shipped OpenRouter ids) with `EVALBLINK_NETWORK_TESTS=1`, weekly in CI (`models-check.yml`), and `tests/test_vendors_live.py` (each vendor whose key is set, and Ollama) with `EVALBLINK_VENDOR_TESTS=1`, in `vendors.yml` on pushes to `main`, pull requests that touch the API code, weekly and on demand. `tests/conftest.py` gives every test an 80-column terminal (`COLUMNS`).
 - **Docs are tested.** `tests/test_docs_drift.py` checks that every complete YAML config in README.md, docs/*.md, docs/internal/PRD.md and docs/guides/ validates, that every file in `benchmarks/` and `examples/` validates, that every flag in the reference's Commands block exists, that every config key and CLI option is documented, that links between the docs resolve (files and heading anchors), and that the README keeps its sections, stays under 1000 words (code blocks pinned, so prose can't hide in one) and shows `evalblink demo`'s real output. Update the docs with the code.
 - **Where docs go.** A user-visible change usually touches several places:
   - `README.md`: the short overview (at most 1000 words): the demo, how to read its output, getting started, why evalblink and when to use something else. Its links are absolute (`https://github.com/alexandre-darmon/evalblink/blob/main/…`) so they work on PyPI. Anything longer goes in a docs page.

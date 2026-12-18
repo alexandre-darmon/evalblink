@@ -6,6 +6,7 @@ artifact the same way; these checks keep it that way, and keep every
 publish behind the release gates.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -150,3 +151,49 @@ def test_a_release_is_checked_from_pypi_after_the_upload():
     assert "evalblink==$version" in script
     assert "examples/*.yaml benchmarks/*.yaml" in script
     assert 'evalblink" validate' in script
+
+
+def _vendor_steps():
+    workflow = _load("vendors.yml")
+    return [step for job in workflow["jobs"].values() for step in job.get("steps", [])]
+
+
+def test_the_vendors_summary_names_what_failed():
+    # `-rs` alone replaces pytest's default `-rfE`: no FAILED / ERROR line
+    # would reach the summary. A required vendor without its key is an ERROR
+    # (pytest.fail in a fixture), and a tally can hold only skips and errors.
+    runs = [s["run"] for s in _vendor_steps() if "pytest" in s.get("run", "")]
+    assert runs
+    for run in runs:
+        flags = next(w for w in run.split() if w.startswith("-r"))
+        assert "a" in flags or {"f", "E", "s"} <= set(flags[2:]), run
+    [summary] = [s["run"] for s in _vendor_steps() if s.get("name") == "Summary"]
+    pattern = re.search(r'grep -E "([^"]+)" vendors\.txt', summary).group(1)
+    output = [
+        "FAILED tests/test_vendors_live.py::test_a_run_end_to_end[openai] - assert 0",
+        "ERROR tests/test_vendors_live.py::test_judge[openai] - Failed: unset",
+        "SKIPPED [1] tests/test_vendors_live.py:90: MISTRAL_API_KEY is unset",
+        "1 passed, 28 skipped, 8 deselected, 7 errors in 0.61s",
+        "28 skipped, 7 errors in 0.61s",
+        "1 failed in 0.01s",
+        "....s.F",
+    ]
+    shown = [line for line in output if re.search(pattern, line)]
+    assert shown == [output[0], output[1], *output[3:6]]
+
+
+def test_the_vendors_pull_request_filter_covers_what_the_live_tests_call():
+    # A pull request changing a module the live tests import (the OpenRouter
+    # model is starter.PAID_MODEL) runs them.
+    workflow = _load("vendors.yml")
+    on = workflow.get(True, workflow.get("on"))
+    paths = set(on["pull_request"]["paths"])
+    source = (WORKFLOWS.parent.parent / "tests" / "test_vendors_live.py").read_text(
+        encoding="utf-8"
+    )
+    imported = re.search(r"^from evalblink import (.+)$", source, re.MULTILINE).group(1)
+    modules = {name.strip() for name in imported.split(",")}
+    assert modules
+    for module in modules:
+        assert f"evalblink/{module}.py" in paths, module
+    assert {"examples/vendors.yaml", "tests/test_vendors_live.py"} <= paths

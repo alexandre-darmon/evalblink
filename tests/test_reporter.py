@@ -12,6 +12,12 @@ from evalblink import reporter
 from evalblink.reporter import _build_data, _slugify, write
 
 
+def test_every_test_sees_an_80_column_terminal():
+    # Tests that read wrapped tables pass whatever COLUMNS the shell exports
+    # (conftest pins it).
+    assert reporter.make_console().width == 80
+
+
 def test_slugify_lowercases_and_hyphenates():
     assert (
         _slugify("Customer Support Classification") == "customer-support-classification"

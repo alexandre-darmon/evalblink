@@ -52,6 +52,14 @@ _NETWORK_ENV = [
 
 
 @pytest.fixture(autouse=True)
+def _terminal_width(monkeypatch):
+    """Rich sizes its consoles from ``COLUMNS``: every test sees an
+    80-column terminal, whatever the shell exports (a test about another
+    width sets its own)."""
+    monkeypatch.setenv("COLUMNS", "80")
+
+
+@pytest.fixture(autouse=True)
 def _no_keep_awake(monkeypatch):
     """No test may start a real ``caffeinate`` / ``systemd-inhibit`` or change
     Windows' execution state; ``tests/test_keep_awake.py`` fakes them."""

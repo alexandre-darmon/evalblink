@@ -261,18 +261,27 @@ def test_a_run_end_to_end(tmp_path, monkeypatch, capsys, vendor):
     [record_path] = (tmp_path / "results").glob("*.json")
     record = json.loads(record_path.read_text(encoding="utf-8"))
     [combo] = record["results"]
+    check_run(combo, vendor, out.out + out.err)
+
+
+def check_run(combo, vendor, output):
+    """What the whole run of :func:`test_a_run_end_to_end` must show
+    (``output``: what it printed). tests/test_vendors.py checks it offline."""
     cases = combo["test_cases"]
     assert [c.get("status") for c in cases if c.get("error")] == []
     assert all(c["match_score"] is not None for c in cases)
     assert all(c["latency_s"] > 0 for c in cases)
-    assert combo["score"] >= 2 / 3, cases
+    # At least 2 of the 3 cases pass (`score` is a percentage).
+    assert combo["success"] >= 2, cases
     assert combo["latency_p50_s"] > 0
     # The vendors' prices come from OpenRouter's catalog; OpenRouter bills;
-    # a local server costs nothing.
-    if vendor == LOCAL:
+    # a local server costs nothing. A vendor model the catalog doesn't price
+    # (the dry-run test names it), or a catalog that couldn't be fetched,
+    # counts $0 in a run, with a warning.
+    if vendor == LOCAL or "No price for" in output:
         assert combo["total_cost"] == 0, combo
     else:
-        assert combo["total_cost"] is None or combo["total_cost"] > 0, combo
+        assert combo["total_cost"] > 0, combo
 
 
 def test_dry_run_prices_the_shipped_example(capsys):
