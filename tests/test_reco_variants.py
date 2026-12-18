@@ -1586,7 +1586,7 @@ def test_auto_variants_use_the_whole_config_despite_run_filters(http, tmp_path, 
     run_id = json.loads(record.read_text())["run_id"]
     assert f"evalblink compare {run_id} <new run ID>" in out
     assert "that run used --limit 1: name both runs" in out
-    assert "the original prompts didn't move" in out
+    assert "checks the prompts both runs share" in out
     assert "  evalblink compare   " not in out
 
 
@@ -1597,7 +1597,7 @@ def test_unfiltered_runs_get_plain_compare(http, tmp_path, capsys):
     assert _cli(["advanced-reco", "bench.yaml", "--variants", "1"]) == 0
     out = capsys.readouterr().out
     assert "evalblink compare" in out and "<new run ID>" not in out
-    assert "# the original prompts didn't move" in out
+    assert "# checks the prompts both runs share" in out
     assert "variants came from" not in out
     # the variants are judged in the new run's table, not by compare
     assert "The new run's results table compares the variants" in out
@@ -1724,8 +1724,7 @@ def test_a_prompt_edited_since_the_run_is_said(http, tmp_path, capsys):
     assert _cli(["advanced-reco", "bench.yaml", "--variants", "1"]) == 0
     out, err = capsys.readouterr()
     assert "Prompt 'v1' was edited since run" in out + err
-    assert "didn't move" not in out and "# edited since that run: 'v1'" in out
-    assert "original prompts' replies come from the cache" not in out
+    assert "replies already in the cache are reused" in out
     text = (tmp_path / "bench.variants.yaml").read_text()
     assert "They start from the version of 'v1' that ran" in " ".join(
         text.replace("#", " ").split()
@@ -1740,6 +1739,9 @@ def test_edited_prompts_ignores_new_ones_and_an_empty_system():
         {"id": "new", "template": "z"},
     ]
     assert reco.edited_prompts(ran, now) == ["b"]
+    # `|` and `|-`: Jinja sends the same prompt.
+    same = [{"id": "a", "template": "x\n"}]
+    assert reco.edited_prompts(ran, same) == []
 
 
 def test_the_capped_failures_are_counted_before_the_call(http, tmp_path, capsys):

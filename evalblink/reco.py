@@ -959,7 +959,9 @@ def edited_prompts(ran, current) -> list[str]:
     the config (``current``), in the config's order."""
 
     def text(prompt):
-        return prompt.get("template"), prompt.get("system") or None
+        # Jinja drops a final newline: `|` and `|-` send the same prompt.
+        template, system = prompt.get("template"), prompt.get("system")
+        return (template or "").removesuffix("\n"), (system or "").removesuffix("\n")
 
     before = {p["id"]: text(p) for p in ran}
     return [p["id"] for p in current if before.get(p["id"], text(p)) != text(p)]

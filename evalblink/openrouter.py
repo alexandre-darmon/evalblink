@@ -945,6 +945,13 @@ def _remember_refusal(endpoint: Endpoint, refused: str, model, value, sent) -> N
         )
 
 
+def _failure(exc) -> str:
+    """What a transport error was, in two words."""
+    if isinstance(exc, httpx.TimeoutException):
+        return "timed out"
+    return "failed to connect"
+
+
 def _priced(result: dict, endpoint: Endpoint, reported: bool = False) -> dict:
     """``result`` with its cost from the provider's ``pricing`` when it prices
     this model: prompt tokens × input + completion tokens × output. The price
@@ -964,7 +971,8 @@ def _priced(result: dict, endpoint: Endpoint, reported: bool = False) -> dict:
     if (price_in and not result["prompt_tokens"]) or (
         price_out and not result["completion_tokens"]
     ):
-        return result if reported else {**result, "cost_unknown": True}
+        known = result["cost"] or reported  # a 0.2.3 cache entry has no flag
+        return result if known else {**result, "cost_unknown": True}
     cost = result["prompt_tokens"] * price_in + result["completion_tokens"] * price_out
     return {**result, "cost": cost}
 
@@ -1119,9 +1127,10 @@ def openrouter_request(
             # Any other client-side error (bad gzip, redirect loop) fails at once.
             if last or not isinstance(exc, httpx.TransportError):
                 tries = f"after {attempt + 1} attempt(s)"
-                timed_out = "timed out"
                 # Attempts that failed otherwise (a rate limit, then a timeout).
-                others = [e for e in dict.fromkeys(earlier) if e != timed_out]
+                others = list(dict.fromkeys(earlier))
+                if others == [_failure(exc)]:
+                    others = []
                 mixed = f"; earlier attempts: {', '.join(others)}" if others else ""
                 if isinstance(exc, httpx.TimeoutException):
                     seconds = _seconds(_timeout_seconds(exc) or timeout)
@@ -1156,8 +1165,7 @@ def openrouter_request(
                 flush=True,
             )
             time.sleep(2**attempt)
-            timeout_failure = isinstance(exc, httpx.TimeoutException)
-            earlier.append("timed out" if timeout_failure else "failed to connect")
+            earlier.append(_failure(exc))
             attempt += 1
             continue
 

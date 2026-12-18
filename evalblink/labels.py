@@ -174,6 +174,8 @@ def _field_metrics(mode, field, cases) -> dict | None:
         cid = str(tc.get("id"))
         expected = {key(v) for v in values}
         given_values, why = _given(tc, field)
+        if not multi and not given_values and not why:
+            why = "missing"  # `[]` where one label is expected
         if why:
             reasons[why] += 1
         given_keys = [key(v) for v in given_values]

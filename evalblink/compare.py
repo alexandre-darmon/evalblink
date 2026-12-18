@@ -593,6 +593,7 @@ def detailed_diff(record_a, record_b) -> dict:
 
     case_combos = []
     totals = {"regressed": 0, "improved": 0, "new_error": 0, "recovered": 0}
+    shared = 0  # results both runs have
     one_run = 0  # cases (a repeat each) that ran in only one of the two runs
     regressed_by_id: dict[str, int] = {}
     tag_net: dict[str, int] = {}
@@ -612,6 +613,7 @@ def detailed_diff(record_a, record_b) -> dict:
         )
         for k in totals:
             totals[k] += cd["rollup"][k]
+        shared += sum(r["present_in"] == "both" for r in cd["rows"])
         one_run += cd["rollup"]["added"] + cd["rollup"]["removed"]
         for case_row in cd["rows"]:
             if case_row["transition"] == "regressed":
@@ -642,17 +644,19 @@ def detailed_diff(record_a, record_b) -> dict:
         "worst_regressed": worst_regressed,
         "tag_net": tag_net_rows,
         "one_run": one_run,
-        "verdict": _case_verdict(totals, one_run),
+        "verdict": _case_verdict(totals, one_run, shared),
     }
     return result
 
 
-def _case_verdict(totals, one_run=0) -> str:
+def _case_verdict(totals, one_run=0, shared=1) -> str:
     """One-line synthesis of the test-level change counts. ``one_run``: results
     of cases the other run didn't have, which no change can be read from."""
     only = f" {one_run} result(s) in only one run." if one_run else ""
     net = totals["improved"] - totals["regressed"]
     if not any(totals.values()):
+        if one_run and not shared:
+            return "The two runs share no test case." + only
         if one_run:
             return "No result changed on the test cases both runs share." + only
         return "No test-case changes across shared combos."

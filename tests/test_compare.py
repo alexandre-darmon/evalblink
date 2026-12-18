@@ -549,5 +549,9 @@ def test_added_and_removed_cases_are_no_silent_no_change():
         "No result changed on the test cases both runs share."
         " 3 result(s) in only one run."
     )
+    other = _run_of("b", 2, 2, case_ids=["z", "w"])
+    assert compare.detailed_diff(a, other)["summary"]["verdict"] == (
+        "The two runs share no test case. 4 result(s) in only one run."
+    )
     same = compare.detailed_diff(a, a)["summary"]["verdict"]
     assert same == "No test-case changes across shared combos."

@@ -118,6 +118,11 @@ def _is_typo(name: str, known: str) -> bool:
     return difflib.SequenceMatcher(None, a, b).ratio() >= TYPO_RATIO
 
 
+def _user_keys(mapping: dict) -> list:
+    """The keys evalblink reads: not the free ``_`` / ``x-`` ones."""
+    return [k for k in mapping if not str(k).startswith(("_", "x-"))]
+
+
 def _unknown_keys(config: dict) -> tuple[list[str], list[str]]:
     """Errors for unknown top-level keys, warnings for unknown nested ones.
 
@@ -1003,12 +1008,15 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
     max_tokens = setting(inference, "max_tokens", DEFAULT_MAX_TOKENS)
     # The user set a budget, under a wrong value, name or place: an error says
     # so already, and a warning about the default would contradict the file.
+    extra_body = inference.get("extra_body")
     misplaced_budget = inference.get("max_tokens") is None and (
-        config.get("max_tokens") is not None
+        any(_is_typo(str(k), "max_tokens") for k in _user_keys(config))
+        or any(_is_typo(str(k), "max_tokens") for k in _user_keys(inference))
         or any(
-            _is_typo(str(k), "max_tokens") and not str(k).startswith(("_", "x-"))
-            for k in inference
+            _is_typo(str(k), "inference") and k != "inference"
+            for k in _user_keys(config)
         )
+        or (isinstance(extra_body, dict) and "max_tokens" in extra_body)
     )
     # An int: 100.0, 50.5, true, .inf and float-overflowing ints are rejected.
     if not (_is_number(max_tokens) and isinstance(max_tokens, int) and max_tokens > 0):

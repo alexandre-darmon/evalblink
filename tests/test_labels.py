@@ -826,4 +826,5 @@ def test_an_empty_list_is_no_label_where_one_is_expected():
         ]
     ]
     entry = _one(_combo(pairs, evaluation="json_match"))
-    assert entry["other"] == 1 and entry["unreadable"] == 0
+    assert entry["other"] == 1 and entry["missing"] == 1
+    assert "1 of 4 replies had no readable `k`" in labels.findings(entry)[0]

@@ -1212,7 +1212,7 @@ def _variants(
     report(parsed=parsed, kept=kept, dropped=dropped, out_path=out_path)
     return {
         "base": base,
-        "edited": edited,
+        "edited": base in edited,
         "tighten": info["tighten"],
         "kept": kept,
         "dropped": dropped,
@@ -1233,8 +1233,7 @@ def _print_variants(console, summary) -> None:
         " (no failed case: the fix variant tightens it)" if summary["tighten"] else ""
     )
     print(f"\nVariants of prompt '{summary['base']}'{note}:")
-    edited = summary["edited"]
-    if summary["base"] in edited:
+    if summary["edited"]:
         console.print(
             f"⚠  Prompt '{summary['base']}' was edited since run {summary['run']}:"
             " these variants, and their lengths, start from the version that ran,"
@@ -1265,30 +1264,22 @@ def _print_variants(console, summary) -> None:
     print(f"\nNew benchmark: {summary['out']}")
     print(f"Report: {summary['report']} ({reco.call_summary(summary['result'])})")
     path = _shell_path(summary["out"])
-    if edited:
-        names = ", ".join(f"'{p}'" for p in edited)
-        kept_still = f"edited since that run: {names}"
-        cached = f"only the prompts not edited since ({names} is)"
-        if len(edited) > 1:
-            cached = f"only the prompts not edited since ({names} are)"
-        cached += " come from the cache"
-    else:
-        kept_still = "the original prompts didn't move"
-        cached = "the original prompts' replies come from the cache"
+    # True whatever changed since that run (a prompt, its filters).
+    shared = "checks the prompts both runs share"
     if summary.get("filters"):
         # Plain `compare` pairs runs with the same filters only: name both.
         compare_step = (
             f"evalblink compare {_shell_path(str(summary['run']))} <new run ID>",
             (
-                f"{kept_still} (that run used"
+                f"{shared} (that run used"
                 f" {_fmt_filters(summary['filters'])}: name both runs)"
             ),
         )
     else:
-        compare_step = ("evalblink compare", kept_still)
+        compare_step = ("evalblink compare", shared)
     steps = [
         (f"evalblink run {path} --dry-run", "its cost"),
-        (f"evalblink run {path}", cached),
+        (f"evalblink run {path}", "replies already in the cache are reused"),
         compare_step,
     ]
     width = max(len(command) for command, _ in steps)

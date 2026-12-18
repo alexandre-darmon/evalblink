@@ -284,3 +284,24 @@ def test_a_last_timeout_names_the_earlier_failures(client_factory, monkeypatch):
     refused = httpx.ConnectError("refused")
     shown = _error(client_factory, busy, busy, busy, refused)
     assert "after 4 attempt(s); earlier attempts: HTTP 429" in shown
+    late = httpx.ReadTimeout("timed out")
+    shown = _error(client_factory, busy, late, late, late)
+    assert "; earlier attempts: HTTP 429, timed out)" in shown
+    shown = _error(client_factory, late, late, late, refused)
+    assert "; earlier attempts: timed out" in shown
+
+
+@pytest.mark.parametrize(
+    "exc", [httpx.ConnectError("refused"), httpx.ReadTimeout("timed out")]
+)
+def test_the_same_failure_every_time_is_said_once(client_factory, monkeypatch, exc):
+    monkeypatch.setattr(openrouter.time, "sleep", lambda s: None)
+    shown = _error(client_factory, exc)
+    assert "after 4 attempt(s)" in shown and "earlier" not in shown
+
+
+def test_an_old_cache_entry_keeps_the_cost_its_server_reported():
+    config = {"gw": {**_gw()["gw"], "pricing": {"*": {"input": 1, "output": 2}}}}
+    endpoint = openrouter.providers.resolve("gw:m", config)
+    entry = {"cost": 0.5, "prompt_tokens": 0, "completion_tokens": 0}  # no flag
+    assert openrouter._priced(entry, endpoint) == entry

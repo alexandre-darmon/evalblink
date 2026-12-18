@@ -1144,11 +1144,14 @@ def test_an_empty_inference_value_means_the_default(monkeypatch):
         ({"max_tokens": "400"}, {}),
         ({"max_token": 400}, {}),
         ({}, {"max_tokens": 400}),
+        ({}, {"max_token": 400}),
+        ({}, {"inferance": {"max_tokens": 400}}),
+        ({"extra_body": {"max_tokens": 400}}, {}),
     ],
 )
 def test_a_wrong_budget_gets_its_error_only(inference, top):
     errors, warnings = validate(_llm_judge_config(inference=inference, **top))
-    assert any("max_token" in e for e in errors)
+    assert any("max_token" in e or "inferance" in e for e in errors)
     assert not any("too low" in w for w in warnings)
 
 
