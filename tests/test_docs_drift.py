@@ -23,8 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DOCS = [
     "README.md",
     "PRD.md",
-    "docs/reference.md",
-    *sorted(str(p.relative_to(ROOT)) for p in ROOT.glob("docs/guides/*.md")),
+    *sorted(str(p.relative_to(ROOT)) for p in ROOT.glob("docs/**/*.md")),
 ]
 # The shipped configs: one per evaluation mode, one per setup.
 BENCHMARKS = sorted([*ROOT.glob("benchmarks/*.yaml"), *ROOT.glob("examples/*.yaml")])
@@ -87,9 +86,9 @@ def test_every_subcommand_has_help(name, capsys):
 
 
 def _documented_invocations():
-    """`evalblink ...` lines from the README CLI reference block."""
-    text = (ROOT / "README.md").read_text()
-    section = text.split("## CLI Reference", 1)[1]
+    """`evalblink ...` lines from the reference's command list."""
+    text = (ROOT / "docs" / "reference.md").read_text(encoding="utf-8")
+    section = text.split("\n## Commands\n", 1)[1]
     block = re.search(r"```bash\n(.*?)```", section, flags=re.DOTALL).group(1)
     for line in block.splitlines():
         line = line.split("#", 1)[0].strip()
@@ -119,9 +118,12 @@ def test_documented_flags_exist(argv):
 @pytest.mark.skipif(
     not (ROOT / "docs" / "assets").is_dir(), reason="the sdist ships no docs/assets"
 )
-def test_readme_visuals_exist_and_are_self_contained():
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    images = re.findall(r"!\[([^\]]*)\]\(([^)]+)\)", readme)
+def test_visuals_exist_and_are_self_contained():
+    text = "".join((ROOT / doc).read_text(encoding="utf-8") for doc in DOCS)
+    images = re.findall(r"!\[([^\]]*)\]\(([^)]+)\)", text)
+    badges = [url for _, url in images if not url.endswith(".svg")]
+    badges += [url for _, url in images if "/badge.svg" in url]
+    images = [(alt, url) for alt, url in images if url not in badges]
     base = (
         "https://raw.githubusercontent.com/alexandre-darmon/evalblink/main/docs/assets/"
     )
@@ -188,19 +190,18 @@ def test_every_cli_option_is_documented(name, option):
 
 
 def _every_key_block() -> str:
-    """README's annotated `# benchmark.yaml — every key` config."""
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
-    start = text.index("# benchmark.yaml — every key")
-    return text[start : text.index("```", start)]
+    """The reference's annotated `# benchmark.yaml — every key` config."""
+    start = REFERENCE.index("# benchmark.yaml — every key")
+    return REFERENCE[start : REFERENCE.index("```", start)]
 
 
 @pytest.mark.parametrize("key", sorted(validator.KNOWN_KEYS[""]))
-def test_readme_every_key_block_lists_every_top_level_key(key):
+def test_every_key_block_lists_every_top_level_key(key):
     assert re.search(rf"^#? ?{key}:", _every_key_block(), flags=re.MULTILINE), key
 
 
 @pytest.mark.parametrize("key", sorted(validator.KNOWN_KEYS["providers.*"]))
-def test_readme_every_key_block_lists_every_provider_key(key):
+def test_every_key_block_lists_every_provider_key(key):
     block = _every_key_block()
     providers_part = block[block.index("# providers:") : block.index("\ninference:")]
     assert re.search(rf"^#\s+{key}:", providers_part, flags=re.MULTILINE), key
@@ -227,3 +228,100 @@ def test_a_priced_example_does_not_say_its_models_cost_nothing(path):
     )
     assert "always counts" not in comments
     assert not re.search(r"Cost reads \$0 unless", comments)
+
+
+# ── Every config key has an example ──────────────────────────────────────────
+
+
+def _keys_used(config):
+    """(section, key) pairs a config sets, for the sections of KNOWN_KEYS."""
+    yield from (("", key) for key in config)
+    for section in ("inference", "evaluation", "gate", "advanced_reco"):
+        yield from ((section, key) for key in config.get(section) or {})
+    for provider in (config.get("providers") or {}).values():
+        yield from (("providers.*", key) for key in provider)
+    weights = (config.get("evaluation") or {}).get("variables") or []
+    for section, items in (
+        ("evaluation.variables[]", weights),
+        ("prompts[]", config["prompts"]),
+        ("test_cases[]", config["test_cases"]),
+    ):
+        yield from ((section, key) for item in items for key in item)
+
+
+def test_every_config_key_has_an_example():
+    used = {
+        pair for path in BENCHMARKS for pair in _keys_used(main.load_config(str(path)))
+    }
+    known = {
+        (section, key) for section, keys in validator.KNOWN_KEYS.items() for key in keys
+    }
+    # Collected for a command that doesn't exist yet.
+    assert known - used == {("test_cases[]", "human_score")}
+
+
+def test_every_example_is_in_the_index():
+    index = (ROOT / "examples" / "README.md").read_text(encoding="utf-8")
+    missing = [
+        p.name for p in ROOT.glob("examples/*.yaml") if f"({p.name})" not in index
+    ]
+    assert missing == []
+
+
+# ── Links between the docs ───────────────────────────────────────────────────
+
+REPO = "https://github.com/alexandre-darmon/evalblink"
+LINKED = [*DOCS, "examples/README.md", "CONTRIBUTING.md"]
+
+
+def _anchors(path):
+    """The anchors GitHub gives the headings of a Markdown file."""
+    text = re.sub(
+        r"^(`{3,}).*?^\1",
+        "",
+        path.read_text(encoding="utf-8"),
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    found = set()
+    for title in re.findall(r"^#{1,6} (.+)$", text, flags=re.MULTILINE):
+        slug = re.sub(r"[^\w\- ]", "", title.strip().lower()).replace(" ", "-")
+        n = 0
+        while (name := f"{slug}-{n}" if n else slug) in found:
+            n += 1
+        found.add(name)
+    return found
+
+
+def _broken_links(doc):
+    text = (ROOT / doc).read_text(encoding="utf-8")
+    for url in re.findall(r"\]\(([^)\s]+)\)", text):
+        target, _, anchor = url.partition("#")
+        if target == REPO:
+            path = ROOT / "README.md"
+        elif match := re.match(rf"{REPO}/(?:blob|tree)/main/(.+)", target):
+            path = ROOT / match.group(1)
+        elif "://" in target:
+            continue
+        else:
+            path = ((ROOT / doc).parent / target) if target else ROOT / doc
+        if (
+            not path.exists()
+            or anchor
+            and anchor != "readme"
+            and anchor not in _anchors(path)
+        ):
+            yield url
+
+
+@pytest.mark.skipif(
+    not (ROOT / ".github").is_dir(), reason="the sdist lacks some linked files"
+)
+@pytest.mark.parametrize("doc", LINKED)
+def test_links_between_the_docs_lead_somewhere(doc):
+    assert list(_broken_links(doc)) == []
+
+
+def test_readme_links_work_on_pypi():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    urls = re.findall(r"\]\(([^)\s]+)\)", readme)
+    assert [url for url in urls if not url.startswith("https://")] == []

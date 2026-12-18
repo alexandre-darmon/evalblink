@@ -1,0 +1,41 @@
+# examples/json_output.yaml: ask for JSON, check it without a judge, and tune the request.
+#
+#   evalblink run examples/json_output.yaml                # needs OPENROUTER_API_KEY
+#
+# Reference: docs/reference.md#json-match-and-json-schema
+name: "Ticket triage (JSON output)"
+
+models:
+  - "openai/gpt-oss-20b"
+
+inference:                                # sent with every candidate call (not the judge's)
+  temperature: 0
+  max_tokens: 2048
+  response_format: json_object            # or {type: json_schema, json_schema: {name: …, schema: {…}}}
+  seed: 42                                # sent only when set; a model may ignore it
+  top_p: 1                                # same
+  extra_body:                             # any other field of the request body
+    reasoning: {effort: low}              # OpenRouter's setting for models that reason
+
+prompts:
+  - id: "v1"
+    system: "You triage support tickets. Reply with one JSON object and nothing else."
+    template: |
+      Keys: "label" (billing, bug, account or other) and "priority" (1 urgent, 2 normal, 3 low).
+
+      Ticket: {{ ticket }}
+
+test_cases:
+  - id: "values"
+    variables: {ticket: "I was charged twice and my rent is due tomorrow. Please refund me today!"}
+    evaluation: json_match                # these values are in the reply's JSON; extra keys are ignored
+    expected_output: {label: "billing", priority: 1}
+  - id: "shape"
+    variables: {ticket: "Could you add a dark mode some day?"}
+    evaluation: json_schema               # the reply's JSON satisfies this schema
+    expected_output:
+      type: object
+      required: [label, priority]
+      properties:
+        label: {enum: [billing, bug, account, other]}
+        priority: {type: integer, minimum: 1, maximum: 3}

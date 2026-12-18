@@ -49,6 +49,12 @@ DEFAULT_JUDGE_MAX_TOKENS = 4096
 # ----------------------------------------------------------------------------
 
 
+def setting(block: dict, key: str, default):
+    """``block[key]``, or ``default`` when it is absent or left empty (null)."""
+    value = block.get(key)
+    return default if value is None else value
+
+
 class InferenceConfig(TypedDict, total=False):
     temperature: float
     max_tokens: int

@@ -24,6 +24,7 @@ from .schemas import (
     DEFAULT_TEMPERATURE,
     ERROR_LABELS,
     SCHEMA_VERSION,
+    setting,
 )
 
 RESULTS_DIR = "results"
@@ -375,8 +376,8 @@ def _build_data(config, results, timestamp) -> dict:
         "run_id": run_id,
         "benchmark": config["name"],
         "judge_model": evaluation.get("judge_model"),
-        "temperature": inference.get("temperature", DEFAULT_TEMPERATURE),
-        "max_tokens": inference.get("max_tokens", DEFAULT_MAX_TOKENS),
+        "temperature": setting(inference, "temperature", DEFAULT_TEMPERATURE),
+        "max_tokens": setting(inference, "max_tokens", DEFAULT_MAX_TOKENS),
         "quality_threshold": evaluation.get(
             "quality_threshold", evaluation.get("judge_threshold")
         ),
@@ -858,9 +859,9 @@ def render_estimate(est, console: Console | None = None) -> None:
             soft_wrap=True,
         )
     unpriced_local = [m for m in unpriced if providers.is_local(m)]
-    for setting, models in _by_pricing_setting(unpriced_local).items():
+    for where, models in _by_pricing_setting(unpriced_local).items():
         console.print(
-            f"Price {', '.join(models)} under {setting}"
+            f"Price {', '.join(models)} under {where}"
             ' (by model name, or a "*" entry for every model).',
             style="yellow",
             soft_wrap=True,
