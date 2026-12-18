@@ -31,6 +31,8 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 
 ## Configuration reference
 
+Every key in one annotated file, with its default: [configuration](configuration.md#every-key-in-one-annotated-file). The same keys, one by one:
+
 | Field | Required | Description |
 |---|---|---|
 | `name` | ✅ | Benchmark display name |
@@ -84,7 +86,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 > **Validation:** `evalblink validate` — and `evalblink run`, which validates first — reports config mistakes as errors (exit 1) instead of failing mid-run:
 >
 > - **Structure:** an empty or non-mapping file; missing `name` / `models` / `prompts` / `test_cases`; a non-string `name`, model ID, `prompts[].id` or `test_cases[].id`; duplicate entries in `models`; duplicate prompt or test-case ids; an `inference` / `evaluation` block that isn't a mapping (a bare `inference:` with no value counts as absent); an unknown `evaluation` type; a `repeats` that isn't a whole number from 1 to 100; a self-referencing YAML alias (`&a [*a]`), which could not be written to the results JSON.
-> - **Unknown keys:** a top-level key the code doesn't read is an error, with a suggestion when one is close (`unknown key 'qualty_threshold' — did you mean 'quality_threshold'?`): a misspelled `quality_threshold` would otherwise switch the CI gate off without a word. An unknown key inside `inference`, `evaluation`, a prompt or a test case is a warning naming where it is; one inside `advanced_reco` is an error (`advanced_reco: unknown key 'autp' — did you mean 'auto'?`), since a misspelled `auto` would silently turn the advice off. Keys starting with `_` or `x-` are yours (YAML anchors, notes) and never flagged.
+> - **Unknown keys:** a top-level key the code doesn't read is an error, with a suggestion when one is close (`unknown key 'qualty_threshold' — did you mean 'quality_threshold'?`): a misspelled `quality_threshold` would otherwise switch the CI gate off without a word. An unknown key inside `inference`, `evaluation`, a prompt or a test case is a warning naming where it is, but a misspelled `inference` or `evaluation` key is an error (`inference: unknown key 'max_token' — did you mean 'max_tokens'?`), since every call would be paid for with the default instead (a warning when the real key is set too); one inside `advanced_reco` is an error (`advanced_reco: unknown key 'autp' — did you mean 'auto'?`), since a misspelled `auto` would silently turn the advice off. Keys starting with `_` or `x-` are yours (YAML anchors, notes) and never flagged.
 > - **Numbers:** a top-level `quality_threshold` that isn't a number in 0–100; a `concurrency` that isn't a whole number from 1 to 100; a `request_interval` (top-level or a provider's) that isn't a number of seconds from 0 to 3600; a negative `max_cost_usd`; a non-numeric `inference.temperature`; an `inference.max_tokens` that isn't a positive whole number (`50.5`, `100.0` and `true` are rejected); and, anywhere a number is checked (`concurrency` included), a non-finite value (`.inf`, `.nan`) or one too large for a float (e.g. a 400-digit integer). An integer of more than 4300 digits, or YAML nested thousands of levels deep, makes the whole file `Invalid YAML`.
 > - **Per mode:** an `exact_match`, `contains`, `not_contains` or `regex` case without `expected_output`, or with one that isn't a string (YAML reads unquoted `yes`, `true` or `3` as a boolean or number — quote it; `contains` / `not_contains` also take a non-empty list of non-empty strings); an empty `contains` / `not_contains` text, which would match every reply; a `regex` that doesn't compile; a `json_match` `expected_output` that isn't a non-empty mapping or list; a `json_schema` `expected_output` that isn't a valid JSON Schema; a `python` case without `scorer`, or whose scorer file is missing, fails to import or has no such function (`validate` imports the file, so its module-level code runs); `llm_judge` cases without `criteria` or without `evaluation.judge_model`, or a `judge_threshold` outside 0–1, or a `judge_max_tokens` that isn't a positive whole number; an `evaluation.judge_model` that isn't a string (checked whenever it is present, even with no `llm_judge` cases); for `weighted_match`, a missing `evaluation.quality_threshold` (0–1), an `evaluation.variables` list missing any of `use_case` / `percent` / `order` or with non-numeric weights / tolerances, and an `expected_output` that is empty, not a list, or has items without a scalar `use_case` (not a list, map or set), a numeric `percent`, and an `order`.
 > - **Providers:** a model ID (or `judge_model`) whose `provider:` prefix is neither built in nor under `providers:` (`unknown provider 'olama' — did you mean 'ollama:'?`); a `providers` block that isn't a mapping, a provider name that isn't lowercase letters, digits, `-` or `_`, the reserved name `openrouter`, a new provider without `base_url`, a `base_url` that isn't an `http(s)://` URL, an `api_key_env` that isn't a variable name (`${NAME}` is named as the mistake; a pasted key is never repeated), a `concurrency` that isn't a whole number from 1 to 100, and a `timeout` that isn't a number of seconds above 0; a `base_url` that ends in `/chat/completions`, `/completions` or `/models` (it is the API root: the error gives it); an `api_key_header` that isn't a header name, an `api_key_prefix` that isn't text, `headers` that aren't a mapping of header names to text (an unquoted number is rejected), a header evalblink sets itself (`Content-Type`, `Content-Length`, `Host`, `Transfer-Encoding`) or the one `api_key_env` already fills, a non-ASCII header value; a header value or `api_key_prefix` with a line break or control character inside it (surrounding blanks, a final newline included, are stripped); a `base_url` that isn't usable once its `${VAR}` are expanded (a bad port or host, a `#fragment`); a `ca_bundle` that isn't a path or `system`, or names no file; a `check_models` that isn't `true` / `false`; a user:password in `base_url` together with a key or header sent in `Authorization`; a `pricing` that isn't a mapping of model name → `{input, output}` with both prices numbers from 0 up (see [Token prices for a gateway](#token-prices-for-a-gateway)). A `${VAR}` that is unset when you validate is checked by `run` instead. An unknown key inside a provider, `$VAR` without braces (sent as is), `api_key_header` / `api_key_prefix` without `api_key_env`, `ca_bundle: system` without the `truststore` package, a provider `concurrency` above the run's (which caps it), a `request_interval` above 60 (seconds, not milliseconds; top-level too), a plain `http://` `base_url` to another machine that sends credentials, a `pricing` entry for a model the config doesn't use with that provider, and a called model a `pricing` without `"*"` leaves unpriced are warnings.
@@ -92,7 +94,12 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 > - **Request parameters:** an `inference.top_p` outside 0–1, a non-whole `seed`, a `response_format` that isn't `text`, `json_object` or a mapping with one of those types or `json_schema` (which needs `json_schema.name` and a valid `json_schema.schema`), an `extra_body` that isn't a mapping or sets `model`, `messages`, `stream` or a field with its own key; a value in `extra_body` or `response_format` that isn't plain JSON (a YAML date, `.nan`).
 > - **Templates:** Jinja2 syntax errors in `template` / `system`, and template variables not provided by `variables`. Once everything else is valid, `validate` also trial-renders every prompt (`template` and `system`) against every test case — offline, with the runner's own render function and sandbox. Any exception (an undefined nested attribute, a `ZeroDivisionError`, a sandbox `SecurityError`, a `TypeError` from a filter…) is an error naming the prompt id and test case id, so a template that would fail at run time fails `validate` before any API call. (A template whose output is random — e.g. the `random` filter — can still fail on a later render; that case is then recorded as an `internal_error`, below.)
 >
-> Single-brace `{variable}` syntax, a `max_tokens` below 200 with `llm_judge`, a long `expected_output`, and a `regex` pattern ending in a newline or with whitespace after its end anchor (`^bill$  `, which can never match; neither applies with `(?x)`) are warnings (exit 0).
+> Single-brace `{variable}` syntax, a `max_tokens` below 200 with `llm_judge`, a long `expected_output`, and a `regex` pattern ending in a newline or with whitespace after its end anchor (`^bill$  `, which can never match; neither applies with `(?x)`) are warnings (exit 0). So are valid settings that can't be meant or that nothing reads:
+>
+> - a top-level `quality_threshold` above 0 and up to 1: it is a percentage, so `0.8` is 0.8 %, not 80 %
+> - `judge_threshold` or `judge_max_tokens` without an `llm_judge` case, and `evaluation.quality_threshold` or `evaluation.variables` without a `weighted_match` case
+> - `criteria`, `reference`, `scorer` or `expected_output` on a case whose mode doesn't read it (a `python` scorer gets the whole case)
+> - for `weighted_match`: weights that don't sum to 1 (within 0.02) or are negative, a nonzero `tolerance` on `use_case` or `order`, a name other than the three
 >
 > **Sandboxed templates:** `template` and `system` render in a Jinja2 `SandboxedEnvironment` — filters such as `{{ items | join(", ") }}` work, but unsafe attribute access is blocked: a single unsafe attribute such as `{{ x.__class__ }}` renders as empty, while calling or chaining through one (`{{ x.__class__() }}`, `{{ x.__class__.__mro__ }}`) raises `jinja2.exceptions.SecurityError` — which `evalblink validate` reports as an error.
 
@@ -412,7 +419,7 @@ Returns a weighted score, 0.0–1.0 when the weights sum to 1. Cases scoring bel
 - `percent`: fraction of expected items whose label the reply has, with a `percent` within `tolerance` of the expected value (bounds included). `tolerance` is read only on the `percent` entry; it defaults to `0.20`
 - `order`: fraction of expected items whose label the reply has, with the same `order`
 
-The case score is `use_case × its weight + percent × its weight + order × its weight`. Nothing checks that the weights sum to 1, and they are not rescaled, but `evaluation.quality_threshold` is on a 0–1 scale: weights summing to 3 let a perfect reply score 3.0, and weights summing to 0.6 cap every score at 0.6. Make them sum to 1. A reply that isn't JSON, or isn't a list of objects with `use_case`, `percent` (a number) and `order`, scores 0.0: a task failure, not a pipeline error.
+The case score is `use_case × its weight + percent × its weight + order × its weight`. The weights are not rescaled (`validate` warns when they don't sum to 1), and `evaluation.quality_threshold` is on a 0–1 scale: weights summing to 3 let a perfect reply score 3.0, and weights summing to 0.6 cap every score at 0.6. Make them sum to 1. A reply that isn't JSON, or isn't a list of objects with `use_case`, `percent` (a number) and `order`, scores 0.0: a task failure, not a pipeline error.
 
 ## Vendor APIs
 
@@ -782,7 +789,7 @@ The model catalog (`.evalblink_cache/models.json`, used by `--dry-run`, `models`
 
 ## Results and history
 
-Every run produces two files:
+`run` prints a line per finished case (on stderr), then the results (on stdout, so `evalblink run bench.yaml > results.txt` keeps only those); a full sample is in [What a run prints](configuration.md#what-a-run-prints). Every run also writes two files:
 
 ```
 results/
@@ -985,7 +992,7 @@ jobs:
   eval:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: eval
         uses: alexandre-darmon/evalblink@v0.3.0
         with:
@@ -993,7 +1000,7 @@ jobs:
           openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
           baseline: benchmarks/baseline.json   # optional
           max-drop: 2                          # points; default 2
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: {name: evalblink-results, path: results/}
 ```
@@ -1014,7 +1021,7 @@ Outputs: `json` and `markdown`, the paths of the run record and report (empty on
 
 ```yaml
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: alexandre-darmon/evalblink@v0.3.0   # estimate only
         with:
           config: benchmarks/my-benchmark.yaml

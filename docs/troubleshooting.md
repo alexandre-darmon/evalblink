@@ -18,7 +18,7 @@ On macOS, where `pip` is often missing, use `pipx` (`brew install pipx && pipx e
 |---|---|
 | `zsh: command not found: pip` (macOS) | Use `pipx install evalblink` (`brew install pipx && pipx ensurepath` first) or `python3 -m pip install evalblink` |
 | `evalblink --version` shows an old version | Upgrade the install you use (`pipx upgrade evalblink`, or `python3 -m pip install -U evalblink`); `which -a evalblink` shows whether two installs compete |
-| `OPENROUTER_API_KEY is not set` | Export it or put it in `.env` in the folder you run from. Not needed when every model, the judge and the advisor are local or on a gateway |
+| `OPENROUTER_API_KEY is not set` | Export it or put it in `.env` in the folder you run from. Not needed when every model, the judge and the advisor are local, on a gateway or called with a vendor's own key (`openai:`, `anthropic:`) |
 | `Several configs in benchmarks/ — pass the one to use` | Name the file: `evalblink run benchmarks/my.yaml` |
 | `unknown key 'qualty_threshold' — did you mean 'quality_threshold'?` | A typo in the YAML: `validate` names the key and its place |
 | A template warning about single braces `{ticket}` | Templates are Jinja2: write `{{ ticket }}` |

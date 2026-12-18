@@ -28,7 +28,7 @@ Each setting goes in the benchmark YAML unless said otherwise.
 | Run a long benchmark on a laptop | Nothing: `run` keeps the machine from idle-sleeping until it ends (`--no-keep-awake` or `keep_awake: false` to allow it). Closing the lid still sleeps it, so keep it open and plugged in |
 | Separate two prompts that score alike | more test cases: the 95 % interval narrows with their number, not with repeats |
 
-Every key: [configuration](configuration.md). How to build a test set and iterate on a prompt: the [methodology guides](guides/README.md).
+Every key: [configuration](configuration.md). Complete configs, one per setup or topic: [`examples/`](../examples/README.md). How to build a test set and iterate on a prompt: the [methodology guides](guides/README.md).
 
 ## Cost estimation
 
@@ -179,7 +179,7 @@ jobs:
   eval:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: alexandre-darmon/evalblink@v0.3.0   # installs evalblink 0.3.0, the same release
         with:
           config: benchmarks/my-benchmark.yaml

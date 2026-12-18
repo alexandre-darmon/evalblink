@@ -1,12 +1,12 @@
 name: Bug report
 description: Something evalblink does wrong, or a crash.
 title: "[Bug]: "
-labels: ["bug"]
+labels: ["fix"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the report. Please remove API keys, tokens, private URLs and private data from everything you paste.
+        Thanks for the report. Please remove API keys, tokens, private URLs and private data from everything you paste. Known messages are explained in [Troubleshooting](https://github.com/alexandre-darmon/evalblink/blob/main/docs/troubleshooting.md).
         A question rather than a bug? Ask in [Discussions](https://github.com/alexandre-darmon/evalblink/discussions). A security issue? [Report it privately](https://github.com/alexandre-darmon/evalblink/security/advisories/new), not here.
   - type: input
     id: version
@@ -39,7 +39,7 @@ body:
       multiple: true
       options:
         - OpenRouter
-        - Vendor API (openai, anthropic, google, mistral)
+        - Vendor API (openai, anthropic)
         - Local server (Ollama, LM Studio, llama.cpp, vLLM)
         - Gateway or other provider under providers
         - None (validate, compare, report, history)

@@ -558,3 +558,41 @@ def test_the_sample_advisor_report_formats_its_call_like_reco():
     )
     text = (ROOT / "docs" / "prompt-recommendations.md").read_text(encoding="utf-8")
     assert f"- **Advisor call:** {line}" in text
+
+
+# ── Every config key has an example ──────────────────────────────────────────
+
+
+def _keys_used(config):
+    """(section, key) pairs a config sets, for the sections of KNOWN_KEYS."""
+    yield from (("", key) for key in config)
+    for section in ("inference", "evaluation", "gate", "advanced_reco"):
+        yield from ((section, key) for key in config.get(section) or {})
+    for provider in (config.get("providers") or {}).values():
+        yield from (("providers.*", key) for key in provider)
+    weights = (config.get("evaluation") or {}).get("variables") or []
+    for section, items in (
+        ("evaluation.variables[]", weights),
+        ("prompts[]", config["prompts"]),
+        ("test_cases[]", config["test_cases"]),
+    ):
+        yield from ((section, key) for item in items for key in item)
+
+
+def test_every_config_key_has_an_example():
+    used = {
+        pair for path in BENCHMARKS for pair in _keys_used(main.load_config(str(path)))
+    }
+    known = {
+        (section, key) for section, keys in validator.KNOWN_KEYS.items() for key in keys
+    }
+    # Collected for a command that doesn't exist yet.
+    assert known - used == {("test_cases[]", "human_score")}
+
+
+def test_every_example_is_in_the_index():
+    index = (ROOT / "examples" / "README.md").read_text(encoding="utf-8")
+    missing = [
+        p.name for p in ROOT.glob("examples/*.yaml") if f"({p.name})" not in index
+    ]
+    assert missing == []

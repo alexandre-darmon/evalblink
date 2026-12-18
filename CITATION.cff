@@ -19,6 +19,8 @@ keywords:
   - prompt-engineering
   - llm-as-judge
   - openrouter
+  - openai
+  - anthropic
   - ollama
   - cli
   - python

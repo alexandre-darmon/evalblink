@@ -190,7 +190,7 @@ Three settings are called thresholds. They coexist in one config and do differen
 
 | Setting | Scale | What it decides |
 |---|---|---|
-| `quality_threshold` (top level) | 0–100 % | The CI gate: `run` exits 1 when the best combo's pass rate (or the `gate` combo's) is below it. Cases that hit a pipeline error count as failures here |
+| `quality_threshold` (top level) | 0–100 % | The CI gate: `run` exits 1 when the best combo's pass rate (or the `gate` combo's) is below it. Cases that hit a pipeline error count as failures here. A percentage: `validate` warns on a value up to 1 (`0.8` is 0.8 %, not 80 %) |
 | `evaluation.judge_threshold` | 0–1, default 0.70 | When an `llm_judge` case passes: the judge's 1–5 score is mapped to 0–1, so 0.70 means 4 or 5 |
 | `evaluation.quality_threshold` | 0–1 | When a `weighted_match` case passes |
 

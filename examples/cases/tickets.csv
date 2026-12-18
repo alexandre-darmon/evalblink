@@ -1,0 +1,5 @@
+id,ticket,evaluation,expected_output,criteria,tags
+double_charge,I was charged twice for my subscription this month.,,billing,,billing;easy
+locked_out,"I can't log in since I changed my password, help.",,account,,account;medium
+export_crash,The app crashes every time I click Export.,,bug,,bug;easy
+freeze_and_silence,"The app freezes on export, and nobody answered my last two emails.",llm_judge,,"The reply is the label bug: the freeze is what needs fixing, the slow support is a side issue. Any other label, or more than the label, fails.",bug;edge_case

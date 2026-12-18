@@ -673,7 +673,7 @@ def judge_vendor_warning(judge_model, models):
     """Warn when the judge is one of the candidates, or shares their vendor.
 
     Self-preference bias: a judge tends to over-score responses from its own
-    vendor (README: 10-25% magnitude), let alone its own. Returns a one-line
+    vendor (docs/reference.md: 10-25% magnitude), let alone its own. Returns a one-line
     warning naming the candidates at risk, or ``None`` when there is no judge
     or no overlap. Two different local models (``ollama:qwen3:8b`` judging
     ``ollama:llama3.2``) don't warn: the provider name says nothing about
