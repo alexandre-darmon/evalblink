@@ -4,6 +4,9 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+- **`evalblink demo`.** Replays a run recorded with evalblink and shipped with it: the results table, the recommendations, the quality by tag and the label metrics, as `run` prints them. No API key, no network call, no file written, from any directory: `uvx evalblink demo` shows what evalblink reports in a few seconds. The bare `evalblink` help lists it first in its quickstart.
+
 ## [0.3.0] — 2026-12-18
 
 A minor release: calling the vendors' own APIs (`openai:`, `anthropic:`, `google:`, `mistral:`) is new, and the GitHub Action now installs its own release.

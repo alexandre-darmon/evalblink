@@ -23,6 +23,7 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 - [CI/CD integration](#cicd-integration)
 - [Limitations](#limitations)
 - [CLI details](#cli-details)
+  - [Demo](#demo)
   - [Keeping the machine awake](#keeping-the-machine-awake)
   - [Run filters](#run-filters)
 
@@ -1085,6 +1086,10 @@ What evalblink doesn't do today (some of it is on the [roadmap](https://github.c
   The next steps it prints depend on the connection: OpenRouter, the `.env` line or the `export` command (`$env:` on Windows) for `OPENROUTER_API_KEY` unless it is already set; a local server, how to start it if it doesn't answer, how to pull a model it doesn't list (or, without a pull command, that it doesn't serve it), or that there is nothing to set up; a gateway, the same for `GATEWAY_API_KEY` (and `GATEWAY_URL` when you left it for later, or each `${VAR}` of the URL you gave) unless they are set. The commands it prints quote a path with spaces. It never prints a variable's value. When it suggests a `.env` file inside a git work tree that doesn't ignore it, it says to add `.env` to `.gitignore`. Several connections in one benchmark are out of `init`'s scope: see [`examples/mixed.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/mixed.yaml).
 
   Every question has an option, for scripts and CI: `--connection`, `--server`, `--url`, `--models` (local and gateway: the names without their prefix), `--checks` and `--reco` / `--no-reco` (`--server` alone means a local server, `--url` alone a gateway; with another `--connection` they are refused, and a malformed `--models` exits with a one-line error); `init --yes` asks nothing and takes the options given, else the defaults (OpenRouter, the default model, `exact_match`, no advisor), and exits with a message when the gateway (or LM Studio, vLLM) has no `--models`. The output file is the optional path argument, or `benchmarks/<slug>.yaml`, relative to the directory you run `init` in (never the install directory); `init` prints the absolute path of each file it writes (`benchmarks/benchmark.yaml` for a name with no letters or digits); an existing file (the YAML, its CSV or its scorer) is only overwritten after you confirm, and `--yes` refuses to. Before writing, `init` runs `validate` on the result and exits 1 without writing if there are errors.
+
+### Demo
+
+`evalblink demo` (or `uvx evalblink demo`, without installing) replays a run recorded with evalblink and shipped with the package (`evalblink/data/demo_run.json`, a run record like the ones in `results/`): it prints what `evalblink run` prints at the end of that run — the results table with each score's 95 % interval, cost and p50 latency, the recommendations, the quality by tag, the label metrics and the pipeline-error warning when the run had errors. The first line says when the run was recorded (`Replaying a recorded run from 18 December 2026. No API call is made.`) and the last one is `Try it on your data: evalblink init`. It needs no API key, makes no network call, writes no file (no `results/`, no cache) and works from any directory. It exits 0.
 
 ### Keeping the machine awake
 

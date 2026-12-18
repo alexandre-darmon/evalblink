@@ -64,6 +64,10 @@ version = { attr = "evalblink.__version__" }
 where = ["."]
 include = ["evalblink*"]
 
+[tool.setuptools.package-data]
+# The recorded run `evalblink demo` replays.
+evalblink = ["data/*.json"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]

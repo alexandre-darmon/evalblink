@@ -122,9 +122,15 @@ def load_record(path) -> dict:
         ) from None
     except (ValueError, RecursionError) as exc:  # not JSON / not UTF-8 / too deep
         raise RecordError(f"{path} is not a valid JSON run record: {exc}") from None
+    return checked_record(record, path)
+
+
+def checked_record(record, source) -> dict:
+    """``record`` (parsed JSON) once shape-checked like ``load_record``'s;
+    ``source`` names it in the :class:`RecordError`."""
     problem = _record_problem(record)
     if problem:
-        raise RecordError(f"{path} is not an evalblink run record: {problem}")
+        raise RecordError(f"{source} is not an evalblink run record: {problem}")
     record.setdefault("schema_version", 0)
     return record
 

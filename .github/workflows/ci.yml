@@ -79,6 +79,14 @@ jobs:
           /tmp/venv/bin/python -m evalblink --version
           /tmp/venv/bin/evalblink init --yes starter.yaml
           /tmp/venv/bin/evalblink validate starter.yaml
+      - name: Replay the demo run from an empty directory, writing nothing
+        run: |
+          demo_dir=$(mktemp -d)
+          cd "$demo_dir"
+          /tmp/venv/bin/evalblink demo > "$RUNNER_TEMP/demo.txt"
+          cat "$RUNNER_TEMP/demo.txt"
+          test "$(tail -n 1 "$RUNNER_TEMP/demo.txt")" = "Try it on your data: evalblink init"
+          test -z "$(ls -A "$demo_dir")"
 
   action:
     # The composite action (action.yml) from this checkout, on a dry run: no
