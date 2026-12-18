@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If you use evalblink in your work, please cite it as below."
+title: evalblink
+type: software
+authors:
+  - family-names: Darmon
+    given-names: Alexandre
+version: "0.3.0"
+date-released: 2026-12-18
+license: MIT
+repository-code: https://github.com/alexandre-darmon/evalblink
+url: https://github.com/alexandre-darmon/evalblink
+abstract: "Benchmark LLM prompts and models on your own data: quality, cost and latency, and whether the difference is real."
+keywords:
+  - llm
+  - llm-evaluation
+  - evals
+  - benchmark
+  - prompt-engineering
+  - llm-as-judge
+  - openrouter
+  - ollama
+  - cli
+  - python

@@ -1,0 +1,33 @@
+name: Feature request
+description: Suggest a change or an improvement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Start with the problem: what you were trying to do and what got in the way. A good problem statement often leads to a better change than the first idea.
+        A question about how to do something? Ask in [Discussions](https://github.com/alexandre-darmon/evalblink/discussions).
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and why evalblink makes it hard today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: The proposal
+      description: What you would like evalblink to do. A config or command example helps.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways around the problem you have tried or considered.
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else

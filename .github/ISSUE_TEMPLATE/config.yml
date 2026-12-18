@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea to discuss
+    url: https://github.com/alexandre-darmon/evalblink/discussions
+    about: Ask how to do something, share a benchmark or discuss an idea in GitHub Discussions.
+  - name: Security vulnerability
+    url: https://github.com/alexandre-darmon/evalblink/security/advisories/new
+    about: Report a vulnerability privately. Never in a public issue.

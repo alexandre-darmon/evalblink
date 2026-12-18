@@ -84,6 +84,8 @@ A run flows through one linear pipeline; module boundaries are deliberate, not i
 
 `docs/assets/` holds the README's visuals: `banner.svg` plus `run-output.svg`, `dry-run.svg` and `compare.svg`, drawn by `make_visuals.py` (needs fonttools and the Geist fonts; text becomes outlines because an SVG in `<img>` can't load fonts). The README links them by absolute `raw.githubusercontent.com` URL so they also show on PyPI, with the same sample as text below each. When a sample's output changes, update the text and the script's figures together.
 
+Community files: `.github/ISSUE_TEMPLATE/` (bug and feature issue forms; `config.yml` sends questions to Discussions and vulnerabilities to private reporting), `.github/pull_request_template.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md` and `CITATION.cff`, whose `version` / `date-released` are release pins; `tests/test_community.py` checks the forms' shape and the citation against `__version__`, pyproject's description and keywords, and the CHANGELOG date.
+
 ## Benchmark config schema (as actually consumed)
 
 Configs live in `benchmarks/*.yaml` (one per evaluation mode) and `examples/*.yaml` (one per setup: OpenRouter, local, company gateway, mixed; indexed by `examples/README.md`); both are validated by `tests/test_docs_drift.py`, their OpenRouter ids checked by the weekly live models test, and CI validates them from the installed wheel. The structure the code reads:

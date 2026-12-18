@@ -4,6 +4,9 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+- **Community files.** Issue forms for bugs and feature requests (questions go to GitHub Discussions), a pull request template, a security policy with private vulnerability reporting (`SECURITY.md`), the Contributor Covenant code of conduct, and `CITATION.cff` so the project can be cited.
+
 ## [0.3.0] — 2026-12-18
 
 A minor release: calling the vendors' own APIs (`openai:`, `anthropic:`, `google:`, `mistral:`) is new, and the GitHub Action now installs its own release.

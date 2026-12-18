@@ -1,5 +1,7 @@
 # Contributing
 
+A bug or an idea: open an issue with one of the [issue forms](https://github.com/alexandre-darmon/evalblink/issues/new/choose). A question: ask in [Discussions](https://github.com/alexandre-darmon/evalblink/discussions). A vulnerability: see [SECURITY.md](SECURITY.md), never a public issue.
+
 ```bash
 git clone https://github.com/alexandre-darmon/evalblink && cd evalblink
 pip install -e ".[dev]"
@@ -21,7 +23,7 @@ ruff check . && ruff format .
 
 ## Releasing
 
-1. Bump `__version__` in `evalblink/__init__.py`, date the CHANGELOG section, and move every version pin to the new one: `action.yml` (`package` default and usage comment), the `@vX.Y.Z` examples in README.md and `docs/reference.md` (`tests/test_workflows.py` checks the action's). Add the unreleased features to the README in this pull request.
+1. Bump `__version__` in `evalblink/__init__.py`, date the CHANGELOG section, and move every version pin to the new one: `action.yml` (`package` default and usage comment), the `@vX.Y.Z` examples in README.md and `docs/reference.md` (`tests/test_workflows.py` checks the action's), and `CITATION.cff` (`version` and `date-released`, which `tests/test_community.py` checks against `__version__` and the CHANGELOG date). Add the unreleased features to the README in this pull request.
 2. Merge to `main` with CI green.
 3. `git tag -a vX.Y.Z -m "evalblink X.Y.Z" && git push origin vX.Y.Z`. The publish workflow checks the tag against the version and that it is on `main`, then waits for approval of the `pypi` environment.
 4. After the upload, the workflow's `verify-pypi` job installs that version from PyPI in a clean environment and validates every file in `examples/` and `benchmarks/` with it.
