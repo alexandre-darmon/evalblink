@@ -160,7 +160,7 @@ Other tools do other jobs better:
 - [Troubleshooting](https://github.com/alexandre-darmon/evalblink/blob/main/docs/troubleshooting.md): common errors and fixes.
 - [Reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md): every key, check, mode, command and exit code.
 - [Methodology guides](https://github.com/alexandre-darmon/evalblink/blob/main/docs/guides/README.md): design a test set, write a testable prompt, read results, refine a prompt.
-- [Examples](https://github.com/alexandre-darmon/evalblink/blob/main/examples/README.md): one ready-to-run config per setup or setting.
+- [Examples](https://github.com/alexandre-darmon/evalblink/blob/main/examples/README.md): ready-to-run configs, by setup, topic, scoring mode and setting.
 - [GitHub Action](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#cicd-integration): the quality gate and regression check in CI.
 - [Changelog](https://github.com/alexandre-darmon/evalblink/blob/main/CHANGELOG.md).
 

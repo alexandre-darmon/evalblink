@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES = ROOT / ".github" / "ISSUE_TEMPLATE"
 CITATION = ROOT / "CITATION.cff"
 REPO = "https://github.com/alexandre-darmon/evalblink"
-FORMS = ("bug_report.yml", "feature_request.yml")
+FORMS = ("bug.yml", "feature.yml")
 
 needs_templates = pytest.mark.skipif(
     not TEMPLATES.is_dir(), reason="no .github/ISSUE_TEMPLATE (running from the sdist)"
@@ -65,15 +65,15 @@ def test_issue_forms_are_valid(name):
 
 @needs_templates
 def test_bug_form_asks_what_a_report_needs():
-    ids = {e.get("id") for e in _load(TEMPLATES / "bug_report.yml")["body"]}
+    ids = {e.get("id") for e in _load(TEMPLATES / "bug.yml")["body"]}
     assert {"version", "python", "os", "connection", "command", "config"} <= ids
     assert {"happened", "expected"} <= ids
-    assert "fix" in _load(TEMPLATES / "bug_report.yml")["labels"]  # the repo's label
+    assert "fix" in _load(TEMPLATES / "bug.yml")["labels"]  # the repo's label
 
 
 @needs_templates
 def test_feature_form_asks_the_problem_first():
-    form = _load(TEMPLATES / "feature_request.yml")
+    form = _load(TEMPLATES / "feature.yml")
     ids = [e["id"] for e in form["body"] if "id" in e]
     assert ids[:3] == ["problem", "proposal", "alternatives"]
     assert "feat" in form["labels"]

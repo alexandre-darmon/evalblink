@@ -858,7 +858,7 @@ evalblink/
 │   ├── local_models.yaml            # Ollama, no OpenRouter key
 │   ├── custom_labeling.yaml         # a company gateway, cases from a CSV
 │   └── cases/                       # CSV test cases
-├── examples/                # one ready-to-run config per setup or topic + README
+├── examples/                # one ready-to-run config per setup (OpenRouter, local, gateway, mixed, advanced_reco) + README
 ├── tests/                   # offline unit tests (fake httpx.Client, no API key needed)
 ├── results/                 # git-ignored
 ├── .evalblink_cache/        # git-ignored
@@ -921,7 +921,7 @@ Four practitioner guides covering the full evaluation workflow, on one running e
 
 ## 23. `[V1 — shipped]` Interactive Scaffolding — `evalblink init` (`[V1.1 — planned]` extension)
 
-> **Status:** `evalblink init` shipped in V1. It asks the connection (OpenRouter, a local server, a company gateway), the models, the checks to show and whether to ask an advisor after each run, and writes a commented starter that runs as-is instead of collecting every field at the prompt (the full behaviour is in docs/reference.md, under CLI details). V1.1 will extend the starter with pre-structured test case distributions (50/30/20 easy/medium/edge_case) and inline references to the `/docs/skills/` guides.
+> **Status:** `evalblink init` shipped in V1. It asks the connection (OpenRouter, a local server, a company gateway), the models, the checks to show and whether to ask an advisor after each run, and writes a commented starter that runs as-is instead of collecting every field at the prompt (the full behaviour is in docs/reference.md, under Commands). V1.1 will extend the starter with pre-structured test case distributions (50/30/20 easy/medium/edge_case) and inline references to the `/docs/skills/` guides.
 
 Shipped behavior:
 - Questions, each with a default (Enter accepts it) and an option for scripts: the benchmark name (`My benchmark`); the connection (`openrouter`, `local` with the server and the models it lists, `gateway` with its base URL or `${GATEWAY_URL}`, the key always from `GATEWAY_API_KEY`); the models to compare, comma-separated (trimmed and deduplicated; an empty list or an ID with spaces is asked again); the checks the examples show (at least one of eight, `weighted_match` left out); and `advanced_reco.auto`. The default model is the free `liquid/lfm-3-1.7b:free` (chosen on 2026-12-02, when OpenRouter retired `particle-ai/particle-1:free`, by running the example benchmarks on every free text model outside the judge's vendor, then rerunning the three usable ones: they scored within noise of each other, 43–48 of 58 case runs (29 cases × 2); it is the fastest of the three (median 2.6 s per call) and a full release, its only errors were rate limits, while the preview that scored 48 ran out of tokens twice), or the first free catalog model if OpenRouter has retired it. A model absent from the catalog gets a warning.

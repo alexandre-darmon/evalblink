@@ -2,13 +2,6 @@
 
 Where the models run. One benchmark can mix all of these in one results table: a model id with a slash (`openai/gpt-4o-mini`) goes through OpenRouter, and a `provider:model` id goes to that provider.
 
-| Where | Write | You need |
-|---|---|---|
-| [OpenRouter](#openrouter) | `openai/gpt-4o-mini` | `OPENROUTER_API_KEY` |
-| [OpenAI, Anthropic](#vendor-apis-without-openrouter) | `openai:gpt-5.4-mini`, `anthropic:claude-haiku-5-5` | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` (evalblink 0.3.0 or later) |
-| [Your machine](#local-models) | `ollama:llama3.2`, or `lmstudio:`, `llamacpp:`, `vllm:` | the server running, no key |
-| [Your gateway](#company-llm-gateways), or any OpenAI-compatible server | `custom:mistral-large` | a `providers:` entry |
-
 - [OpenRouter](#openrouter)
 - [Vendor APIs without OpenRouter](#vendor-apis-without-openrouter)
 - [Local models](#local-models)

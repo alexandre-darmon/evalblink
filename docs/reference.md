@@ -31,8 +31,6 @@ Everything the [README](https://github.com/alexandre-darmon/evalblink#readme) le
 
 ## Configuration reference
 
-Every key in one annotated file, with its default: [configuration](configuration.md#every-key-in-one-annotated-file). The same keys, one by one:
-
 | Field | Required | Description |
 |---|---|---|
 | `name` | ✅ | Benchmark display name |
@@ -789,7 +787,7 @@ The model catalog (`.evalblink_cache/models.json`, used by `--dry-run`, `models`
 
 ## Results and history
 
-`run` prints a line per finished case (on stderr), then the results (on stdout, so `evalblink run bench.yaml > results.txt` keeps only those); a full sample is in [What a run prints](configuration.md#what-a-run-prints). Every run also writes two files:
+Every run produces two files:
 
 ```
 results/
