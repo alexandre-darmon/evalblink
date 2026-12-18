@@ -227,3 +227,20 @@ def test_a_priced_example_does_not_say_its_models_cost_nothing(path):
     )
     assert "always counts" not in comments
     assert not re.search(r"Cost reads \$0 unless", comments)
+
+
+def test_one_pitch_everywhere():
+    """The one-sentence description is the same wherever it is read."""
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    pitch = re.search(r'^description = "(.+)"$', pyproject, re.MULTILINE)[1]
+    assert main.__doc__.strip() == pitch
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    first_paragraph = [line for line in readme.splitlines() if line.strip()][1]
+    assert first_paragraph == pitch
+    action = ROOT / "action.yml"
+    if action.is_file():  # not in the sdist
+        assert (
+            yaml.safe_load(action.read_text(encoding="utf-8"))["description"] == pitch
+        )
+    for text in (pitch, main.__doc__):
+        assert "via OpenRouter" not in text

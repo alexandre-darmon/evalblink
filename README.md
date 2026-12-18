@@ -1,6 +1,6 @@
 ![evalblink: benchmark LLM prompts × models. Quality, cost and latency in one command.](https://raw.githubusercontent.com/alexandre-darmon/evalblink/main/docs/assets/banner.svg)
 
-Vendor-neutral Python CLI to benchmark LLM prompts and models on your own data: quality, cost and latency, with the confidence interval that tells you whether a difference is real.
+Benchmark LLM prompts and models on your own data: quality, cost and latency, and whether the difference is real.
 
 ```bash
 pipx install evalblink        # or: uv tool install evalblink
@@ -758,7 +758,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: alexandre-darmon/evalblink@v0.2.3
+      - uses: alexandre-darmon/evalblink@v0.3.0   # installs evalblink 0.3.0, the same release
         with:
           config: benchmarks/my-benchmark.yaml
           openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}

@@ -17,9 +17,11 @@ ruff check . && ruff format .
   - `CHANGELOG.md` under "Unreleased", and `CLAUDE.md` when a module's job or the config schema changes.
 - **Architecture.** CLAUDE.md describes each module's job and the config schema the code actually reads. `openrouter.py` is the only module that calls the API.
 - **Changes.** One topic per pull request, with a test for each behaviour change and an entry under "Unreleased" in CHANGELOG.md.
+- **The README describes what is on PyPI.** A feature goes into the README in the release pull request that publishes it, not before: until then it lives in CHANGELOG.md under "Unreleased" and in `docs/reference.md`, marked *unreleased*. Someone who reads the README and runs `pipx install evalblink` must get what they read.
 
 ## Releasing
 
-1. Bump `__version__` in `evalblink/__init__.py` and date the CHANGELOG section.
+1. Bump `__version__` in `evalblink/__init__.py`, date the CHANGELOG section, and move every version pin to the new one: `action.yml` (`package` default and usage comment), the `@vX.Y.Z` examples in README.md and `docs/reference.md` (`tests/test_workflows.py` checks the action's). Add the unreleased features to the README in this pull request.
 2. Merge to `main` with CI green.
 3. `git tag -a vX.Y.Z -m "evalblink X.Y.Z" && git push origin vX.Y.Z`. The publish workflow checks the tag against the version and that it is on `main`, then waits for approval of the `pypi` environment.
+4. After the upload, the workflow's `verify-pypi` job installs that version from PyPI in a clean environment and validates every file in `examples/` and `benchmarks/` with it.
