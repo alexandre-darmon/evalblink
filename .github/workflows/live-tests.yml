@@ -1,0 +1,32 @@
+name: Live tests
+
+# The real command against real models. Not on pull requests: a fork's has no
+# secrets. Needs the repository secret OPENROUTER_API_KEY; with OPENAI_API_KEY or
+# ANTHROPIC_API_KEY too, most tests run on that vendor's small paid model (under
+# a cent) instead of a free one, which is often rate-limited.
+on:
+  schedule:
+    - cron: "30 7 * * 1"
+  workflow_dispatch:
+  workflow_call:  # publish.yml: no PyPI release without them
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[dev]"
+      # Short tracebacks: the long ones print arguments, the keys among them.
+      - run: pytest -q --tb=short tests/test_live.py
+        env:
+          EVALBLINK_LIVE_TESTS: "1"
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
