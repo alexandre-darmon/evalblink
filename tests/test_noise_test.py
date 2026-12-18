@@ -214,20 +214,45 @@ def test_compare_pairs_the_same_combo_across_runs(capsys):
 
 
 def test_compare_says_when_its_test_is_unpaired(capsys):
+    # 3 pipeline errors on each side, on other cases: 4 of 7 cases pair.
+    a = _combo("m/a", [True] * 7 + [None] * 3)
+    b = _combo("m/a", [None] * 3 + [True, False, False, False] + [True] * 3)
+    result = compare.diff(_record("a", a), _record("b", b))
+    [row] = result["rows"]
+    assert row["paired"] is False and row["p_value"] is None
+    assert reporter._comparison_note_and_style(row) == (
+        "within noise (unpaired test)",
+        None,
+    )
+    reporter.render_comparison(result)
+    out = capsys.readouterr().out
+    assert "Unpaired test for 1 combo(s): fewer than 80% of their cases" in out
+
+
+def test_compare_tests_only_the_combos_its_verdict_counts(capsys):
+    # The error count changed (0 → 3): left out of the verdict, so no test,
+    # and no "Unpaired test" line pointing at a row whose Notes don't say so.
     a = _combo("m/a", [True] * 9 + [False])
     b = _combo("m/a", [True] * 5 + [False, True] + [None] * 3)
     result = compare.diff(_record("a", a), _record("b", b))
     [row] = result["rows"]
-    assert row["paired"] is False and row["p_value"] is None
-    reporter.render_comparison(result)
-    out = capsys.readouterr().out
-    assert "Unpaired test for 1 combo(s): fewer than 80% of their cases" in out
-    # Its error count changed, so its Notes say that; like-for-like, they'd
-    # name the test.
-    assert reporter._comparison_note_and_style({**row, "errors_b": 0}) == (
-        "within noise (unpaired test)",
-        None,
+    assert (row["noise"], row["p_value"], row["paired"]) == (False, None, None)
+    assert "left out" in result["verdict"]
+    assert reporter._comparison_note_and_style(row) == (
+        "pipeline errors 0 → 3",
+        "yellow",
     )
+    reporter.render_comparison(result)
+    assert "Unpaired" not in capsys.readouterr().out
+    # Other test cases: not tested either.
+    other = {
+        **b,
+        "test_cases": [{**tc, "id": f"x{tc['id']}"} for tc in a["test_cases"]],
+    }
+    other.update(score=b["score"], errors=0)
+    [row] = compare.diff(_record("a", a), _record("b", other))["rows"]
+    assert row["same_cases"] is False
+    assert (row["noise"], row["p_value"], row["paired"]) == (False, None, None)
 
 
 def test_an_unchanged_combo_runs_no_test():
@@ -280,3 +305,70 @@ def test_noise_test_stays_fast_on_100_combos_of_100_cases():
     )
     # About 0.4 s here; the bound only catches an exponential slip.
     assert time.perf_counter() - start < 2.0
+
+
+def _uneven_run(rng, combos, cases, repeats, errors):
+    """``combos`` combos of ``cases`` cases × ``repeats``, each repeat a
+    pipeline error with probability ``errors``: uneven scored counts."""
+    return [
+        _combo(
+            f"m/{i}",
+            None,
+            samples=[
+                [
+                    None if rng.random() < errors else rng.random() < 0.5 + i * 0.004
+                    for _ in range(repeats)
+                ]
+                for _ in range(cases)
+            ],
+        )
+        for i in range(combos)
+    ]
+
+
+@pytest.mark.parametrize("cases, repeats", [(20, 20), (100, 5)])
+def test_noise_test_stays_fast_with_repeats_and_pipeline_errors(cases, repeats):
+    # Errors leave each case its own number of scored repeats, so the
+    # differences are fractions over many denominators: neither branch may
+    # grow with how many distinct values they take.
+    rng = random.Random(13)
+    results_a = _uneven_run(rng, 100, cases, repeats, 0.1)
+    results_b = _uneven_run(rng, 100, cases, repeats, 0.1)
+    start = time.perf_counter()
+    analysis.summarize(results_a, None)
+    compare.diff(
+        {"run_id": "a", "results": results_a}, {"run_id": "b", "results": results_b}
+    )
+    # About 0.2 s (20 × 20) and 1 s (100 × 5) here.
+    assert time.perf_counter() - start < 5.0
+
+
+def test_exact_branch_stays_fast_on_20_uneven_fractions():
+    rng = random.Random(5)
+    diffs = [
+        Fraction(rng.randint(1, 90), rng.randint(90, 100)) * rng.choice((1, -1))
+        for _ in range(20)
+    ]
+    start = time.perf_counter()
+    p = analysis.sign_flip_p(diffs)
+    assert time.perf_counter() - start < 0.2  # about 1 ms
+    assert 0 < p <= 1
+    # Meet in the middle agrees with every subset enumerated, on uneven values.
+    assert analysis.sign_flip_p(diffs[:14]) == pytest.approx(_brute_force(diffs[:14]))
+
+
+def test_monte_carlo_agrees_with_the_exact_p_on_uneven_fractions():
+    rng = random.Random(9)
+    diffs = [
+        Fraction(rng.randint(1, 9), rng.randint(7, 10)) * rng.choice((1, -1, 1))
+        for _ in range(24)
+    ]
+    scale = analysis.math.lcm(*(d.denominator for d in diffs))
+    values = sorted(abs(int(d * scale)) for d in diffs)
+    target = abs(int(sum(diffs) * scale))
+    exact = analysis._exact_p(values, target)
+    assert analysis.sign_flip_p(diffs) == pytest.approx(exact, abs=0.015)
+    # A value shared by more than _BIT_COUNT_MIN cases: drawn as a bit count.
+    many = [1] * 40 + [Fraction(1, 2)] * 3 + [-1] * 20
+    exact = analysis._exact_p(sorted(abs(int(d * 2)) for d in many), 2 * 20 + 3)
+    assert analysis.sign_flip_p(many) == pytest.approx(exact, abs=0.015)

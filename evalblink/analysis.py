@@ -19,7 +19,9 @@ for a labeling task (``labels.metrics``).
 
 from __future__ import annotations
 
+import bisect
 import math
+import operator
 import random
 from fractions import Fraction
 
@@ -146,17 +148,23 @@ def case_rates(combo) -> dict[str, Fraction]:
     return {cid: Fraction(p, n) for cid, (p, n) in tally.items()}
 
 
-def _exact_p(groups: list[tuple[int, int]], target: int, n: int) -> float:
-    """``P(|S| >= target)`` over all ``2**n`` sign flips, exactly.
+def _grouped(values: list[int]) -> list[tuple[int, int]]:
+    """``(value, count)`` of each distinct value, by value."""
+    counts: dict[int, int] = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+    return sorted(counts.items())
 
-    ``groups`` holds ``(value, count)`` pairs of positive integers: flipping
-    the signs of ``count`` equal values adds ``value * (2j - count)`` with
-    weight ``C(count, j)``, so the distribution of the sum is built group by
-    group (a dynamic programme over integer sums) instead of enumerating every
-    subset.
+
+def _sums(values: list[int]) -> dict[int, int]:
+    """Every signed sum of ``values`` → the number of sign flips giving it.
+
+    Equal values are taken together (``j`` of ``count`` flipped up adds
+    ``value * (2j - count)`` in ``C(count, j)`` ways): a dynamic programme
+    over the sums instead of one entry per subset.
     """
     dist = {0: 1}
-    for value, count in groups:
+    for value, count in _grouped(values):
         steps = [
             (value * (2 * j - count), math.comb(count, j)) for j in range(count + 1)
         ]
@@ -166,25 +174,70 @@ def _exact_p(groups: list[tuple[int, int]], target: int, n: int) -> float:
                 key = total + step
                 merged[key] = merged.get(key, 0) + ways * weight
         dist = merged
-    hits = sum(ways for total, ways in dist.items() if abs(total) >= target)
-    return hits / 2**n
+    return dist
 
 
-def _monte_carlo_p(groups: list[tuple[int, int]], target: int) -> float:
-    """``P(|S| >= target)`` estimated over ``MC_FLIPS`` random sign flips.
+def _exact_p(values: list[int], target: int) -> float:
+    """``P(|S| >= target)`` over all ``2**n`` sign flips of ``values``
+    (positive integers), exactly.
 
-    For ``count`` equal values the number of ``+`` signs is the number of set
-    bits in ``count`` random bits, one draw per group instead of per case.
+    Meet in the middle: the sums of each half (at most ``2**10`` each for
+    ``EXACT_MAX`` values, however large or uneven) are counted apart, and for
+    each sum of the first half the second half's sums that reach ``target``
+    are found by bisection, so the work stays small even when repeats with
+    pipeline errors make every value different.
     """
-    bits = random.Random(_MC_SEED).getrandbits
+    half = len(values) // 2
+    left, right = _sums(values[:half]), _sums(values[half:])
+    keys = sorted(right)
+    # below[i]: the ways of the first i sums of the second half.
+    below = [0]
+    for key in keys:
+        below.append(below[-1] + right[key])
     hits = 0
-    for _ in range(MC_FLIPS):
-        total = 0
-        for value, count in groups:
-            total += value * (2 * bits(count).bit_count() - count)
-        if abs(total) >= target:
-            hits += 1
-    return hits / MC_FLIPS
+    for total, ways in left.items():
+        high = below[-1] - below[bisect.bisect_left(keys, target - total)]
+        low = below[bisect.bisect_right(keys, -target - total)]
+        hits += ways * (high + low)
+    return hits / 2 ** len(values)
+
+
+# The Monte Carlo branch draws values a byte (8 values) at a time, but a value
+# shared by more than this many cases as a count of set bits: one pass over
+# the flips for all of them, where bytes take one pass per 8, each about 4
+# times cheaper.
+_BIT_COUNT_MIN = 32
+
+
+def _monte_carlo_p(values: list[int], target: int) -> float:
+    """``P(|S| >= target)`` estimated over ``MC_FLIPS`` random sign flips of
+    ``values`` (positive integers, sorted).
+
+    The flips are drawn for all ``MC_FLIPS`` trials at once, one pass per
+    byte: eight values share a byte of random bits, whose 256 sign patterns'
+    sums are tabled; a value shared by more than ``_BIT_COUNT_MIN`` cases adds
+    ``value * (2k - count)`` with ``k`` the set bits of ``count`` random bits.
+    The cost grows with the number of differing cases, not with how many
+    distinct values they take.
+    """
+    rng = random.Random(_MC_SEED)
+    totals = [0] * MC_FLIPS
+    loose: list[int] = []
+    for value, count in _grouped(values):
+        if count <= _BIT_COUNT_MIN:
+            loose += [value] * count
+            continue
+        bits = rng.getrandbits
+        totals = [t + value * (2 * bits(count).bit_count() - count) for t in totals]
+    for start in range(0, len(loose), 8):
+        table = [0]
+        for value in loose[start : start + 8]:
+            table = [t - value for t in table] + [t + value for t in table]
+        # 256 entries: a byte's unused high bits pick the same sum.
+        table *= 256 // len(table)
+        drawn = map(table.__getitem__, rng.randbytes(MC_FLIPS))
+        totals = list(map(operator.add, totals, drawn))
+    return sum(map(target.__le__, map(abs, totals))) / MC_FLIPS
 
 
 def sign_flip_p(diffs) -> float:
@@ -201,18 +254,14 @@ def sign_flip_p(diffs) -> float:
     observed = sum(nonzero, Fraction(0))
     if not nonzero or observed == 0:
         return 1.0
-    # Scaled to integers, so sums compare exactly.
+    # Scaled to integers, so sums compare exactly; sorted, so the Monte Carlo
+    # draws don't depend on set or dict order.
     scale = math.lcm(*(d.denominator for d in nonzero))
-    counts: dict[int, int] = {}
-    for d in nonzero:
-        value = abs(int(d * scale))
-        counts[value] = counts.get(value, 0) + 1
-    # Sorted: the Monte Carlo draws don't depend on set or dict order.
-    groups = sorted(counts.items())
+    values = sorted(abs(int(d * scale)) for d in nonzero)
     target = abs(int(observed * scale))
-    if len(nonzero) <= EXACT_MAX:
-        return _exact_p(groups, target, len(nonzero))
-    return _monte_carlo_p(groups, target)
+    if len(values) <= EXACT_MAX:
+        return _exact_p(values, target)
+    return _monte_carlo_p(values, target)
 
 
 def noise_test(a, b) -> dict | None:
