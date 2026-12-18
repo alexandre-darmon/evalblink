@@ -1,7 +1,7 @@
 name: Vendors
 
 # Live calls to every vendor evalblink supports (tests/test_vendors_live.py):
-# OpenRouter, OpenAI, Anthropic, Google and Mistral with the repository's
+# OpenRouter, OpenAI and Anthropic with the repository's
 # secrets, and Ollama on the runner. A vendor whose secret is missing is
 # skipped and named in the summary; the repository variable
 # EVALBLINK_REQUIRE_VENDORS (`all`, or a comma-separated list) makes a
@@ -50,8 +50,6 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
       - name: Summary
         if: always()
         run: |

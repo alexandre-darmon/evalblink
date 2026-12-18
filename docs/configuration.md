@@ -22,7 +22,7 @@ name: "Ticket triage"                   # shown in reports; `compare` pairs runs
 models:                                 # one row per model × prompt
   - "openai/gpt-4o-mini"                # OpenRouter: vendor/model (needs OPENROUTER_API_KEY)
   - "ollama:qwen3:8b"                   # local: ollama: / lmstudio: / llamacpp: / vllm: (no key)
-  # - "anthropic:claude-haiku-5-5"      # a vendor's own API: openai: / anthropic: / google: / mistral: (its key)
+  # - "anthropic:claude-haiku-5-5"      # a vendor's own API: openai: / anthropic: (its key)
   # - "custom:mistral-large"            # a server you declare under providers: (a company gateway)
 
 # providers:                            # only for a server that isn't built in, or a built-in one that moved
@@ -128,7 +128,7 @@ Secrets never go in the YAML. evalblink reads them from the environment or from 
 | Variable | When you need it |
 |---|---|
 | `OPENROUTER_API_KEY` | Any OpenRouter model, judge or advisor. Not for `validate`, `--dry-run`, or a run whose models are all local or on a gateway |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY` | The vendor's own API: `openai:`, `anthropic:`, `google:` or `mistral:` models |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | The vendor's own API: `openai:` or `anthropic:` models |
 | The variables your `providers:` name | A gateway's key (`api_key_env: CUSTOM_API_KEY`) and every `${VAR}` in `base_url`, `headers` or `ca_bundle` |
 | `HTTPS_PROXY`, `NO_PROXY` | Behind a corporate proxy: put an internal gateway's host in `NO_PROXY` |
 | `SSL_CERT_FILE` | A CA bundle for every request (or `ca_bundle` for one provider) |

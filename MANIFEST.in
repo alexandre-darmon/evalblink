@@ -1,5 +1,5 @@
 # The sdist carries what the test suite needs to run from it.
-include tests/conftest.py
+include tests/conftest.py tests/e2e.py
 include AGENTS.md CLAUDE.md CHANGELOG.md CONTRIBUTING.md
 include docs/internal/*.md
 include CITATION.cff SECURITY.md CODE_OF_CONDUCT.md

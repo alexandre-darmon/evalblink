@@ -225,6 +225,7 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
     judge_prompt_tokens = 0
     judge_completion_tokens = 0
     judge_cost = 0.0
+    cost_unknown = response.get("cost_unknown", False)
     evaluation = test_case.get("evaluation")
 
     if error is not None:
@@ -288,6 +289,7 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
         judge_prompt_tokens = judge_result["judge_prompt_tokens"]
         judge_completion_tokens = judge_result["judge_completion_tokens"]
         judge_cost = judge_result["judge_cost"]
+        cost_unknown = cost_unknown or judge_result.get("cost_unknown", False)
         if judge_result.get("error"):
             error = judge_result["error"]
         if status not in ERROR_LABELS:
@@ -305,7 +307,7 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
     detail.append(
         f"Prompt tokens: {response['prompt_tokens']} "
         f"Completion tokens: {response['completion_tokens']} "
-        f"Cost: {fmt_usd(response['cost'])}"
+        f"Cost: {'unknown' if response.get('cost_unknown') else fmt_usd(response['cost'])}"
     )
     # What the reply was checked against: a judge's criteria, a Python scorer,
     # else the expected output (those two modes have none).
@@ -347,6 +349,8 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
             "latency_s": response.get("latency_s"),
         },
     }
+    if cost_unknown:
+        result["test_case"]["cost_unknown"] = True
     if error is not None:
         result["test_case"]["error"] = error
     if evaluation == "weighted_match" and status not in ERROR_LABELS:
@@ -526,6 +530,12 @@ def run(config, verbose=False, use_cache=True):
                     "total_prompt_tokens": total_prompt_tokens,
                     "total_completion_tokens": total_completion_tokens,
                     "total_cost": total_cost,
+                    # Some calls have no price: the total leaves them out.
+                    **(
+                        {"cost_unknown": True}
+                        if any(tc.get("cost_unknown") for tc in test_case_results)
+                        else {}
+                    ),
                     # 95 % interval on `score` (Wilson, over the test cases).
                     "score_ci": [round(v, 1) for v in interval] if interval else None,
                     **analysis.latency_stats(test_case_results),

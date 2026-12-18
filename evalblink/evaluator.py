@@ -783,6 +783,7 @@ def evaluate_llm_judge(
     judge_prompt_tokens = judge_response["prompt_tokens"]
     judge_completion_tokens = judge_response["completion_tokens"]
     judge_cost = judge_response["cost"]
+    cost_unknown = judge_response.get("cost_unknown", False)
     # A reply that ran out of its budget was cut off: it must end with its
     # verdict.
     finish_reason = judge_response.get("finish_reason")
@@ -818,6 +819,7 @@ def evaluate_llm_judge(
             "judge_prompt_tokens": judge_prompt_tokens,
             "judge_completion_tokens": judge_completion_tokens,
             "judge_cost": judge_cost,
+            "cost_unknown": cost_unknown,
             "raw_response": raw,
             "from_cache": from_cache,
             "error": f'{reason}; it ends: "{_tail(raw)}"',
@@ -836,6 +838,7 @@ def evaluate_llm_judge(
         "judge_prompt_tokens": judge_prompt_tokens,
         "judge_completion_tokens": judge_completion_tokens,
         "judge_cost": judge_cost,
+        "cost_unknown": cost_unknown,
         "from_cache": from_cache,
     }
 

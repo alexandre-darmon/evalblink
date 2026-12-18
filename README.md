@@ -98,7 +98,7 @@ evalblink run benchmarks/my-benchmark.yaml
 evalblink compare               # after a change: the latest run against the previous one
 ```
 
-evalblink needs Python 3.10 or later. `init` writes a benchmark that runs as-is: two prompts to compare and eight test cases. It asks how you reach the models: OpenRouter (one key for hundreds of models), a local server such as Ollama (no key), or your company's LLM gateway. It then prints what is left to set up. To call OpenAI, Anthropic, Google or Mistral with their own keys, write the models as `openai:…`, `anthropic:…` and so on. `init --csv` puts the test cases in a spreadsheet file.
+evalblink needs Python 3.10 or later. `init` writes a benchmark that runs as-is: two prompts to compare and eight test cases. It asks how you reach the models: OpenRouter (one key for hundreds of models), a local server such as Ollama (no key), or your company's LLM gateway. It then prints what is left to set up. To call OpenAI or Anthropic with their own keys, write the models as `openai:…` or `anthropic:…`. `init --csv` puts the test cases in a spreadsheet file.
 
 Then make it yours. A benchmark is one YAML file:
 
@@ -136,7 +136,7 @@ A larger benchmark, `benchmarks/support-triage/`, is in preparation. Its result 
 
 - **It says when a difference is real.** Every score has a 95 % Wilson interval, and a paired test on the shared test cases says which combos are within noise of the best.
 - **Quality, cost and latency together.** Each model × prompt gets its pass rate, its cost (judge calls included) and its p50 and p95 latency. `--dry-run` estimates the bill first.
-- **Any model.** OpenRouter with one key, the OpenAI, Anthropic, Google and Mistral APIs, local servers (Ollama, LM Studio, llama.cpp, vLLM) and company gateways, in one table. With local or gateway models only, nothing goes to openrouter.ai.
+- **Any model.** OpenRouter with one key, the OpenAI and Anthropic APIs, local servers (Ollama, LM Studio, llama.cpp, vLLM) and company gateways, in one table. With local or gateway models only, nothing goes to openrouter.ai.
 - **Label metrics.** For classification tasks: precision, recall and F1 per label, a confusion matrix, and what to fix first.
 - **Offline cache.** Every reply is cached locally. A rerun is reproducible and only pays for new calls.
 - **Built for CI.** Exit codes, a quality gate, a regression check against a kept baseline, and a GitHub Action.

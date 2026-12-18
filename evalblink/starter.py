@@ -19,7 +19,7 @@ from typing import NamedTuple
 
 import yaml
 
-from .providers import BUILTIN
+from .providers import BUILTIN, CLOUD, split
 
 # Free defaults, also used by the shipped benchmarks (the weekly models check
 # covers them through tests/test_models_live.py).
@@ -928,12 +928,26 @@ def _system_block(text) -> str:
     return "\n".join(["    system: |-", *lines])
 
 
+def key_variables(s: Starter) -> list[str]:
+    """The API key variables a run of an ``openrouter`` starter reads:
+    OpenRouter's, and a vendor's for a model called directly (``openai:…``)."""
+    called = [*s.models]
+    called += [s.judge] if "llm_judge" in s.checks else []
+    called += [s.advisor] if s.auto_reco else []
+    prefixes = [split(m)[0] for m in called]
+    names = [OPENROUTER_KEY_ENV] if None in prefixes else []
+    names += [CLOUD[p]["api_key_env"] for p in prefixes if p in CLOUD]
+    return list(dict.fromkeys(names))
+
+
 def _connection(s: Starter) -> str:
     models = _dump("models", s.models)
     if s.connection == "openrouter":
+        keys = " and ".join(key_variables(s))
+        needs = f"# Needs {keys} in .env or the environment.\n" if keys else ""
         return (
             "\n# OpenRouter model IDs (`evalblink models --free --text` lists the free"
-            f" ones).\n# Needs {OPENROUTER_KEY_ENV} in .env or the environment.\n"
+            f" ones).\n{needs}"
             f"{models}\n"
         )
     if s.connection == "local":

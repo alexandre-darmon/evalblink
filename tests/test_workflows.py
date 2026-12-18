@@ -111,6 +111,11 @@ def test_every_publish_waits_for_the_release_gates():
     gates = " ".join(runs)
     assert "merge-base --is-ancestor" in gates  # the tag is on main
     assert "__version__" in gates  # the tag matches the package version
+    # No PyPI release before the live tests pass.
+    assert {"build", "live"} <= _needs(jobs["publish-pypi"])
+    assert jobs["live"]["uses"] == "./.github/workflows/live-tests.yml"
+    live = _load("live-tests.yml")["jobs"]["live"]["steps"]
+    assert "pytest -q --tb=short tests/test_live.py" in [s.get("run") for s in live]
     # PyPI on a v* tag push only; TestPyPI on a manual run only.
     assert jobs["publish-pypi"]["environment"] == "pypi"
     assert jobs["publish-pypi"]["if"] == (

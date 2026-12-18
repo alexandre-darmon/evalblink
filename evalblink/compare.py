@@ -20,6 +20,7 @@ from .analysis import (
     case_key,
     case_label,
     combo_score,
+    cost_unknown,
     fail_safe_score,
     latency_p50,
     noise_test,
@@ -199,7 +200,9 @@ def diff(record_a, record_b) -> dict:
                 if score_a is not None and score_b is not None
                 else None
             )
-            cost_delta = b["total_cost"] - a["total_cost"]
+            cost_delta = None
+            if not (cost_unknown(a) or cost_unknown(b)):
+                cost_delta = b["total_cost"] - a["total_cost"]
             # Fail-safe pass rate (unscored cases count as failures), as the
             # CI gate computes it: comparable even when errors changed.
             gate_delta = fail_safe_score(b) - fail_safe_score(a)

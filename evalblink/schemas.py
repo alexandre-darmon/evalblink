@@ -157,6 +157,7 @@ class TestCaseResult(TypedDict, total=False):
     judge_completion_tokens: int
     judge_cost: float
     total_cost: float
+    cost_unknown: bool  # only when a call has no price (total_cost leaves it out)
     latency_s: float | None  # candidate call; None for an API error
     parts: dict[str, float] | None  # weighted_match: use_case / percent / order
     sample: int  # repeat index, only with `repeats` > 1
@@ -224,6 +225,7 @@ class RunResult(TypedDict, total=False):
     total_prompt_tokens: int
     total_completion_tokens: int
     total_cost: float
+    cost_unknown: bool  # only when a case has it
     score_ci: list[float] | None  # 95 % Wilson interval on score, in %
     latency_p50_s: float | None
     latency_p95_s: float | None

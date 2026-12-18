@@ -1,5 +1,7 @@
-"""Live checks of every vendor evalblink calls: OpenRouter, OpenAI, Anthropic,
-Google and Mistral, each through its own API and key.
+"""Live checks of each vendor's API on its own: OpenRouter, OpenAI and
+Anthropic, each with its own key, and Ollama. tests/test_live.py runs the whole
+command on whichever key is set; this module checks every vendor's request
+path (renamed fields, refused temperature, JSON, judge, wrong key).
 
 Skipped unless ``EVALBLINK_VENDOR_TESTS=1``. Ollama runs too when
 ``EVALBLINK_LIVE_MODEL_OLLAMA`` names a pulled model (``ollama:qwen2.5:3b``). A vendor whose key is unset is
@@ -276,11 +278,14 @@ def check_run(combo, vendor, output):
     assert combo["latency_p50_s"] > 0
     # The vendors' prices come from OpenRouter's catalog; OpenRouter bills;
     # a local server costs nothing. A vendor model the catalog doesn't price
-    # (the dry-run test names it), or a catalog that couldn't be fetched,
-    # counts $0 in a run, with a warning.
-    if vendor == LOCAL or "No price for" in output:
+    # (the dry-run test names it), or a catalog that couldn't be fetched, has
+    # an unknown cost in a run, with a warning.
+    if vendor == LOCAL:
         assert combo["total_cost"] == 0, combo
+    elif "No price for" in output:
+        assert combo.get("cost_unknown"), combo
     else:
+        assert not combo.get("cost_unknown"), combo
         assert combo["total_cost"] > 0, combo
 
 

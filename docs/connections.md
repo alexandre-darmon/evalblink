@@ -32,17 +32,17 @@ Free models allow few calls per minute: `concurrency: 1` and `request_interval: 
 
 ## Vendor APIs without OpenRouter
 
-Have a key from OpenAI, Anthropic, Google or Mistral? Call the vendor directly: prefix its model name with `openai:`, `anthropic:`, `google:` or `mistral:`.
+Have a key from OpenAI or Anthropic? Call the vendor directly: prefix its model name with `openai:` or `anthropic:`.
 
 ```yaml
 models:
   - "openai:gpt-5.4-mini"             # OPENAI_API_KEY
   - "anthropic:claude-haiku-5-5"      # ANTHROPIC_API_KEY
-  - "google:gemini-3.5-flash-lite"    # GEMINI_API_KEY
-  - "mistral:mistral-small-2603"      # MISTRAL_API_KEY
 ```
 
 A colon calls the vendor, a slash (`openai/gpt-4o-mini`) goes through OpenRouter; both work in one run, and as the judge or the advisor. Costs use the list prices of OpenRouter's public catalog unless you set `pricing`. Example: [`examples/vendors.yaml`](../examples/vendors.yaml). Details: [Vendor APIs](reference.md#vendor-apis).
+
+Another vendor with an OpenAI-compatible API (Mistral, Google, Groq, DeepSeek, xAI…) goes under `providers:` with its `base_url` and `api_key_env`, like a [company gateway](#company-llm-gateways).
 
 ## Local models
 
