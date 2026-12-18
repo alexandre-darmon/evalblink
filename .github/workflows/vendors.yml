@@ -1,0 +1,87 @@
+name: Vendors
+
+# Live calls to every vendor evalblink supports (tests/test_vendors_live.py):
+# OpenRouter, OpenAI, Anthropic, Google and Mistral with the repository's
+# secrets, and Ollama on the runner. A vendor whose secret is missing is
+# skipped and named in the summary; the repository variable
+# EVALBLINK_REQUIRE_VENDORS (`all`, or a comma-separated list) makes a
+# missing one fail. Fork pull requests get no secrets, so only Ollama runs.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "evalblink/openrouter.py"
+      - "evalblink/providers.py"
+      - "evalblink/evaluator.py"
+      - "evalblink/runner.py"
+      - "evalblink/main.py"
+      - "examples/vendors.yaml"
+      - "tests/test_vendors_live.py"
+      - ".github/workflows/vendors.yml"
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vendors-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cloud:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Live vendor tests
+        shell: bash  # -o pipefail: the tee keeps pytest's exit code
+        run: pytest -q -rs tests/test_vendors_live.py -k "not ollama" | tee vendors.txt
+        env:
+          EVALBLINK_VENDOR_TESTS: "1"
+          EVALBLINK_REQUIRE_VENDORS: ${{ vars.EVALBLINK_REQUIRE_VENDORS }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Vendors"
+            echo '```'
+            grep -E "^FAILED|(passed|failed).* in [0-9.]+s" vendors.txt || true
+            grep -oE "SKIPPED .*: [A-Z_]+ is unset" vendors.txt | sed -E 's/.*: //' | sort | uniq -c || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  ollama:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MODEL: qwen2.5:3b
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (ollama serve > ollama.log 2>&1 &)
+          for _ in $(seq 30); do curl -fs http://localhost:11434/api/tags && break; sleep 1; done
+          ollama pull "$MODEL"
+      - name: Live Ollama tests
+        run: pytest -q -rs tests/test_vendors_live.py -k ollama
+        env:
+          EVALBLINK_VENDOR_TESTS: "1"
+          EVALBLINK_LIVE_MODEL_OLLAMA: ollama:${{ env.MODEL }}
+          EVALBLINK_REQUIRE_VENDORS: ollama

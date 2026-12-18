@@ -15,6 +15,12 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 - **API errors say what the server said.** A generic message is now followed by the details behind it: the provider's name and own message after OpenRouter's `Provider returned error` (from `error.metadata`), moderation reasons, the `message` / `detail` a gateway puts next to `error`, the error inside a reply that failed midway, and the reason a server gives for refusing its model list. Retry lines end with the reason (`…; retrying in 5s: <reason>`), and a timeout or connection error that is retried, silent before, gets one as well. Bodies that aren't in a known shape are quoted up to 500 characters (200 before), and a key or header value the server quotes back is shown as `***`.
 - **No model-list request to a provider you add.** `run` and `advanced-reco` no longer ask a company gateway (or any provider declared under `providers:` with a new name) for its models (`GET {base_url}/models`) before the first call: many gateways don't serve that list, and the check left a warning or stopped the run. `check_models` is now `false` by default for these providers, and `false` sends no request at all (it used to send it and only ignore the names). Unset variables, an unusable URL, key or `ca_bundle` still stop the run first; a gateway that is down, a wrong key or an unknown model name now shows on each case as an API error. `check_models: true` brings the check back. Built-in servers (`ollama`, `lmstudio`, `llamacpp`, `vllm`) are still checked by default.
 
+### Fixed
+- **Google's answer to a wrong key names `GEMINI_API_KEY`.** Google refuses a bad key with HTTP 400, not 401, so the error didn't say which variable to check; a vendor's 400 about its API key now ends with `Check <VARIABLE>.` like a 401.
+
+### Tests
+- **Live checks of every vendor in CI** (`.github/workflows/vendors.yml`, `tests/test_vendors_live.py`): OpenRouter, OpenAI, Anthropic, Google and Mistral with the repository's secrets, and Ollama on the runner — a completion, the system prompt, a non-zero temperature, `seed` / `top_p` / JSON output, a judge on the vendor, a wrong key, a whole `run` with three modes, and `--dry-run` pricing of `examples/vendors.yaml`, whose models are the ones tested. On pushes to `main`, on pull requests that touch the API code, weekly and on demand; a vendor without its secret is skipped and named (the `EVALBLINK_REQUIRE_VENDORS` repository variable makes it fail).
+
 ## [0.2.3] — 2026-12-12
 
 ### Added

@@ -18,6 +18,7 @@ import json
 import math
 import os
 import random
+import re
 import ssl
 import sys
 import threading
@@ -588,6 +589,19 @@ def _env_proxy(endpoint: Endpoint) -> str | None:
         return None
 
 
+_API_KEY = re.compile(r"\bapi[ _-]?key\b", re.IGNORECASE)
+
+
+def _bad_key(endpoint: Endpoint, status, error) -> bool:
+    """A vendor that answers a wrong key with HTTP 400 (Google: "API key not
+    valid", "Please pass a valid API key") rather than 401."""
+    return (
+        endpoint.cloud
+        and status == 400
+        and bool(_API_KEY.search(_message_of(error) if error is not None else ""))
+    )
+
+
 def auth_hint(endpoint: Endpoint) -> str:
     """What to check when ``endpoint`` rejects the request's credentials."""
     if not endpoint.local:
@@ -1001,7 +1015,7 @@ def openrouter_request(
     # Refused credentials: which key (OPENROUTER_API_KEY, or the provider's).
     # OpenRouter's 403 is a moderation block, not the key: only its 401 is.
     refused = (401, 403) if endpoint.local else (401,)
-    if status in refused or code in refused:
+    if status in refused or code in refused or _bad_key(endpoint, status, error):
         hint = auth_hint(endpoint)
     if error is not None:
         message = _masked(_error_detail(error, full), headers)

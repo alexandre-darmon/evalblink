@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 
 import httpx
 import pytest
@@ -145,6 +146,19 @@ def test_googles_listed_error_is_read(client_factory):
             use_cache=False,
         )
     assert "error (HTTP 400): API key not valid." in str(exc.value)
+    assert str(exc.value).endswith("Check GEMINI_API_KEY.")
+
+
+def test_a_bad_request_about_something_else_names_no_key(client_factory):
+    body = {"error": {"message": "Unknown model m", "code": 400}}
+    with pytest.raises(RuntimeError) as exc:
+        openrouter_request(
+            client_factory([httpx.Response(400, json=body)]),
+            "p",
+            "google:m",
+            use_cache=False,
+        )
+    assert "GEMINI_API_KEY" not in str(exc.value)
 
 
 def test_a_refused_key_names_its_variable(client_factory):
@@ -321,3 +335,17 @@ def test_what_one_gateway_refuses_is_not_assumed_of_another(client_factory):
     other = client_factory([_reply()])
     _ask(other, config={"gw": {"base_url": "https://other.example/v1"}})
     assert other.calls[0]["json"]["temperature"] == 0
+
+
+def test_the_live_workflow_passes_every_vendors_key():
+    workflow = (
+        Path(__file__).resolve().parent.parent / ".github" / "workflows" / "vendors.yml"
+    )
+    if not workflow.is_file():
+        pytest.skip("no .github/workflows (running from the sdist)")
+    text = workflow.read_text(encoding="utf-8")
+    for env in [
+        "OPENROUTER_API_KEY",
+        *(v["api_key_env"] for v in providers.CLOUD.values()),
+    ]:
+        assert f"{env}: ${{{{ secrets.{env} }}}}" in text, env
