@@ -852,6 +852,9 @@ def cmd_demo(args):
     console = reporter.make_console()
     shown = reporter.show_record(record, console)
     _warn_pipeline_errors(shown["results"], console)
+    small = _small_sample_note(shown["results"])
+    if small:
+        print(f"\n{small}")
     print("\nTry it on your data: evalblink init")
     sys.exit(0)
 

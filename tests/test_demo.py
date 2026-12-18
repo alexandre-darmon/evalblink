@@ -143,3 +143,16 @@ def test_the_quickstart_starts_with_demo(capsys):
     out = capsys.readouterr().out
     quickstart = out.split("QUICKSTART", 1)[1].strip().splitlines()
     assert quickstart[0].split()[:2] == ["evalblink", "demo"]
+
+
+def test_demo_says_a_small_test_set_shows_only_large_differences(
+    tmp_path, monkeypatch, capsys
+):
+    record = json.loads(SHIPPED.read_text(encoding="utf-8"))
+    ids = {tc["id"] for combo in record["results"] for tc in combo["test_cases"]}
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit):
+        main.main(["demo"])
+    out = capsys.readouterr().out
+    note = main._small_sample_note(record["results"])
+    assert (note in out) == (len(ids) < main.SMALL_SAMPLE)
