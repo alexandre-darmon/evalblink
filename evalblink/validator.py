@@ -17,6 +17,7 @@ import jinja2
 import jinja2.meta
 
 from . import providers, reco
+from .dataset import JUDGE_KEYS, judge_setting, settle
 from .evaluator import TEXT_CHECKS, ScorerError, load_scorer, plain_text, schema_problem
 from .openrouter import is_number as _is_number
 from .openrouter import json_problem
@@ -60,6 +61,7 @@ KNOWN_KEYS = {
         "variables",
         "inference",
         "evaluation",
+        "judge",
         "quality_threshold",
         "gate",
         "concurrency",
@@ -88,6 +90,7 @@ KNOWN_KEYS = {
         "variables",
     },
     "evaluation.variables[]": {"name", "weight", "tolerance"},
+    "judge": set(JUDGE_KEYS),
     "gate": {"model", "prompt"},
     "prompts[]": {"id", "template", "system"},
     "test_cases[]": {
@@ -136,6 +139,12 @@ def _unknown_keys(config: dict) -> tuple[list[str], list[str]]:
             name = str(key)
             if name in known or name.startswith(("_", "x-")):
                 continue
+            if section == "evaluation" and name == "judge":
+                out.append(
+                    "evaluation: 'judge' is a block of its own — move it to the"
+                    " top level, next to 'evaluation'"
+                )
+                continue
             typo_of = [k for k in sorted(known) if _is_typo(name, k)]
             close = difflib.get_close_matches(name, known, n=1) or typo_of
             hint = f" — did you mean '{close[0]}'?" if close else ""
@@ -153,6 +162,7 @@ def _unknown_keys(config: dict) -> tuple[list[str], list[str]]:
                 var, "evaluation.variables[]", f"evaluation.variables[{i}]: ", warnings
             )
     check(config.get("gate"), "gate", "gate: ", errors)
+    check(config.get("judge"), "judge", "judge: ", errors)
     # A misspelled `auto` would silently turn the advisor off: an error.
     check(config.get("advanced_reco"), "advanced_reco", "advanced_reco: ", errors)
     block = config.get("providers")
@@ -809,6 +819,18 @@ def _unused_settings(config: dict) -> list[str]:
         unused = [key for key in keys if _is_set(evaluation.get(key))]
         if mode in modes or not unused:
             continue
+        if mode == "llm_judge":
+            judge = config.get("judge")
+            judge = judge if isinstance(judge, dict) else {}
+            written = {v: k for k, v in JUDGE_KEYS.items() if _is_set(judge.get(k))}
+            new = [written[key] for key in unused if key in written]
+            unused = [key for key in unused if key not in written]
+            if new:
+                warnings.append(
+                    f"judge: {', '.join(new)} unused — no test case uses {mode}"
+                )
+            if not unused:
+                continue
         hint = (
             " (the CI gate is the top-level quality_threshold, from 0 to 100)"
             if "quality_threshold" in unused
@@ -901,6 +923,8 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
         )
         return [message], []
 
+    # Already done by `main.load_config`; a config built in code may not be.
+    config = settle(config)
     errors, warnings = _unknown_keys(config)
 
     # Required top-level fields — check presence and type
@@ -1042,7 +1066,38 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
                 )
 
     # Evaluation config
-    evaluation = _mapping(config.get("evaluation"), "evaluation", errors)
+    evaluation = config.get("evaluation")
+    bad_evaluation = evaluation is not None and not isinstance(evaluation, dict)
+    if bad_evaluation:
+        errors.append(
+            "'evaluation' must be a scorer name such as exact_match (the default"
+            f" for every test case) or a mapping of settings (got {evaluation!r})"
+        )
+        evaluation = None
+    evaluation = evaluation or {}
+    default_mode = config.get("_default_evaluation")
+    if not isinstance(default_mode, str):  # not settle's
+        default_mode = None
+    if default_mode is not None and default_mode not in KNOWN_EVAL_TYPES:
+        close = difflib.get_close_matches(default_mode, KNOWN_EVAL_TYPES, n=1)
+        hint = f" — did you mean '{close[0]}'?" if close else ""
+        errors.append(
+            f"evaluation: unknown evaluation type '{default_mode}'{hint}"
+            f" (must be one of: {', '.join(sorted(KNOWN_EVAL_TYPES))})"
+        )
+    judge = _mapping(config.get("judge"), "judge", errors)
+    for key, name in JUDGE_KEYS.items():
+        ours, theirs = judge.get(key), evaluation.get(name)
+        # `is`: a copied .nan differs from itself.
+        if ours is None:
+            continue
+        if theirs is None:  # settle skips an `evaluation` of the wrong type
+            evaluation = {**evaluation, name: ours}
+        elif theirs is not ours and theirs != ours:
+            errors.append(
+                f"judge.{key} and evaluation.{name} are both set, to different"
+                " values — keep one"
+            )
 
     # Test cases
     test_cases = config.get("test_cases") or []
@@ -1073,7 +1128,12 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
 
         eval_type = tc.get("evaluation")
         if eval_type is None:
-            errors.append(f"test_cases[{label}]: missing required field 'evaluation'")
+            if not bad_evaluation:  # reported once, above
+                errors.append(
+                    f"test_cases[{label}]: missing required field 'evaluation'"
+                )
+        elif eval_type == default_mode:
+            pass  # checked once, above
         elif not isinstance(eval_type, str) or eval_type not in KNOWN_EVAL_TYPES:
             errors.append(
                 f"test_cases[{label}]: unknown evaluation type '{eval_type}'"
@@ -1241,16 +1301,17 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
     judge_model = evaluation.get("judge_model")
     if judge_model is not None and not isinstance(judge_model, str):
         errors.append(
-            f"evaluation.judge_model must be a model ID string (got {judge_model!r})"
+            f"{judge_setting(config, 'judge_model')} must be a model ID string"
+            f" (got {judge_model!r})"
         )
-    elif has_llm_judge and not judge_model:
+    elif has_llm_judge and not judge_model and not judge.get("model"):
         errors.append(
-            "One or more test_cases use 'llm_judge' but 'evaluation.judge_model' is not set"
+            "One or more test_cases use 'llm_judge' but 'judge.model' is not set"
         )
     if isinstance(judge_model, str) and judge_model:
         problem = _provider_problem(judge_model, config)
         if problem:
-            errors.append(f"evaluation.judge_model: {problem}")
+            errors.append(f"{judge_setting(config, 'judge_model')}: {problem}")
     if has_llm_judge:
         judge_max_tokens = evaluation.get("judge_max_tokens")
         if judge_max_tokens is not None and not (
@@ -1260,7 +1321,8 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
             and judge_max_tokens >= 1
         ):
             errors.append(
-                "evaluation.judge_max_tokens must be a positive whole number like 4096"
+                f"{judge_setting(config, 'judge_max_tokens')} must be a positive whole number"
+                " like 4096"
                 f" (got {judge_max_tokens!r})"
             )
         judge_threshold = evaluation.get("judge_threshold")
@@ -1268,16 +1330,24 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
             _is_number(judge_threshold) and 0 <= judge_threshold <= 1
         ):
             errors.append(
-                "evaluation.judge_threshold must be a number between 0 and 1"
+                f"{judge_setting(config, 'judge_threshold')} must be a number between 0 and 1"
                 f" (got {judge_threshold!r})"
             )
 
     if has_weighted:
+        # `evaluation: <scorer>` leaves no room for weighted_match's settings.
+        as_mapping = (
+            " — write 'evaluation' as a mapping that holds it, and the scorer on"
+            " each test case"
+            if default_mode is not None
+            else ""
+        )
         case_threshold = evaluation.get("quality_threshold")
         if case_threshold is None:
             errors.append(
                 "One or more test_cases use 'weighted_match' but"
                 " 'evaluation.quality_threshold' is not set"
+                f"{as_mapping}"
             )
         elif not (_is_number(case_threshold) and 0 <= case_threshold <= 1):
             errors.append(
@@ -1289,6 +1359,7 @@ def validate(config: dict) -> tuple[list[str], list[str]]:
             errors.append(
                 "One or more test_cases use 'weighted_match' but"
                 " 'evaluation.variables' is not set"
+                f"{as_mapping}"
             )
         elif not isinstance(variables, list) or not all(
             isinstance(v, dict) and isinstance(v.get("name"), str) for v in variables

@@ -716,6 +716,7 @@ def evaluate_llm_judge(
     use_cache=True,
     providers_config=None,
     request_interval=None,
+    budget_setting="judge.max_tokens",  # as the config names it, for messages
 ):
     judge_model = evaluation_params.get("judge_model")
     if not judge_model:
@@ -774,7 +775,7 @@ def evaluate_llm_judge(
             "from_cache": False,
             # The judge's budget is its own setting, not inference.max_tokens.
             "error": (str(exc) or type(exc).__name__).replace(
-                "Increase max_tokens.", "Increase evaluation.judge_max_tokens."
+                "Increase max_tokens.", f"Increase {budget_setting}."
             ),
         }
 
@@ -796,8 +797,7 @@ def evaluate_llm_judge(
         # ValueError covers JSONDecodeError and _ScoreError ("high", 4.6, true).
         # A larger budget only helps a reply that ran out of it.
         hint = (
-            "; it looks cut off, so raise evaluation.judge_max_tokens"
-            f" (now {judge_max_tokens})"
+            f"; it looks cut off, so raise {budget_setting} (now {judge_max_tokens})"
             if _looks_cut_off(
                 raw, judge_completion_tokens, judge_max_tokens, finish_reason
             )

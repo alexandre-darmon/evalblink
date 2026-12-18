@@ -50,7 +50,8 @@ These run on OpenRouter, with `OPENROUTER_API_KEY`.
 | `providers`: `base_url`, `api_key_env`, `headers`, `timeout`, `concurrency`, `pricing` | [`company_gateway.yaml`](company_gateway.yaml) |
 | `providers`: `api_key_header`, `api_key_prefix`, `ca_bundle`, `check_models`, `request_interval` | [`gateway_auth.yaml`](gateway_auth.yaml) |
 | `inference`: `response_format`, `seed`, `top_p`, `extra_body` | [`json_output.yaml`](json_output.yaml) |
-| `evaluation`: `judge_model`, `judge_threshold`, `judge_max_tokens` | [`llm_judge.yaml`](llm_judge.yaml) |
+| `evaluation`: one scorer for every case; `judge`: `model`, `threshold`, `max_tokens` | [`llm_judge.yaml`](llm_judge.yaml) (needs evalblink above 0.2.3) |
+| `evaluation`: `judge_model`, the older form of `judge` | [`openrouter.yaml`](openrouter.yaml) |
 | `evaluation`: `quality_threshold`, `variables` | [`weighted_match_config.yaml`](../benchmarks/weighted_match_config.yaml) |
 | `quality_threshold`, `gate`, `max_cost_usd`, `repeats` | [`ci_gate.yaml`](ci_gate.yaml) |
 | `concurrency`, `request_interval`, `keep_awake` | [`free_models.yaml`](free_models.yaml) |

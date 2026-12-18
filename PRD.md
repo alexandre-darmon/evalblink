@@ -206,7 +206,8 @@ The full reference (every key in one annotated file, its accepted values and eve
 | `variables` | none | Values every template can use; a test case's own `variables` override them |
 | `test_cases` | required | The cases, inline or from a CSV / TSV / JSONL file |
 | `inference` | `temperature: 0`, `max_tokens: 100` | Settings of every candidate call, plus request parameters (`top_p`, `seed`, `response_format`, `extra_body`) |
-| `evaluation` | none | The judge (`judge_model`, `judge_threshold`, `judge_max_tokens`) and `weighted_match` settings |
+| `evaluation` | none | The default scorer's name, or a mapping with the `weighted_match` settings |
+| `judge` | none | The judge: `model`, `threshold`, `max_tokens` (older form: `evaluation.judge_model`, …) |
 | `quality_threshold` | no gate | The CI gate, a fail-safe pass rate in % |
 | `gate` | the best combo | Which model and/or prompt the gate checks |
 | `max_cost_usd` | no budget | The budget `--dry-run` checks |
@@ -217,7 +218,7 @@ The full reference (every key in one annotated file, its accepted values and eve
 
 > **Three threshold fields, three distinct concepts.** `quality_threshold` at the top level (0–100 %) is the CI/CD gate on the best combo's fail-safe pass rate. `evaluation.quality_threshold` (0–1) is the per-case pass threshold for `weighted_match`. `evaluation.judge_threshold` (0–1) is the per-case pass threshold for `llm_judge`. All three can coexist in one config.
 
-> **Self-preference warning:** if `evaluation.judge_model` shares a vendor prefix with any model in `models` (e.g. `anthropic/claude-*` judging `anthropic/claude-*`), evalblink emits a warning at run start. Use a judge from a different model family when possible.
+> **Self-preference warning:** if `judge.model` shares a vendor prefix with any model in `models` (e.g. `anthropic/claude-*` judging `anthropic/claude-*`), evalblink emits a warning at run start. Use a judge from a different model family when possible.
 
 ---
 
@@ -299,7 +300,7 @@ Then return ONLY valid JSON, no markdown:
 {"reasoning": "<your analysis>", "score": <integer 1-5>}
 ```
 
-**Score normalization:** `(score - 1) / 4` → 0.0–1.0. A case passes if `normalized_score >= judge_threshold` (default 0.70, meaning a raw score of 4 or 5 — the judge's score is truncated to an integer). The judge call uses `temperature: 0` and its own budget, `evaluation.judge_max_tokens` (default 4096): reasoning judges spend thousands of tokens before the JSON and return null content on a small budget. A judge API failure keeps its reason in the case's `error` field and shows it on the case's progress line as `⚠ judge API error: …` (a null reply's hint names `evaluation.judge_max_tokens`); a reply with no usable score does the same with `⚠ judge error: …`, giving the completion-token count.
+**Score normalization:** `(score - 1) / 4` → 0.0–1.0. A case passes if `normalized_score >= judge_threshold` (default 0.70, meaning a raw score of 4 or 5 — the judge's score is truncated to an integer). The judge call uses `temperature: 0` and its own budget, `judge.max_tokens` (default 4096): reasoning judges spend thousands of tokens before the JSON and return null content on a small budget. A judge API failure keeps its reason in the case's `error` field and shows it on the case's progress line as `⚠ judge API error: …` (a null reply's hint names `judge.max_tokens`); a reply with no usable score does the same with `⚠ judge error: …`, giving the completion-token count.
 
 **Judge failures** (API error, malformed JSON) return `score=None` and a `status` flag — a pipeline failure is never conflated with a real score of 0.
 
@@ -375,7 +376,7 @@ LLM judges exhibit documented, quantified biases. evalblink addresses them in V1
 
 ### `[V1 — shipped]` Self-preference detection
 
-At run start, evalblink compares the vendor prefix of `evaluation.judge_model` against every model in `models`. If any candidate shares the same vendor as the judge, a warning is emitted before the first API call:
+At run start, evalblink compares the vendor prefix of `judge.model` against every model in `models`. If any candidate shares the same vendor as the judge, a warning is emitted before the first API call:
 
 ```
 ⚠️  Self-preference risk: judge 'anthropic/claude-sonnet-4.6' shares vendor
@@ -471,9 +472,9 @@ Estimate only — completion tokens assume max_tokens; prompt tokens ≈ chars/4
 
 - Prompt tokens estimated as `len(rendered_text) / 4`
 - Completion tokens use the configured `max_tokens` as a ceiling, or the model's output limit if lower — per combo, that × the number of test cases
-- Judge tokens estimated separately per `llm_judge` case (prompt + criteria + `max_tokens` worth of response in, `evaluation.judge_max_tokens` out, default 4096); each row's `Est cost` includes its judge share, and the `Judge cost (llm_judge cases)` line is printed only when the estimated judge cost is non-zero (not with a free judge model)
+- Judge tokens estimated separately per `llm_judge` case (prompt + criteria + `max_tokens` worth of response in, `judge.max_tokens` out, default 4096); each row's `Est cost` includes its judge share, and the `Judge cost (llm_judge cases)` line is printed only when the estimated judge cost is non-zero (not with a free judge model)
 - A model absent from the catalog is reported as `✗ Unknown model '<id>': not in the OpenRouter catalog — did you mean '<closest>'?` and `--dry-run` exits 1. A model listed with a negative or non-numeric price (OpenRouter quotes `-1` for its `openrouter/*` routers) has unknown pricing: it is excluded from the estimate with a warning (`No pricing for '<model>' — excluded from the estimate.`)
-- Each budget is capped at the model's own output limit from the catalog (`top_provider.max_completion_tokens`); when `inference.max_tokens` or `evaluation.judge_max_tokens` is above it, `--dry-run` warns: `inference.max_tokens (5000) is above <model>'s output limit (2048 tokens) — lower it to 2048 or less.`
+- Each budget is capped at the model's own output limit from the catalog (`top_provider.max_completion_tokens`); when `inference.max_tokens` or `judge.max_tokens` is above it, `--dry-run` warns: `inference.max_tokens (5000) is above <model>'s output limit (2048 tokens) — lower it to 2048 or less.`
 - Exits 1 if the estimate exceeds `max_cost_usd`; exits 0 otherwise
 
 Pricing data is fetched from OpenRouter's public model catalog at most once per day and cached locally at `.evalblink_cache/models.json`. No completion calls are made, and no API key is needed.
@@ -923,7 +924,7 @@ Four practitioner guides covering the full evaluation workflow, on one running e
 Shipped behavior:
 - Questions, each with a default (Enter accepts it) and an option for scripts: the benchmark name (`My benchmark`); the connection (`openrouter`, `local` with the server and the models it lists, `gateway` with its base URL or `${GATEWAY_URL}`, the key always from `GATEWAY_API_KEY`); the models to compare, comma-separated (trimmed and deduplicated; an empty list or an ID with spaces is asked again); the checks the examples show (at least one of eight, `weighted_match` left out); and `advanced_reco.auto`. The default model is the free `liquid/lfm-3-1.7b:free` (chosen on 2026-12-02, when OpenRouter retired `particle-ai/particle-1:free`, by running the example benchmarks on every free text model outside the judge's vendor, then rerunning the three usable ones: they scored within noise of each other, 43–48 of 58 case runs (29 cases × 2); it is the fastest of the three (median 2.6 s per call) and a full release, its only errors were rate limits, while the preview that scored 48 ran out of tokens twice), or the first free catalog model if OpenRouter has retired it. A model absent from the catalog gets a warning.
 - Shows up to five free text models from the catalog, sorted by ID: text in, text-only out, judged from the catalog's `architecture` modalities (a model the catalog gives no modalities for is kept). Below them, a small paid option without free-tier rate limits, `openai/gpt-oss-20b`, with its catalog price, shown only while the catalog lists it and never preselected. If the catalog can't be fetched, `init` warns and continues without suggestions.
-- Writes a complete, commented starter (`evalblink/starter.py`): one support-desk prompt, four short test cases over the checks picked (three meant to pass, one tagged `meant_to_fail` with a comment on the fix; one per check past four), `temperature: 0`, `max_tokens: 2048`, `concurrency: 2` (free models rate-limit bursts), for `llm_judge` the free judge `nvidia/nemotron-3-ultra-550b-a55b:free` (on OpenRouter; the first model elsewhere) with `judge_threshold: 0.70`, an `advanced_reco` block, and for `python` a scorer file next to it. Optional keys (`quality_threshold`, `request_interval`, `max_cost_usd`, a second prompt, `judge_max_tokens`) are present as comments. The file validates and runs as-is; the user replaces the example test cases in an editor. It then prints the next steps for the connection (the variables to set, never their values; a local server to start or a model to pull).
+- Writes a complete, commented starter (`evalblink/starter.py`): one support-desk prompt, four short test cases over the checks picked (with a single check, inline, named once as the top-level `evaluation`; three meant to pass, one tagged `meant_to_fail` with a comment on the fix; one per check past four), `temperature: 0`, `max_tokens: 2048`, `concurrency: 2` (free models rate-limit bursts), for `llm_judge` the free judge `nvidia/nemotron-3-ultra-550b-a55b:free` (on OpenRouter; the first model elsewhere) with `judge.threshold: 0.70`, an `advanced_reco` block, and for `python` a scorer file next to it. Optional keys (`quality_threshold`, `request_interval`, `max_cost_usd`, a second prompt, `judge.max_tokens`) are present as comments. The file validates and runs as-is; the user replaces the example test cases in an editor. It then prints the next steps for the connection (the variables to set, never their values; a local server to start or a model to pull).
 - Output path: the optional positional argument, or `benchmarks/<slug>.yaml`, relative to the current directory (never the install directory); the absolute path is printed after writing using the results-file slug (`benchmarks/benchmark.yaml` for a name with no letters or digits). An existing file is overwritten only after confirmation.
 - `--yes` / `-y` asks nothing: the options given, else the defaults (OpenRouter, `My benchmark`, the default model, `exact_match`, no advisor); it exits 1 rather than overwrite an existing file.
 - Runs `validate` on the generated config and exits 1 without writing if there are errors; a write failure exits with a clear message.

@@ -1,4 +1,8 @@
-"""Test cases loaded from a CSV, TSV or JSONL file next to the benchmark YAML.
+"""The short forms of a benchmark YAML, expanded into the plain one.
+
+``evaluation: exact_match`` (the default scorer) and the ``judge:`` block are
+expanded by :func:`settle`; test cases come from a CSV, TSV or JSONL file next
+to the YAML:
 
 ``test_cases: {file: cases.csv, evaluation: exact_match}`` is expanded into the
 plain list the rest of the pipeline reads, before validation — the validator,
@@ -32,6 +36,13 @@ FIELDS = (
 # Modes whose expected_output is JSON; a CSV cell holds it as JSON text.
 JSON_EXPECTED = ("weighted_match", "json_match", "json_schema")
 SPEC_KEYS = ("file", "evaluation")
+# The `judge:` block's keys and the `evaluation:` settings they stand for, which
+# the rest of the pipeline reads (and which older configs set directly).
+JUDGE_KEYS = {
+    "model": "judge_model",
+    "threshold": "judge_threshold",
+    "max_tokens": "judge_max_tokens",
+}
 FORMATS = {".csv": ",", ".tsv": "\t", ".jsonl": None, ".ndjson": None}
 # csv's default cell limit is 128 KiB — too small for long-document evals.
 csv.field_size_limit(2**31 - 1)
@@ -46,14 +57,61 @@ def _field(name: str) -> str:
     return name.strip().lower().replace(" ", "_")
 
 
-def expand(config, base_dir: str) -> tuple:
-    """``(config, warnings)`` with a ``test_cases: {file: …}`` spec expanded.
+def settle(config):
+    """``config`` with its default scorer and its ``judge:`` block written where
+    the rest of the pipeline reads them.
 
-    Any other config is returned unchanged. Raises :class:`DatasetError`.
+    ``evaluation: <scorer>`` becomes each test case's ``evaluation`` unless it
+    has its own (kept as ``_default_evaluation`` for the validator's messages);
+    each ``judge`` key becomes its ``evaluation.judge_*`` setting unless that
+    one is set too, a conflict the validator reports. The input isn't modified,
+    and settling twice changes nothing.
     """
+    if not isinstance(config, dict):
+        return config
+    evaluation = config.get("evaluation")
+    if isinstance(evaluation, str):
+        config = {**config, "evaluation": {}, "_default_evaluation": evaluation}
+        cases = config.get("test_cases")
+        if isinstance(cases, list):
+            config["test_cases"] = [
+                {**case, "evaluation": evaluation}
+                if isinstance(case, dict) and case.get("evaluation") is None
+                else case
+                for case in cases
+            ]
+        evaluation = {}
+    judge = config.get("judge")
+    if isinstance(judge, dict) and isinstance(evaluation, (dict, type(None))):
+        merged = dict(evaluation or {})
+        for key, setting in JUDGE_KEYS.items():
+            if judge.get(key) is not None and merged.get(setting) is None:
+                merged[setting] = judge[key]
+        config = {**config, "evaluation": merged}
+    return config
+
+
+def judge_setting(config, name: str) -> str:
+    """The judge setting ``name`` (``judge_max_tokens``) as ``config`` writes it,
+    for a message: ``evaluation.judge_max_tokens`` in an older file, else
+    ``judge.max_tokens``."""
+    key = next(k for k, v in JUDGE_KEYS.items() if v == name)
+    judge, evaluation = config.get("judge"), config.get("evaluation")
+    new = isinstance(judge, dict) and judge.get(key) is not None
+    old = isinstance(evaluation, dict) and evaluation.get(name) is not None
+    return f"evaluation.{name}" if old and not new else f"judge.{key}"
+
+
+def expand(config, base_dir: str) -> tuple:
+    r"""``(config, warnings)`` with a ``test_cases: {file: …}`` spec expanded,
+    then :func:`settle`\ d. Raises :class:`DatasetError`.
+    """
+    if isinstance(config, dict) and "_default_evaluation" in config:
+        # `_` keys are the user's: theirs must not pass for settle's.
+        config = {k: v for k, v in config.items() if k != "_default_evaluation"}
     spec = config.get("test_cases") if isinstance(config, dict) else None
     if not isinstance(spec, dict):
-        return config, []
+        return settle(config), []
     unknown = [str(k) for k in spec if k not in SPEC_KEYS]
     if unknown:
         raise DatasetError(
@@ -75,6 +133,8 @@ def expand(config, base_dir: str) -> tuple:
     rows = _jsonl(path, name) if jsonl else _delimited(path, name, ext)
 
     default = spec.get("evaluation")
+    if default is None and isinstance(config.get("evaluation"), str):
+        default = config["evaluation"]
     cases, warnings, seen_columns = [], [], set()
     for line, row in rows:
         # A null field is unset, like an empty CSV cell.
@@ -111,7 +171,7 @@ def expand(config, base_dir: str) -> tuple:
                 f"{name}: column {column!r} is passed as a template variable"
                 f" — did you mean {close[0]!r}?"
             )
-    return {**config, "test_cases": cases}, warnings
+    return settle({**config, "test_cases": cases}), warnings
 
 
 def _read(path, name) -> str:

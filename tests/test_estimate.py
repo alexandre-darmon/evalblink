@@ -235,7 +235,7 @@ def test_budgets_are_capped_at_the_models_output_limit():
         },
         {
             "model": "j/x",
-            "setting": "evaluation.judge_max_tokens",
+            "setting": "judge.max_tokens",
             "budget": JUDGE_MAX_TOKENS,
             "limit": 1000,
         },

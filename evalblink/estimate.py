@@ -25,6 +25,7 @@ import difflib
 import math
 
 from . import providers, reco
+from .dataset import judge_setting
 from .runner import render_template
 from .schemas import DEFAULT_JUDGE_MAX_TOKENS, DEFAULT_MAX_TOKENS, setting
 
@@ -154,7 +155,7 @@ def estimate(config, models_meta) -> dict:
                         limits,
                         judge_model,
                         judge_max_tokens,
-                        "evaluation.judge_max_tokens",
+                        judge_setting(config, "judge_max_tokens"),
                         over,
                     )
                     if judge_price is None:

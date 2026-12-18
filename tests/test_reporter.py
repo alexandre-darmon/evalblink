@@ -198,14 +198,14 @@ def test_estimate_warns_about_a_budget_above_the_output_limit():
         "over_output_limit": [
             {
                 "model": "j/x",
-                "setting": "evaluation.judge_max_tokens",
+                "setting": "judge.max_tokens",
                 "budget": 4096,
                 "limit": 2048,
             }
         ],
     }
     out = _rendered(reporter.render_estimate, est)
-    assert "evaluation.judge_max_tokens (4096) is above j/x's output limit (2048" in out
+    assert "judge.max_tokens (4096) is above j/x's output limit (2048" in out
 
 
 def _estimate_row(model, cost, judge_cost=0.0):

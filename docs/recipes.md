@@ -11,7 +11,8 @@ Settings for common situations. Each goes in the benchmark YAML unless said othe
 | Know if a model is stable | `repeats: 3`: the report lists the cases whose answers flip |
 | Get JSON back and check it | `inference.response_format: json_object` and `evaluation: json_match` (values) or `json_schema` (shape) |
 | Accept a label inside a sentence | `evaluation: contains` instead of `exact_match` (but `exact_match` tells you the model can't keep the format) |
-| Grade open-ended answers | `evaluation: llm_judge`, `criteria:` per case, a `judge_model` from another vendor than the candidates |
+| Grade open-ended answers | `evaluation: llm_judge`, `criteria:` per case, a `judge: {model: …}` from another vendor than the candidates |
+| Use one scorer for every case | `evaluation: exact_match` at the top level; a case can still set its own. If the file has an `evaluation:` block with `judge_model`, [move it to `judge:`](reference.md#default-scorer) first |
 | Gate CI on the model you ship, not the best one | `gate: {model: "openai/gpt-4o-mini", prompt: "v2"}` with `quality_threshold` |
 | Cap spending | `max_cost_usd: 2.00`, and `evalblink run bench.yaml --dry-run` before each run |
 | Iterate on a slice | `evalblink run bench.yaml -m <model> -p v2 -t edge_case -n 10` |
