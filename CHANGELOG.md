@@ -4,6 +4,9 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Changed
+- **The noise test is paired.** "Within noise" in the recommendation and in `compare` now compares two combos case by case, since they answer the same test cases (one combo across two runs too): a sign-flip test on the per-case differences, McNemar's exact test with one run per case, exact up to 20 differing cases and from 10,000 random flips with a fixed seed above. A difference is real when p < 0.05. Verdicts can change from 0.3.0: the paired test is usually more sensitive, so differences that read "within noise" can now be real (on 100 cases, 95 % against 88 % with 7 cases passed by one combo only: p = 0.016), and the reverse can happen when the cases where the two disagree split evenly. When fewer than 80 % of the cases are scored on both sides, the old unpaired test is used and the output says so. The JSON's `within_noise` entries and `compare` rows gain `p_value` and `paired`, and `compare`'s Notes show the p-value.
+
 ## [0.3.0] — 2026-12-18
 
 A minor release: calling the vendors' own APIs (`openai:`, `anthropic:`, `google:`, `mistral:`) is new, and the GitHub Action now installs its own release.

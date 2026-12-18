@@ -32,7 +32,7 @@ Scores built on very different numbers of scored cases aren't comparable: fix th
 
 - **Score** is the pass rate over the *scored* cases (**Pass/Scored**: 43 of 49, the 50th was an error).
 - **The interval** (`76–94`) is the range the pass rate could plausibly take on other cases like yours. With 50 cases it spans 10–20 points: that is the precision you have, whatever the decimals say.
-- **Within noise**, in the recommendation, lists the combos that can't be told apart from the best one at 95 %. Treat them as ties:
+- **Within noise**, in the recommendation, lists the combos that can't be told apart from the best one at 95 %. Treat them as ties. The test is paired: both combos answered the same cases, so it looks at the cases where they disagree. A difference is real when p < 0.05, i.e. chance alone would produce it less than 5 % of the time. With fewer than 80 % of the cases scored on both sides, it falls back to an unpaired test and says so:
 
 ```
 Best quality : anthropic/claude-sonnet-4.6 / v2 (96.0%, 95% CI 87–99%)
@@ -42,6 +42,8 @@ Fastest      : mistralai/mistral-small-2603 / v2 (p50 0.50 s · 88.0%)
 ```
 
 Among tied combos, choose on cost (**Best value**) or speed (**Fastest**), or add test cases until one pulls ahead ([guide 1](01_design_your_test_set.md#3-choose-the-size-from-the-precision-you-need) says how many).
+
+When you compare many combos at once, some "real" differences are chance: at 5 % each, about one in 20 comparisons reads real when it isn't. Before you settle on a winner picked among many, confirm it on new cases or a rerun.
 
 - **With `repeats`**, a **Flaky** line counts the cases whose repeats disagree. A flaky case is one the model gets right by luck: read it before trusting its pass.
 - **Cost** is per combo for the whole run, judge calls included; **p50 latency** is the median call time. Latency depends on the network and on `concurrency`: compare it within a run, not between a laptop run and a CI run.

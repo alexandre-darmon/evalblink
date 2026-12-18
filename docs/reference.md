@@ -631,7 +631,10 @@ Latency is what you get through OpenRouter (or from your local server — see [L
 A score from 20 or 50 test cases is an estimate: run it on other cases of the same kind and it would move by several points. evalblink says by how much, so a 2-point gap isn't read as a winner.
 
 - **95 % interval.** Every combo's score comes with a 95 % confidence interval (Wilson score interval): `96.0% (87–99)` in the terminal table, a `95% CI` column in the Markdown report, `score_ci` in the JSON. It is computed over the number of scored *test cases*: more cases, narrower interval.
-- **Within noise.** The recommendation lists the combos whose score can't be told apart from the best one's at 95 % (Newcombe's interval for the difference of two proportions contains 0), closest first: `Within noise : anthropic/claude-sonnet-4.6 / v1 (94.0%), … — add test cases to separate them.` Treat those as ties and decide on cost or latency. `compare` marks a quality change of the same kind `within noise` in its Notes column, and the verdict says how many of the gains or drops are beyond noise.
+- **Within noise.** The recommendation lists the combos whose score can't be told apart from the best one's at 95 %, closest first: `Within noise : anthropic/claude-sonnet-4.6 / v1 (94.0%), … — add test cases to separate them.` Treat those as ties and decide on cost or latency. `compare` marks a quality change of the same kind `within noise` in its Notes column, and the verdict says how many of the gains or drops are beyond noise.
+- **The test is paired.** Two combos of a run answer the same test cases, and so does one combo in two runs, so evalblink compares them case by case. It pairs the cases by test-case id (with `repeats`, each case's pass rate over its scored repeats), keeps the ones scored on both sides, and looks only at the cases where the two differ: if the difference were chance, each of them would be as likely to go the other way. The p-value is the share of those sign flips that give a gap at least as large as the one observed (two-sided). With one run per case this is McNemar's exact test. It is exact when up to 20 cases differ, and estimated from 10,000 random flips with a fixed seed above that, so the same records always give the same p-value. A difference is **real** when p < 0.05: chance alone would produce a gap that large less than 5 % of the time. Otherwise it is within noise. For example, on 100 cases, 95 % against 88 % is real when the first combo alone passes 7 cases (p = 0.016), but within noise when it alone passes 10 and the other alone passes 3 (p = 0.092). The JSON gives each `within_noise` entry its `p_value` and `paired`; `compare` shows the p-value in its Notes column (`within noise (p = 0.092)`).
+- **Unpaired fallback.** When fewer than 80 % of the cases are scored on both sides (of the side with more scored cases), for example after many pipeline errors, the cases can't be paired: evalblink then compares the two pass rates as independent samples (Newcombe's interval for the difference of two proportions) and says so: `Unpaired test …` after the **Within noise** line, `unpaired test` in `compare`'s Notes and a line under its verdict.
+- **Many comparisons at once.** Each test has a 5 % chance of calling a difference real when it isn't. Compare 20 combos with the best and about one "real" difference may be chance. Before you settle on a winner picked among many, confirm it on new test cases or on a rerun.
 - **`repeats: N`** runs every model × prompt × test case N times. Models are not fully deterministic, even at `temperature: 0`; repeats show it. Each repeat is a separate call with its own cache entry (`conv_001 #2` on the progress line and in `compare --detailed`), the score is the pass rate over every repeat, and a case that passes on some repeats and fails on others is **flaky**: the recommendation counts them and the JSON lists them per combo (`flaky`). Repeats steady each case's verdict but are not new test cases, so the interval stays as wide as the number of test cases allows. `--dry-run` multiplies the estimate by N. With repeats, the per-tag table's **Cases** column counts runs (3 repeats of one case count 3).
 
 These are statistics over your test set, not guarantees: they can't fix a test set that doesn't look like your production traffic.
@@ -799,15 +802,15 @@ evalblink compare results/2026-06-08_101500_customer-support-classification.json
 ```
 
 ```
-                  DELTA: 2026-06-08_101500_customer-support-classification →
-                       2026-06-10_143205_customer-support-classification
-┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┓
-┃ Model                       ┃ Prompt ┃ Quality Δ ┃    Cost Δ ┃ p50 latency Δ ┃ Notes        ┃
-┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━┩
-│ anthropic/claude-sonnet-4.6 │ v1     │   +4.0% ↑ │ +0.0002 ↑ │     -0.08 s ↓ │ within noise │
-│ openai/gpt-4o-mini          │ v1     │   +6.0% ↑ │    stable │        stable │ within noise │
-│ anthropic/claude-sonnet-4.6 │ v2     │    stable │    stable │     -0.12 s ↓ │              │
-└─────────────────────────────┴────────┴───────────┴───────────┴───────────────┴──────────────┘
+                        DELTA: 2026-06-08_101500_customer-support-classification →
+                             2026-06-10_143205_customer-support-classification
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Model                       ┃ Prompt ┃ Quality Δ ┃    Cost Δ ┃ p50 latency Δ ┃ Notes                    ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ anthropic/claude-sonnet-4.6 │ v1     │   +4.0% ↑ │ +0.0002 ↑ │     -0.08 s ↓ │ within noise (p = 0.500) │
+│ openai/gpt-4o-mini          │ v1     │   +6.0% ↑ │    stable │        stable │ within noise (p = 0.250) │
+│ anthropic/claude-sonnet-4.6 │ v2     │    stable │    stable │     -0.12 s ↓ │                          │
+└─────────────────────────────┴────────┴───────────┴───────────┴───────────────┴──────────────────────────┘
 
 Verdict: Run B improves quality on 2/3 shared combo(s). None of these gains is beyond noise (95%).
 ```

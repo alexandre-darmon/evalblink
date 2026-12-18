@@ -10,7 +10,8 @@ A "combo" is one ``model × prompt`` entry of ``results``; each carries a ``scor
 ``test_cases`` list whose entries hold ``tags``, ``match_result`` and ``latency_s``.
 
 It also owns the statistics: the 95 % interval on a score (:func:`score_interval`),
-whether two scores differ beyond noise (:func:`within_noise`), latency
+whether two scores differ beyond noise (:func:`noise_test`: a paired
+sign-flip test over the cases both scored, :func:`within_noise`), latency
 percentiles (:func:`latency_stats`), cases whose repeats disagree
 (:func:`flaky_cases`); ``summarize`` adds the best combo's per-label scores
 for a labeling task (``labels.metrics``).
@@ -19,6 +20,8 @@ for a labeling task (``labels.metrics``).
 from __future__ import annotations
 
 import math
+import random
+from fractions import Fraction
 
 from . import labels as label_scores
 
@@ -94,14 +97,16 @@ def score_interval(combo) -> tuple[float, float] | None:
     return low * 100, high * 100
 
 
-def within_noise(a, b) -> bool:
-    """Whether combos ``a`` and ``b``'s scores could differ by chance alone.
+def unpaired_within_noise(a, b) -> bool:
+    """Whether combos ``a`` and ``b``'s scores could differ by chance alone,
+    treating them as two independent samples.
 
     Newcombe's hybrid-score interval (method 10) for the difference of two
     proportions, built from each side's Wilson interval: when it contains 0 the
-    gap is within noise at 95 %. Treats the two samples as independent, which
-    is conservative when they share test cases. A combo with nothing scored is
-    never "within noise" (there is nothing to compare).
+    gap is within noise at 95 %. Conservative when the two share test cases;
+    :func:`noise_test` falls back to it only when too few cases pair, and the
+    planning table of guide 1 uses it (before any case is run). A combo with
+    nothing scored is never "within noise" (there is nothing to compare).
     """
     ra, rb = _rate_and_n(a), _rate_and_n(b)
     if ra is None or rb is None:
@@ -113,6 +118,146 @@ def within_noise(a, b) -> bool:
     low = d - math.sqrt((pa - la) ** 2 + (ub - pb) ** 2)
     high = d + math.sqrt((ua - pa) ** 2 + (pb - lb) ** 2)
     return low <= 0 <= high
+
+
+# A difference is "real" below this two-sided p-value (95 %).
+NOISE_ALPHA = 0.05
+# The paired test needs this share of the cases scored on both sides (of the
+# larger side's scored test cases); below it, the unpaired test.
+MIN_PAIRED = 0.8
+# Up to this many differing cases the p-value is exact; above, Monte Carlo.
+EXACT_MAX = 20
+MC_FLIPS = 10_000
+# A fixed seed: the same records always give the same p-value.
+_MC_SEED = 20_240_501
+
+
+def case_rates(combo) -> dict[str, Fraction]:
+    """Per test-case id, the pass rate over its scored repeats (``match_result``
+    of the cases whose ``match_score`` isn't ``None``, as the score counts them).
+    Ids with no scored repeat are left out."""
+    tally: dict[str, tuple[int, int]] = {}
+    for tc in combo.get("test_cases") or []:
+        if not isinstance(tc, dict) or tc.get("match_score") is None:
+            continue
+        cid = str(tc.get("id"))
+        passed, runs = tally.get(cid, (0, 0))
+        tally[cid] = (passed + bool(tc.get("match_result")), runs + 1)
+    return {cid: Fraction(p, n) for cid, (p, n) in tally.items()}
+
+
+def _exact_p(groups: list[tuple[int, int]], target: int, n: int) -> float:
+    """``P(|S| >= target)`` over all ``2**n`` sign flips, exactly.
+
+    ``groups`` holds ``(value, count)`` pairs of positive integers: flipping
+    the signs of ``count`` equal values adds ``value * (2j - count)`` with
+    weight ``C(count, j)``, so the distribution of the sum is built group by
+    group (a dynamic programme over integer sums) instead of enumerating every
+    subset.
+    """
+    dist = {0: 1}
+    for value, count in groups:
+        steps = [
+            (value * (2 * j - count), math.comb(count, j)) for j in range(count + 1)
+        ]
+        merged: dict[int, int] = {}
+        for total, ways in dist.items():
+            for step, weight in steps:
+                key = total + step
+                merged[key] = merged.get(key, 0) + ways * weight
+        dist = merged
+    hits = sum(ways for total, ways in dist.items() if abs(total) >= target)
+    return hits / 2**n
+
+
+def _monte_carlo_p(groups: list[tuple[int, int]], target: int) -> float:
+    """``P(|S| >= target)`` estimated over ``MC_FLIPS`` random sign flips.
+
+    For ``count`` equal values the number of ``+`` signs is the number of set
+    bits in ``count`` random bits, one draw per group instead of per case.
+    """
+    bits = random.Random(_MC_SEED).getrandbits
+    hits = 0
+    for _ in range(MC_FLIPS):
+        total = 0
+        for value, count in groups:
+            total += value * (2 * bits(count).bit_count() - count)
+        if abs(total) >= target:
+            hits += 1
+    return hits / MC_FLIPS
+
+
+def sign_flip_p(diffs) -> float:
+    """Two-sided p-value of the paired sign-flip test on per-case differences.
+
+    ``diffs`` are the per-case differences (``Fraction`` or ``int``) between two
+    pass rates. Under "no difference", each one is as likely to have the other
+    sign; the p-value is the share of sign flips whose sum is at least as far
+    from 0 as the observed one. Cases that agree (0) don't count. With one run
+    per case it is McNemar's exact test. Exact up to ``EXACT_MAX`` differing
+    cases, else ``MC_FLIPS`` random flips with a fixed seed.
+    """
+    nonzero = [Fraction(d) for d in diffs if d]
+    observed = sum(nonzero, Fraction(0))
+    if not nonzero or observed == 0:
+        return 1.0
+    # Scaled to integers, so sums compare exactly.
+    scale = math.lcm(*(d.denominator for d in nonzero))
+    counts: dict[int, int] = {}
+    for d in nonzero:
+        value = abs(int(d * scale))
+        counts[value] = counts.get(value, 0) + 1
+    # Sorted: the Monte Carlo draws don't depend on set or dict order.
+    groups = sorted(counts.items())
+    target = abs(int(observed * scale))
+    if len(nonzero) <= EXACT_MAX:
+        return _exact_p(groups, target, len(nonzero))
+    return _monte_carlo_p(groups, target)
+
+
+def noise_test(a, b) -> dict | None:
+    """Whether combos ``a`` and ``b``'s scores differ beyond chance, and how
+    that was tested.
+
+    Both ran on the same test cases, so the test is paired: cases are matched
+    by test-case id (repeats averaged per case) over the ones scored on both
+    sides, and :func:`sign_flip_p` gives the two-sided p-value of their
+    differences; the gap is real when ``p < NOISE_ALPHA``. Works for two
+    combos of one run (``summarize``) and for one combo across two runs
+    (``compare``). When fewer than ``MIN_PAIRED`` of the cases pair (of the
+    larger side's scored cases), or the combos have no cases (a record without
+    them), it falls back to :func:`unpaired_within_noise` (``paired`` is
+    ``False``, ``p_value`` is ``None``).
+
+    Returns ``{within_noise, p_value, paired, pairs}``, or ``None`` when
+    either side has nothing scored.
+    """
+    if _rate_and_n(a) is None or _rate_and_n(b) is None:
+        return None
+    rates_a, rates_b = case_rates(a), case_rates(b)
+    shared = rates_a.keys() & rates_b.keys()
+    if shared and len(shared) >= MIN_PAIRED * max(len(rates_a), len(rates_b)):
+        p = sign_flip_p([rates_a[cid] - rates_b[cid] for cid in shared])
+        return {
+            "within_noise": p >= NOISE_ALPHA,
+            "p_value": p,
+            "paired": True,
+            "pairs": len(shared),
+        }
+    return {
+        "within_noise": unpaired_within_noise(a, b),
+        "p_value": None,
+        "paired": False,
+        "pairs": len(shared),
+    }
+
+
+def within_noise(a, b) -> bool:
+    """Whether combos ``a`` and ``b``'s scores could differ by chance alone
+    (:func:`noise_test`). A combo with nothing scored is never "within noise"
+    (there is nothing to compare)."""
+    test = noise_test(a, b)
+    return bool(test and test["within_noise"])
 
 
 def _percentile(values: list[float], q: float) -> float:
@@ -312,8 +457,9 @@ def summarize(results, quality_threshold, gate=None) -> dict | None:
     top = best_quality(results)
     breakdown = tag_breakdown(top) if top else []
     # Combos whose score is statistically indistinguishable from the best one.
+    tests = {id(c): noise_test(top, c) for c in ranked if c is not top}
     tied = sorted(
-        (c for c in ranked if c is not top and within_noise(top, c)),
+        (c for c in ranked if (tests.get(id(c)) or {}).get("within_noise")),
         key=lambda c: -combo_score(c),
     )
     timed = [c for c in ranked if latency_p50(c) is not None]
@@ -352,7 +498,15 @@ def summarize(results, quality_threshold, gate=None) -> dict | None:
         "best_value": best_value(results),
         "best_interval": score_interval(top) if top else None,
         # Just enough to name them: the full combos are already in `results`.
-        "within_noise": [_brief(c) for c in tied],
+        # With the test's p-value (``None`` when it fell back to unpaired).
+        "within_noise": [
+            {
+                **_brief(c),
+                "p_value": tests[id(c)]["p_value"],
+                "paired": tests[id(c)]["paired"],
+            }
+            for c in tied
+        ],
         "fastest": _brief(fastest) if fastest else None,
         "flaky": sum(len(flaky_cases(c)) for c in results),
         "tag_breakdown": breakdown,
