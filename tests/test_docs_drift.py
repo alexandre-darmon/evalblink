@@ -261,6 +261,40 @@ def test_readme_is_short():
     assert words <= README_MAX_WORDS, f"README.md has {words} words"
 
 
+README_FENCES = ["bash", "", "bash", "yaml"]
+README_MAX_CODE_LINES = 40
+
+
+def _fences(text: str) -> list[tuple[str, int]]:
+    """``(info string, line count)`` of each fenced block of ``text``."""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    blocks, fence = [], None
+    for line in text.splitlines():
+        m = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            closes = m and m[1][0] == fence[0] and len(m[1]) >= len(fence)
+            if closes and not m[2].strip():
+                fence = None
+            else:
+                blocks[-1][1] += 1
+            continue
+        if m:
+            fence = m[1]
+            blocks.append([m[2].strip(), 0])
+    return [tuple(b) for b in blocks]
+
+
+def test_readme_code_blocks_are_pinned():
+    """The word count leaves code blocks out, so prose can't hide in one: the
+    README holds exactly the try-it command, the demo output (checked against
+    `evalblink demo`), the getting-started commands and the config (validated),
+    and the blocks other than the demo output stay short."""
+    fences = _fences((ROOT / "README.md").read_text(encoding="utf-8"))
+    assert [info for info, _ in fences] == README_FENCES
+    code = sum(n for info, n in fences if info)
+    assert code <= README_MAX_CODE_LINES, f"README.md has {code} lines of code"
+
+
 def test_readme_sections_in_order():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     headings = [line[3:] for line in _prose_lines(readme) if line.startswith("## ")]

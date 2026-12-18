@@ -98,7 +98,7 @@ evalblink run benchmarks/my-benchmark.yaml
 evalblink compare               # after a change: the latest run against the previous one
 ```
 
-`init` writes a benchmark that runs as-is: two prompts to compare and eight test cases. It asks how you reach the models: OpenRouter (one key for hundreds of models), a local server such as Ollama (no key), or your company's LLM gateway. It then prints what is left to set up. To call OpenAI, Anthropic, Google or Mistral with their own keys, write the models as `openai:…`, `anthropic:…` and so on. `init --csv` puts the test cases in a spreadsheet file.
+evalblink needs Python 3.10 or later. `init` writes a benchmark that runs as-is: two prompts to compare and eight test cases. It asks how you reach the models: OpenRouter (one key for hundreds of models), a local server such as Ollama (no key), or your company's LLM gateway. It then prints what is left to set up. To call OpenAI, Anthropic, Google or Mistral with their own keys, write the models as `openai:…`, `anthropic:…` and so on. `init --csv` puts the test cases in a spreadsheet file.
 
 Then make it yours. A benchmark is one YAML file:
 

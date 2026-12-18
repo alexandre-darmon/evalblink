@@ -8,6 +8,8 @@ evalblink --version           # check the install
 pipx upgrade evalblink        # upgrade
 ```
 
+evalblink needs Python 3.10 or later (`python3 --version` shows yours).
+
 On macOS, where `pip` is often missing, use `pipx` (`brew install pipx && pipx ensurepath`) or `python3 -m pip install evalblink`. When `evalblink` isn't on your `PATH`, `python -m evalblink` runs the same CLI. To work on evalblink itself, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Common errors
