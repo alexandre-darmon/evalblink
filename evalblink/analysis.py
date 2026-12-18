@@ -128,8 +128,9 @@ NOISE_ALPHA = 0.05
 # larger side's scored test cases); below it, the unpaired test.
 MIN_PAIRED = 0.8
 # Up to this many differing cases the p-value is always exact; above, it is
-# exact while its sum tables stay small (``EXACT_WORK`` steps: always so with
-# one run per case, or few distinct differences), else Monte Carlo.
+# exact while its sum tables stay small (``EXACT_WORK`` steps: with one run
+# per case up to about 3,500 differing cases, or few distinct differences),
+# else Monte Carlo.
 EXACT_MAX = 20
 EXACT_WORK = 200_000
 MC_FLIPS = 10_000
@@ -227,12 +228,15 @@ def _dp_work(values: list[int]) -> int:
 
 def _exact_is_cheap(values: list[int]) -> bool:
     """Whether :func:`_exact_p` stays within ``EXACT_WORK`` steps on
-    ``values`` (sorted): always up to ``EXACT_MAX`` of them, and for any
-    number with one run per case (every value 1) or few distinct values."""
+    ``values`` (sorted): always up to ``EXACT_MAX`` of them, and above with
+    one run per case (every value 1: up to about 3,500 differing cases) or
+    few distinct values. Each step weighs more as the counts of sign flips
+    grow (integers of about ``len(values)`` bits)."""
     if len(values) <= EXACT_MAX:
         return True
     half = len(values) // 2
-    return _dp_work(values[:half]) + _dp_work(values[half:]) <= EXACT_WORK
+    work = _dp_work(values[:half]) + _dp_work(values[half:])
+    return work * (1 + len(values) // 64) <= EXACT_WORK
 
 
 # The Monte Carlo branch draws values a byte (8 values) at a time, but a value
@@ -280,9 +284,9 @@ def sign_flip_p(diffs) -> float:
     pass rates. Under "no difference", each one is as likely to have the other
     sign; the p-value is the share of sign flips whose sum is at least as far
     from 0 as the observed one. Cases that agree (0) don't count. With one run
-    per case it is McNemar's exact test, at any number of cases. Exact while
-    the sum tables stay small (:func:`_exact_is_cheap`), else ``MC_FLIPS``
-    random flips with a fixed seed.
+    per case it is McNemar's exact test (up to about 3,500 differing cases).
+    Exact while the sum tables stay small (:func:`_exact_is_cheap`), else
+    ``MC_FLIPS`` random flips with a fixed seed.
     """
     nonzero = [Fraction(d) for d in diffs if d]
     observed = sum(nonzero, Fraction(0))

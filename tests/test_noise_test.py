@@ -156,7 +156,7 @@ def test_paired_evidence_against_the_score_gap_is_never_beyond_noise():
     assert (test["paired"], test["pairs"]) == (False, 20)
 
 
-def test_one_run_per_case_is_mcnemar_s_exact_test_at_any_size(monkeypatch):
+def test_one_run_per_case_is_mcnemar_s_exact_test_beyond_20_cases(monkeypatch):
     # 51 differing cases, 33 / 18: McNemar's exact p is 0.0489 (real); the
     # Monte Carlo estimate read 0.051 (within noise).
     a, b = _discordant(60, 33, 18, 0)
@@ -181,8 +181,15 @@ def test_one_run_per_case_is_mcnemar_s_exact_test_at_any_size(monkeypatch):
         raise AssertionError("Monte Carlo on all-equal differences")
 
     monkeypatch.setattr(analysis, "_monte_carlo_p", no_monte_carlo)
-    analysis.sign_flip_p([1] * 5000 + [-1] * 4800)
+    start = time.perf_counter()
+    analysis.sign_flip_p([1] * 1800 + [-1] * 1600)
     analysis.sign_flip_p([1, 2, 3, 4, 5] * 40 + [-2] * 30)  # repeats: 1-5
+    assert time.perf_counter() - start < 2.0  # about 0.2 s
+    # Far more: the counts of sign flips grow too large, so Monte Carlo.
+    monkeypatch.undo()
+    start = time.perf_counter()
+    assert analysis.sign_flip_p([1] * 10_000 + [-1] * 9_000) < 0.001
+    assert time.perf_counter() - start < 2.0
 
 
 def test_many_distinct_differences_use_reproducible_monte_carlo(monkeypatch):
