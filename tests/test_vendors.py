@@ -223,12 +223,28 @@ def test_a_refused_top_p_is_dropped_and_said_once(client_factory, capsys):
     assert client.calls[1]["json"]["temperature"] == 0
     err = capsys.readouterr().err
     assert err.count("anthropic:m doesn't accept top_p 0.9") == 1
+    assert "temperature still applies" in err and "vary" not in err
     # Another value is still sent.
     other = client_factory([_reply()])
     openrouter_request(
         other, "p", "anthropic:m", use_cache=False, params={"top_p": 0.5}
     )
     assert other.calls[0]["json"]["top_p"] == 0.5
+
+
+VLLM_RANGE = {"object": "error", "message": "top_p must be in (0, 1], got 0.0."}
+TGI_RANGE = {"error": "`top_p` must be > 0.0 and < 1.0"}
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [httpx.Response(400, json=VLLM_RANGE), httpx.Response(422, json=TGI_RANGE)],
+)
+def test_a_top_p_out_of_the_servers_range_is_shown(client_factory, refusal):
+    client = client_factory([refusal])
+    with pytest.raises(RuntimeError, match="top_p"):
+        openrouter_request(client, "p", "vllm:m", use_cache=False, params={"top_p": 0})
+    assert len(client.calls) == 1 and openrouter._refused_by == {}
 
 
 def test_temperature_and_top_p_together_keep_the_temperature(client_factory):

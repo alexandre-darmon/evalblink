@@ -844,6 +844,7 @@ _UNSUPPORTED = re.compile(
     r"unsupported|not (supported|permitted|allowed)|unrecogni[sz]ed|unknown",
     re.IGNORECASE,
 )
+_REFUSED_TOP_P = re.compile(r"deprecated|cannot both|only one", re.IGNORECASE)
 
 
 def _refused_field(
@@ -868,7 +869,13 @@ def _refused_field(
     # `top_p` first: "`temperature` and `top_p` cannot both be specified"
     # (Anthropic) keeps the run's temperature, 0 by default for repeatable
     # replies. "`top_p` is deprecated for this model" (recent Claude models).
-    if is_number(body.get("top_p")) and ("top_p" in said.lower() or "top_p" in named):
+    # Only a refusal: a value out of the server's range ("top_p must be in
+    # (0, 1], got 0.0", vLLM) is the user's error to see.
+    if (
+        is_number(body.get("top_p"))
+        and ("top_p" in said.lower() or "top_p" in named)
+        and (_UNSUPPORTED.search(said) or _REFUSED_TOP_P.search(said))
+    ):
         return "top_p"
     # A value outside 0–1 may just be out of range: the user's error to see.
     sent = body.get("temperature")
@@ -913,9 +920,16 @@ def _remember_refusal(endpoint: Endpoint, refused: str, model, value) -> None:
         if entry in known:
             return
         _refused_by[_served(endpoint)] = (*known, entry)
-    if refused in ("temperature", "top_p"):
+    if refused == "top_p":
         print(
-            f"⚠  {model} doesn't accept {refused} {value:g}: it runs at its"
+            f"⚠  {model} doesn't accept top_p {value:g}: it is left out, and"
+            " its temperature still applies",
+            file=sys.stderr,
+            flush=True,
+        )
+    elif refused == "temperature":
+        print(
+            f"⚠  {model} doesn't accept temperature {value:g}: it runs at its"
             " own default, so its replies may vary from one run to the next",
             file=sys.stderr,
             flush=True,
