@@ -5,7 +5,7 @@
 #   evalblink compare benchmarks/baseline.json --fail-on-regression 2   # exit 1 on a drop (a run you kept)
 #
 # In a GitHub workflow:
-#   - uses: alexandre-darmon/evalblink@v0.2.3
+#   - uses: alexandre-darmon/evalblink@v0.3.0
 #     with:
 #       config: examples/ci_gate.yaml
 #       openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}

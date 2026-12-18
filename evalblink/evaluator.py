@@ -843,7 +843,11 @@ def evaluate_llm_judge(
     }
 
 
-def weighted_match(evaluation_params, response, expected, tolerance=0.20):
+def weighted_parts(evaluation_params, response, expected, tolerance=0.20):
+    """The three parts ``weighted_match`` weighs, each 0–1: ``{"use_case":
+    F1 of the labels, "percent": share of expected rows whose percent is
+    within tolerance, "order": share whose order is exact}``. ``None`` when
+    the reply isn't a JSON list of ``{use_case, percent, order}`` rows."""
     param_map = {}
     for eval_param in evaluation_params["variables"]:
         name = eval_param["name"]
@@ -854,7 +858,7 @@ def weighted_match(evaluation_params, response, expected, tolerance=0.20):
     except json.JSONDecodeError:
         # Candidate failed to produce parseable JSON — that's a task failure
         # (score 0.0), not a pipeline error. Don't abort the whole run.
-        return 0.0
+        return None
 
     # Valid JSON of the wrong shape (not a list of objects with the scored keys,
     # a hashable use_case and a finite numeric percent) is also a task failure —
@@ -866,7 +870,7 @@ def weighted_match(evaluation_params, response, expected, tolerance=0.20):
         and is_number(item["percent"])
         for item in parsed
     ):
-        return 0.0
+        return None
 
     # use_case score — F1 over expected vs found labels
     expected_labels = {item["use_case"] for item in expected}
@@ -901,8 +905,15 @@ def weighted_match(evaluation_params, response, expected, tolerance=0.20):
             matched_order += 1
     order_score = matched_order / len(expected)
 
-    return (
-        label_score * param_map["use_case"]["weight"]
-        + percent_score * param_map["percent"]["weight"]
-        + order_score * param_map["order"]["weight"]
-    )
+    return {"use_case": label_score, "percent": percent_score, "order": order_score}
+
+
+def weighted_match(evaluation_params, response, expected, tolerance=0.20):
+    """``evaluation.variables``' weights applied to :func:`weighted_parts`;
+    0.0 when the reply isn't a JSON list of ``{use_case, percent, order}``
+    rows (a task failure, not a pipeline error)."""
+    parts = weighted_parts(evaluation_params, response, expected, tolerance)
+    if parts is None:
+        return 0.0
+    weights = {v["name"]: v for v in evaluation_params["variables"]}
+    return sum(parts[name] * weights[name]["weight"] for name in parts)

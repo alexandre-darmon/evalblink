@@ -1,5 +1,19 @@
 # Troubleshooting
 
+## Install
+
+```bash
+pipx install evalblink        # or: uv tool install evalblink / pip install evalblink
+evalblink --version           # check the install
+pipx upgrade evalblink        # upgrade
+```
+
+evalblink needs Python 3.10 or later (`python3 --version` shows yours).
+
+On macOS, where `pip` is often missing, use `pipx` (`brew install pipx && pipx ensurepath`) or `python3 -m pip install evalblink`. When `evalblink` isn't on your `PATH`, `python -m evalblink` runs the same CLI. To work on evalblink itself, see [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## Common errors
+
 | Symptom | Cause and fix |
 |---|---|
 | `zsh: command not found: pip` (macOS) | Use `pipx install evalblink` (`brew install pipx && pipx ensurepath` first) or `python3 -m pip install evalblink` |
@@ -15,11 +29,11 @@
 | `⚠ judge error: …` | The judge's reply was cut or unreadable: raise `judge.max_tokens` (`evaluation.judge_max_tokens` in an older file) (verbose reasoning judges need 2k–6k) |
 | `CERTIFICATE_VERIFY_FAILED` on a gateway | Set the provider's `ca_bundle` to your company's CA, or `system` (`pip install "evalblink[truststore]"`) |
 | The gateway's host doesn't resolve, or the proxy refuses it | Connect the VPN; put the gateway's host in `NO_PROXY` |
-| `… error (HTTP 401): … Check <KEY> and how it is sent`, or `… refused the credentials (HTTP 401)` (built-in servers, `check_models: true`) | Check the key's variable, `api_key_header` and `api_key_prefix` |
+| `⚠ API error: … error (HTTP 401): … Check <KEY> and how it is sent …` on each case, or `… refused the credentials (HTTP 401)` before the run (a built-in server, or `check_models: true`) | Check the key's variable, `api_key_header` and `api_key_prefix` |
 | A local model seems to ignore the end of a long input | The server's context window is too small and it truncates silently: raise it in the server (Ollama: `OLLAMA_CONTEXT_LENGTH=8192 ollama serve`) |
 | A local run is slow | A built-in local server gets one request at a time, so latency isn't inflated by its queue; if it serves requests in parallel, raise `providers.<name>.concurrency` |
 | The machine slept in the middle of a long run | `run` prevents idle sleep (macOS `caffeinate`, Windows, Linux with `systemd-inhibit`), not the sleep of a closed lid or a low battery: keep the lid open and the laptop plugged in |
 | `advanced-reco` answer cut off | Raise `advanced_reco.max_tokens`, or send fewer cases (`max_failures`, `prompts`) |
 | `Nothing to improve: every scored case passed.` | `advanced-reco` has no failed case to analyse: add harder test cases |
 
-Every check `validate` runs, every error and every exit code: [reference](reference.md).
+Every check `validate` runs, every error and every exit code: the [reference](reference.md). Gateway errors in more detail: [Company LLM gateways](connections.md#company-llm-gateways). Still stuck? Open an issue with the [bug report form](https://github.com/alexandre-darmon/evalblink/issues/new/choose).

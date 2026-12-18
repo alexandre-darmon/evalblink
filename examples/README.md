@@ -12,7 +12,7 @@ Complete, commented benchmarks. Most label the same support tickets (`billing`, 
 | File | Where the models run | You need | Run it |
 |---|---|---|---|
 | [`openrouter.yaml`](openrouter.yaml) | OpenRouter (hosted) | `OPENROUTER_API_KEY` | `evalblink run examples/openrouter.yaml` |
-| [`vendors.yaml`](vendors.yaml) | OpenAI and Anthropic, called directly | each vendor's key, and evalblink above 0.2.3 | `evalblink run examples/vendors.yaml` |
+| [`vendors.yaml`](vendors.yaml) | OpenAI and Anthropic, called directly | each vendor's key, and evalblink 0.3.0 or later | `evalblink run examples/vendors.yaml` |
 | [`free_models.yaml`](free_models.yaml) | OpenRouter's free models, $0 and rate-limited | `OPENROUTER_API_KEY` | `evalblink run examples/free_models.yaml` |
 | [`local.yaml`](local.yaml) | Your machine (Ollama; LM Studio, llama.cpp and vLLM in comments) | `ollama pull qwen3:4b`, no key | `evalblink run examples/local.yaml` |
 | [`company_gateway.yaml`](company_gateway.yaml) | A company gateway (LiteLLM, an internal "LLM as a service", Azure OpenAI behind a proxy) | `CUSTOM_URL` and `CUSTOM_API_KEY` | `evalblink run examples/company_gateway.yaml` |
@@ -59,7 +59,7 @@ These run on OpenRouter, with `OPENROUTER_API_KEY`.
 | `test_cases`: `file`, `evaluation` | [`test_cases_file.yaml`](test_cases_file.yaml) |
 | `tags` | [`openrouter.yaml`](openrouter.yaml) |
 
-Every key in one annotated file: [configuration reference](../docs/reference.md#configuration-reference).
+Every key in one annotated file: [configuration](../docs/configuration.md#every-key-in-one-annotated-file).
 
 ## What the setup files also show
 

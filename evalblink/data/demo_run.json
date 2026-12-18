@@ -1,0 +1,1438 @@
+{
+    "schema_version": 4,
+    "run_id": "2026-12-18_072551_ticket-triage-prompt-recommendations",
+    "benchmark": "Ticket triage (prompt recommendations)",
+    "judge_model": null,
+    "temperature": 0,
+    "max_tokens": 1024,
+    "quality_threshold": null,
+    "judge_threshold": null,
+    "timestamp": "2026-12-18_072551",
+    "filters": null,
+    "prompts": [
+        {
+            "id": "v1",
+            "template": "What is this ticket about? Labels: {{ labels }}.\n\nTicket: {{ ticket }}\n",
+            "system": "You route support tickets. Answer with exactly one label from this list and nothing else: {{ labels }}. billing: charges, refunds, invoices. bug: the app misbehaves. account: login, password, profile. other: anything else."
+        }
+    ],
+    "variables": {
+        "labels": "billing, bug, account, other"
+    },
+    "test_cases": [
+        {
+            "id": "double_charge",
+            "variables": {
+                "ticket": "I was charged twice for my subscription this month."
+            }
+        },
+        {
+            "id": "export_crash",
+            "variables": {
+                "ticket": "The app crashes every time I click Export."
+            }
+        },
+        {
+            "id": "locked_out",
+            "variables": {
+                "ticket": "I can't log in since I changed my password yesterday."
+            }
+        },
+        {
+            "id": "refund_after_crash",
+            "variables": {
+                "ticket": "The app crashed during checkout and I was charged anyway. I want my money back."
+            }
+        },
+        {
+            "id": "reset_link_broken",
+            "variables": {
+                "ticket": "The password reset link gives a 500 error, so I still can't get into my account."
+            }
+        },
+        {
+            "id": "facture_en_double",
+            "variables": {
+                "ticket": "Bonjour, j'ai re\u00e7u deux factures pour le m\u00eame mois."
+            }
+        },
+        {
+            "id": "dark_mode",
+            "variables": {
+                "ticket": "Could you add a dark mode?"
+            }
+        },
+        {
+            "id": "freeze_and_silence",
+            "variables": {
+                "ticket": "The app freezes on export and nobody answered my last two emails."
+            }
+        }
+    ],
+    "results": [
+        {
+            "model": "liquid/lfm-3-1.7b:free",
+            "prompt_id": "v1",
+            "success": 6,
+            "scored": 7,
+            "errors": 1,
+            "total": 8,
+            "score": 85.71428571428571,
+            "total_prompt_tokens": 744,
+            "total_completion_tokens": 1659,
+            "total_cost": 0.0,
+            "score_ci": [
+                48.7,
+                97.4
+            ],
+            "latency_p50_s": 1.967,
+            "latency_p95_s": 4.606,
+            "latency_mean_s": 2.054,
+            "repeats": 1,
+            "flaky": [],
+            "labels": [
+                {
+                    "field": null,
+                    "mode": "exact_match",
+                    "kind": "single",
+                    "cases": 7,
+                    "labels": [
+                        {
+                            "label": "account",
+                            "support": 1,
+                            "predicted": 2,
+                            "correct": 1,
+                            "precision": 0.5,
+                            "recall": 1.0,
+                            "f1": 0.6666666666666666
+                        },
+                        {
+                            "label": "billing",
+                            "support": 2,
+                            "predicted": 2,
+                            "correct": 2,
+                            "precision": 1.0,
+                            "recall": 1.0,
+                            "f1": 1.0
+                        },
+                        {
+                            "label": "bug",
+                            "support": 3,
+                            "predicted": 2,
+                            "correct": 2,
+                            "precision": 1.0,
+                            "recall": 0.6666666666666666,
+                            "f1": 0.8
+                        },
+                        {
+                            "label": "other",
+                            "support": 1,
+                            "predicted": 1,
+                            "correct": 1,
+                            "precision": 1.0,
+                            "recall": 1.0,
+                            "f1": 1.0
+                        }
+                    ],
+                    "confusions": [
+                        {
+                            "expected": "bug",
+                            "predicted": "account",
+                            "count": 1
+                        }
+                    ],
+                    "macro_f1": 0.8666666666666667,
+                    "unreadable": 0,
+                    "missing": 0,
+                    "invented": [],
+                    "matrix": [
+                        [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        [
+                            0,
+                            2,
+                            0,
+                            0,
+                            0
+                        ],
+                        [
+                            1,
+                            0,
+                            2,
+                            0,
+                            0
+                        ],
+                        [
+                            0,
+                            0,
+                            0,
+                            1,
+                            0
+                        ]
+                    ],
+                    "other": 0,
+                    "several": 0,
+                    "accuracy": 0.8571428571428571,
+                    "example": null,
+                    "findings": [
+                        "\"bug\" is found in 2 of 3 cases (recall 67%): describe it more precisely, or add an example of it (on 3 case(s): a lead, not a measure).",
+                        "\"account\" is given 2 times and right 1 (precision 50%): say when not to use it (on 2 case(s): a lead, not a measure)."
+                    ]
+                }
+            ],
+            "test_cases": [
+                {
+                    "id": "double_charge",
+                    "tags": [
+                        "billing",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "billing",
+                    "reasoning": null,
+                    "expected": "billing",
+                    "prompt_tokens": 104,
+                    "completion_tokens": 134,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 2.02
+                },
+                {
+                    "id": "export_crash",
+                    "tags": [
+                        "bug",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "bug",
+                    "reasoning": null,
+                    "expected": "bug",
+                    "prompt_tokens": 103,
+                    "completion_tokens": 242,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 2.361
+                },
+                {
+                    "id": "locked_out",
+                    "tags": [
+                        "account",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "account",
+                    "reasoning": null,
+                    "expected": "account",
+                    "prompt_tokens": 106,
+                    "completion_tokens": 122,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 1.967
+                },
+                {
+                    "id": "refund_after_crash",
+                    "tags": [
+                        "billing",
+                        "edge_case"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "api_error",
+                    "match_result": false,
+                    "match_score": null,
+                    "response": "",
+                    "reasoning": null,
+                    "expected": "billing",
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "cost": 0.0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": null,
+                    "error": "OpenRouter returned null content. Increase max_tokens. (finish_reason: length)"
+                },
+                {
+                    "id": "reset_link_broken",
+                    "tags": [
+                        "bug",
+                        "edge_case"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": false,
+                    "match_score": 0.0,
+                    "response": "account",
+                    "reasoning": null,
+                    "expected": "bug",
+                    "prompt_tokens": 114,
+                    "completion_tokens": 724,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 5.568
+                },
+                {
+                    "id": "facture_en_double",
+                    "tags": [
+                        "billing",
+                        "non_english"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "billing",
+                    "reasoning": null,
+                    "expected": "billing",
+                    "prompt_tokens": 108,
+                    "completion_tokens": 155,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 0.763
+                },
+                {
+                    "id": "dark_mode",
+                    "tags": [
+                        "other",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "other",
+                    "reasoning": null,
+                    "expected": "other",
+                    "prompt_tokens": 101,
+                    "completion_tokens": 112,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 0.681
+                },
+                {
+                    "id": "freeze_and_silence",
+                    "tags": [
+                        "bug",
+                        "edge_case"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "bug",
+                    "reasoning": null,
+                    "expected": "bug",
+                    "prompt_tokens": 108,
+                    "completion_tokens": 170,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 1.021
+                }
+            ]
+        },
+        {
+            "model": "openai/gpt-oss-20b",
+            "prompt_id": "v1",
+            "success": 7,
+            "scored": 8,
+            "errors": 0,
+            "total": 8,
+            "score": 87.5,
+            "total_prompt_tokens": 1267,
+            "total_completion_tokens": 483,
+            "total_cost": 0.000121184,
+            "score_ci": [
+                52.9,
+                97.8
+            ],
+            "latency_p50_s": 0.929,
+            "latency_p95_s": 1.685,
+            "latency_mean_s": 1.015,
+            "repeats": 1,
+            "flaky": [],
+            "labels": [
+                {
+                    "field": null,
+                    "mode": "exact_match",
+                    "kind": "single",
+                    "cases": 8,
+                    "labels": [
+                        {
+                            "label": "account",
+                            "support": 1,
+                            "predicted": 2,
+                            "correct": 1,
+                            "precision": 0.5,
+                            "recall": 1.0,
+                            "f1": 0.6666666666666666
+                        },
+                        {
+                            "label": "billing",
+                            "support": 3,
+                            "predicted": 3,
+                            "correct": 3,
+                            "precision": 1.0,
+                            "recall": 1.0,
+                            "f1": 1.0
+                        },
+                        {
+                            "label": "bug",
+                            "support": 3,
+                            "predicted": 2,
+                            "correct": 2,
+                            "precision": 1.0,
+                            "recall": 0.6666666666666666,
+                            "f1": 0.8
+                        },
+                        {
+                            "label": "other",
+                            "support": 1,
+                            "predicted": 1,
+                            "correct": 1,
+                            "precision": 1.0,
+                            "recall": 1.0,
+                            "f1": 1.0
+                        }
+                    ],
+                    "confusions": [
+                        {
+                            "expected": "bug",
+                            "predicted": "account",
+                            "count": 1
+                        }
+                    ],
+                    "macro_f1": 0.8666666666666667,
+                    "unreadable": 0,
+                    "missing": 0,
+                    "invented": [],
+                    "matrix": [
+                        [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        [
+                            0,
+                            3,
+                            0,
+                            0,
+                            0
+                        ],
+                        [
+                            1,
+                            0,
+                            2,
+                            0,
+                            0
+                        ],
+                        [
+                            0,
+                            0,
+                            0,
+                            1,
+                            0
+                        ]
+                    ],
+                    "other": 0,
+                    "several": 0,
+                    "accuracy": 0.875,
+                    "example": null,
+                    "findings": [
+                        "\"bug\" is found in 2 of 3 cases (recall 67%): describe it more precisely, or add an example of it (on 3 case(s): a lead, not a measure).",
+                        "\"account\" is given 2 times and right 1 (precision 50%): say when not to use it (on 2 case(s): a lead, not a measure)."
+                    ]
+                }
+            ],
+            "test_cases": [
+                {
+                    "id": "double_charge",
+                    "tags": [
+                        "billing",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "billing",
+                    "reasoning": null,
+                    "expected": "billing",
+                    "prompt_tokens": 156,
+                    "completion_tokens": 47,
+                    "cost": 6.647e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 6.647e-06,
+                    "latency_s": 2.007
+                },
+                {
+                    "id": "export_crash",
+                    "tags": [
+                        "bug",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "bug",
+                    "reasoning": null,
+                    "expected": "bug",
+                    "prompt_tokens": 155,
+                    "completion_tokens": 45,
+                    "cost": 6.46e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 6.46e-06,
+                    "latency_s": 0.813
+                },
+                {
+                    "id": "locked_out",
+                    "tags": [
+                        "account",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "account",
+                    "reasoning": null,
+                    "expected": "account",
+                    "prompt_tokens": 157,
+                    "completion_tokens": 49,
+                    "cost": 6.66e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 6.66e-06,
+                    "latency_s": 1.086
+                },
+                {
+                    "id": "refund_after_crash",
+                    "tags": [
+                        "billing",
+                        "edge_case"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "billing",
+                    "reasoning": null,
+                    "expected": "billing",
+                    "prompt_tokens": 163,
+                    "completion_tokens": 123,
+                    "cost": 7.199e-05,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 7.199e-05,
+                    "latency_s": 0.509
+                },
+                {
+                    "id": "reset_link_broken",
+                    "tags": [
+                        "bug",
+                        "edge_case"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": false,
+                    "match_score": 0.0,
+                    "response": "account",
+                    "reasoning": null,
+                    "expected": "bug",
+                    "prompt_tokens": 165,
+                    "completion_tokens": 66,
+                    "cost": 8.415e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 8.415e-06,
+                    "latency_s": 0.974
+                },
+                {
+                    "id": "facture_en_double",
+                    "tags": [
+                        "billing",
+                        "non_english"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "billing",
+                    "reasoning": null,
+                    "expected": "billing",
+                    "prompt_tokens": 159,
+                    "completion_tokens": 49,
+                    "cost": 6.868e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 6.868e-06,
+                    "latency_s": 0.816
+                },
+                {
+                    "id": "dark_mode",
+                    "tags": [
+                        "other",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "other",
+                    "reasoning": null,
+                    "expected": "other",
+                    "prompt_tokens": 153,
+                    "completion_tokens": 54,
+                    "cost": 7.191e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 7.191e-06,
+                    "latency_s": 1.031
+                },
+                {
+                    "id": "freeze_and_silence",
+                    "tags": [
+                        "bug",
+                        "edge_case"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "bug",
+                    "reasoning": null,
+                    "expected": "bug",
+                    "prompt_tokens": 159,
+                    "completion_tokens": 50,
+                    "cost": 6.953e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 6.953e-06,
+                    "latency_s": 0.885
+                }
+            ]
+        }
+    ],
+    "insights": {
+        "best_quality": {
+            "model": "openai/gpt-oss-20b",
+            "prompt_id": "v1",
+            "success": 7,
+            "scored": 8,
+            "errors": 0,
+            "total": 8,
+            "score": 87.5,
+            "total_prompt_tokens": 1267,
+            "total_completion_tokens": 483,
+            "total_cost": 0.000121184,
+            "score_ci": [
+                52.9,
+                97.8
+            ],
+            "latency_p50_s": 0.929,
+            "latency_p95_s": 1.685,
+            "latency_mean_s": 1.015,
+            "repeats": 1,
+            "flaky": [],
+            "labels": [
+                {
+                    "field": null,
+                    "mode": "exact_match",
+                    "kind": "single",
+                    "cases": 8,
+                    "labels": [
+                        {
+                            "label": "account",
+                            "support": 1,
+                            "predicted": 2,
+                            "correct": 1,
+                            "precision": 0.5,
+                            "recall": 1.0,
+                            "f1": 0.6666666666666666
+                        },
+                        {
+                            "label": "billing",
+                            "support": 3,
+                            "predicted": 3,
+                            "correct": 3,
+                            "precision": 1.0,
+                            "recall": 1.0,
+                            "f1": 1.0
+                        },
+                        {
+                            "label": "bug",
+                            "support": 3,
+                            "predicted": 2,
+                            "correct": 2,
+                            "precision": 1.0,
+                            "recall": 0.6666666666666666,
+                            "f1": 0.8
+                        },
+                        {
+                            "label": "other",
+                            "support": 1,
+                            "predicted": 1,
+                            "correct": 1,
+                            "precision": 1.0,
+                            "recall": 1.0,
+                            "f1": 1.0
+                        }
+                    ],
+                    "confusions": [
+                        {
+                            "expected": "bug",
+                            "predicted": "account",
+                            "count": 1
+                        }
+                    ],
+                    "macro_f1": 0.8666666666666667,
+                    "unreadable": 0,
+                    "missing": 0,
+                    "invented": [],
+                    "matrix": [
+                        [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        [
+                            0,
+                            3,
+                            0,
+                            0,
+                            0
+                        ],
+                        [
+                            1,
+                            0,
+                            2,
+                            0,
+                            0
+                        ],
+                        [
+                            0,
+                            0,
+                            0,
+                            1,
+                            0
+                        ]
+                    ],
+                    "other": 0,
+                    "several": 0,
+                    "accuracy": 0.875,
+                    "example": null,
+                    "findings": [
+                        "\"bug\" is found in 2 of 3 cases (recall 67%): describe it more precisely, or add an example of it (on 3 case(s): a lead, not a measure).",
+                        "\"account\" is given 2 times and right 1 (precision 50%): say when not to use it (on 2 case(s): a lead, not a measure)."
+                    ]
+                }
+            ],
+            "test_cases": [
+                {
+                    "id": "double_charge",
+                    "tags": [
+                        "billing",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "billing",
+                    "reasoning": null,
+                    "expected": "billing",
+                    "prompt_tokens": 156,
+                    "completion_tokens": 47,
+                    "cost": 6.647e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 6.647e-06,
+                    "latency_s": 2.007
+                },
+                {
+                    "id": "export_crash",
+                    "tags": [
+                        "bug",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "bug",
+                    "reasoning": null,
+                    "expected": "bug",
+                    "prompt_tokens": 155,
+                    "completion_tokens": 45,
+                    "cost": 6.46e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 6.46e-06,
+                    "latency_s": 0.813
+                },
+                {
+                    "id": "locked_out",
+                    "tags": [
+                        "account",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "account",
+                    "reasoning": null,
+                    "expected": "account",
+                    "prompt_tokens": 157,
+                    "completion_tokens": 49,
+                    "cost": 6.66e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 6.66e-06,
+                    "latency_s": 1.086
+                },
+                {
+                    "id": "refund_after_crash",
+                    "tags": [
+                        "billing",
+                        "edge_case"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "billing",
+                    "reasoning": null,
+                    "expected": "billing",
+                    "prompt_tokens": 163,
+                    "completion_tokens": 123,
+                    "cost": 7.199e-05,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 7.199e-05,
+                    "latency_s": 0.509
+                },
+                {
+                    "id": "reset_link_broken",
+                    "tags": [
+                        "bug",
+                        "edge_case"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": false,
+                    "match_score": 0.0,
+                    "response": "account",
+                    "reasoning": null,
+                    "expected": "bug",
+                    "prompt_tokens": 165,
+                    "completion_tokens": 66,
+                    "cost": 8.415e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 8.415e-06,
+                    "latency_s": 0.974
+                },
+                {
+                    "id": "facture_en_double",
+                    "tags": [
+                        "billing",
+                        "non_english"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "billing",
+                    "reasoning": null,
+                    "expected": "billing",
+                    "prompt_tokens": 159,
+                    "completion_tokens": 49,
+                    "cost": 6.868e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 6.868e-06,
+                    "latency_s": 0.816
+                },
+                {
+                    "id": "dark_mode",
+                    "tags": [
+                        "other",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "other",
+                    "reasoning": null,
+                    "expected": "other",
+                    "prompt_tokens": 153,
+                    "completion_tokens": 54,
+                    "cost": 7.191e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 7.191e-06,
+                    "latency_s": 1.031
+                },
+                {
+                    "id": "freeze_and_silence",
+                    "tags": [
+                        "bug",
+                        "edge_case"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "bug",
+                    "reasoning": null,
+                    "expected": "bug",
+                    "prompt_tokens": 159,
+                    "completion_tokens": 50,
+                    "cost": 6.953e-06,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 6.953e-06,
+                    "latency_s": 0.885
+                }
+            ]
+        },
+        "best_value": {
+            "model": "liquid/lfm-3-1.7b:free",
+            "prompt_id": "v1",
+            "success": 6,
+            "scored": 7,
+            "errors": 1,
+            "total": 8,
+            "score": 85.71428571428571,
+            "total_prompt_tokens": 744,
+            "total_completion_tokens": 1659,
+            "total_cost": 0.0,
+            "score_ci": [
+                48.7,
+                97.4
+            ],
+            "latency_p50_s": 1.967,
+            "latency_p95_s": 4.606,
+            "latency_mean_s": 2.054,
+            "repeats": 1,
+            "flaky": [],
+            "labels": [
+                {
+                    "field": null,
+                    "mode": "exact_match",
+                    "kind": "single",
+                    "cases": 7,
+                    "labels": [
+                        {
+                            "label": "account",
+                            "support": 1,
+                            "predicted": 2,
+                            "correct": 1,
+                            "precision": 0.5,
+                            "recall": 1.0,
+                            "f1": 0.6666666666666666
+                        },
+                        {
+                            "label": "billing",
+                            "support": 2,
+                            "predicted": 2,
+                            "correct": 2,
+                            "precision": 1.0,
+                            "recall": 1.0,
+                            "f1": 1.0
+                        },
+                        {
+                            "label": "bug",
+                            "support": 3,
+                            "predicted": 2,
+                            "correct": 2,
+                            "precision": 1.0,
+                            "recall": 0.6666666666666666,
+                            "f1": 0.8
+                        },
+                        {
+                            "label": "other",
+                            "support": 1,
+                            "predicted": 1,
+                            "correct": 1,
+                            "precision": 1.0,
+                            "recall": 1.0,
+                            "f1": 1.0
+                        }
+                    ],
+                    "confusions": [
+                        {
+                            "expected": "bug",
+                            "predicted": "account",
+                            "count": 1
+                        }
+                    ],
+                    "macro_f1": 0.8666666666666667,
+                    "unreadable": 0,
+                    "missing": 0,
+                    "invented": [],
+                    "matrix": [
+                        [
+                            1,
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        [
+                            0,
+                            2,
+                            0,
+                            0,
+                            0
+                        ],
+                        [
+                            1,
+                            0,
+                            2,
+                            0,
+                            0
+                        ],
+                        [
+                            0,
+                            0,
+                            0,
+                            1,
+                            0
+                        ]
+                    ],
+                    "other": 0,
+                    "several": 0,
+                    "accuracy": 0.8571428571428571,
+                    "example": null,
+                    "findings": [
+                        "\"bug\" is found in 2 of 3 cases (recall 67%): describe it more precisely, or add an example of it (on 3 case(s): a lead, not a measure).",
+                        "\"account\" is given 2 times and right 1 (precision 50%): say when not to use it (on 2 case(s): a lead, not a measure)."
+                    ]
+                }
+            ],
+            "test_cases": [
+                {
+                    "id": "double_charge",
+                    "tags": [
+                        "billing",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "billing",
+                    "reasoning": null,
+                    "expected": "billing",
+                    "prompt_tokens": 104,
+                    "completion_tokens": 134,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 2.02
+                },
+                {
+                    "id": "export_crash",
+                    "tags": [
+                        "bug",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "bug",
+                    "reasoning": null,
+                    "expected": "bug",
+                    "prompt_tokens": 103,
+                    "completion_tokens": 242,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 2.361
+                },
+                {
+                    "id": "locked_out",
+                    "tags": [
+                        "account",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "account",
+                    "reasoning": null,
+                    "expected": "account",
+                    "prompt_tokens": 106,
+                    "completion_tokens": 122,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 1.967
+                },
+                {
+                    "id": "refund_after_crash",
+                    "tags": [
+                        "billing",
+                        "edge_case"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "api_error",
+                    "match_result": false,
+                    "match_score": null,
+                    "response": "",
+                    "reasoning": null,
+                    "expected": "billing",
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "cost": 0.0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": null,
+                    "error": "OpenRouter returned null content. Increase max_tokens. (finish_reason: length)"
+                },
+                {
+                    "id": "reset_link_broken",
+                    "tags": [
+                        "bug",
+                        "edge_case"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": false,
+                    "match_score": 0.0,
+                    "response": "account",
+                    "reasoning": null,
+                    "expected": "bug",
+                    "prompt_tokens": 114,
+                    "completion_tokens": 724,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 5.568
+                },
+                {
+                    "id": "facture_en_double",
+                    "tags": [
+                        "billing",
+                        "non_english"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "billing",
+                    "reasoning": null,
+                    "expected": "billing",
+                    "prompt_tokens": 108,
+                    "completion_tokens": 155,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 0.763
+                },
+                {
+                    "id": "dark_mode",
+                    "tags": [
+                        "other",
+                        "easy"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "other",
+                    "reasoning": null,
+                    "expected": "other",
+                    "prompt_tokens": 101,
+                    "completion_tokens": 112,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 0.681
+                },
+                {
+                    "id": "freeze_and_silence",
+                    "tags": [
+                        "bug",
+                        "edge_case"
+                    ],
+                    "evaluation": "exact_match",
+                    "status": "scored",
+                    "match_result": true,
+                    "match_score": 1.0,
+                    "response": "bug",
+                    "reasoning": null,
+                    "expected": "bug",
+                    "prompt_tokens": 108,
+                    "completion_tokens": 170,
+                    "cost": 0,
+                    "judge_prompt_tokens": 0,
+                    "judge_completion_tokens": 0,
+                    "judge_cost": 0.0,
+                    "total_cost": 0.0,
+                    "latency_s": 1.021
+                }
+            ]
+        },
+        "best_interval": [
+            52.91118177871464,
+            97.75825085499433
+        ],
+        "within_noise": [
+            {
+                "model": "liquid/lfm-3-1.7b:free",
+                "prompt_id": "v1",
+                "score": 85.71428571428571,
+                "latency_p50_s": 1.967
+            }
+        ],
+        "fastest": {
+            "model": "openai/gpt-oss-20b",
+            "prompt_id": "v1",
+            "score": 87.5,
+            "latency_p50_s": 0.929
+        },
+        "flaky": 0,
+        "tag_breakdown": [
+            {
+                "tag": "bug",
+                "cases": 3,
+                "scored": 3,
+                "errors": 0,
+                "quality": 66.66666666666666,
+                "warn": true
+            },
+            {
+                "tag": "edge_case",
+                "cases": 3,
+                "scored": 3,
+                "errors": 0,
+                "quality": 66.66666666666666,
+                "warn": true
+            },
+            {
+                "tag": "account",
+                "cases": 1,
+                "scored": 1,
+                "errors": 0,
+                "quality": 100.0,
+                "warn": false
+            },
+            {
+                "tag": "billing",
+                "cases": 3,
+                "scored": 3,
+                "errors": 0,
+                "quality": 100.0,
+                "warn": false
+            },
+            {
+                "tag": "easy",
+                "cases": 4,
+                "scored": 4,
+                "errors": 0,
+                "quality": 100.0,
+                "warn": false
+            },
+            {
+                "tag": "non_english",
+                "cases": 1,
+                "scored": 1,
+                "errors": 0,
+                "quality": 100.0,
+                "warn": false
+            },
+            {
+                "tag": "other",
+                "cases": 1,
+                "scored": 1,
+                "errors": 0,
+                "quality": 100.0,
+                "warn": false
+            }
+        ],
+        "labels": [
+            {
+                "field": null,
+                "mode": "exact_match",
+                "kind": "single",
+                "cases": 8,
+                "labels": [
+                    {
+                        "label": "account",
+                        "support": 1,
+                        "predicted": 2,
+                        "correct": 1,
+                        "precision": 0.5,
+                        "recall": 1.0,
+                        "f1": 0.6666666666666666
+                    },
+                    {
+                        "label": "billing",
+                        "support": 3,
+                        "predicted": 3,
+                        "correct": 3,
+                        "precision": 1.0,
+                        "recall": 1.0,
+                        "f1": 1.0
+                    },
+                    {
+                        "label": "bug",
+                        "support": 3,
+                        "predicted": 2,
+                        "correct": 2,
+                        "precision": 1.0,
+                        "recall": 0.6666666666666666,
+                        "f1": 0.8
+                    },
+                    {
+                        "label": "other",
+                        "support": 1,
+                        "predicted": 1,
+                        "correct": 1,
+                        "precision": 1.0,
+                        "recall": 1.0,
+                        "f1": 1.0
+                    }
+                ],
+                "confusions": [
+                    {
+                        "expected": "bug",
+                        "predicted": "account",
+                        "count": 1
+                    }
+                ],
+                "macro_f1": 0.8666666666666667,
+                "unreadable": 0,
+                "missing": 0,
+                "invented": [],
+                "matrix": [
+                    [
+                        1,
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    [
+                        0,
+                        3,
+                        0,
+                        0,
+                        0
+                    ],
+                    [
+                        1,
+                        0,
+                        2,
+                        0,
+                        0
+                    ],
+                    [
+                        0,
+                        0,
+                        0,
+                        1,
+                        0
+                    ]
+                ],
+                "other": 0,
+                "several": 0,
+                "accuracy": 0.875,
+                "example": null,
+                "findings": [
+                    "\"bug\" is found in 2 of 3 cases (recall 67%): describe it more precisely, or add an example of it (on 3 case(s): a lead, not a measure).",
+                    "\"account\" is given 2 times and right 1 (precision 50%): say when not to use it (on 2 case(s): a lead, not a measure)."
+                ]
+            }
+        ],
+        "warnings": [
+            "bug",
+            "edge_case"
+        ],
+        "errors": 1,
+        "gate_score": 87.5,
+        "gate_combos": 2,
+        "gate_scored": true,
+        "gate_blamed": [],
+        "passed": true,
+        "quality_threshold": null,
+        "gate": null
+    }
+}

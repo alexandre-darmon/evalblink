@@ -195,7 +195,7 @@ test_cases:
 
 ### Configuration reference
 
-The full reference (every key in one annotated file, its accepted values and every check `validate` runs) lives in [`docs/reference.md`](docs/reference.md#configuration-reference). The top-level keys:
+The full reference, every key with its accepted values and every check `validate` runs, lives in [`docs/reference.md`](../reference.md#configuration-reference); [`docs/configuration.md`](../configuration.md#every-key-in-one-annotated-file) shows every key in one annotated file. The top-level keys:
 
 | Key | Default | What it does |
 |---|---|---|
@@ -672,7 +672,7 @@ PASS: best score meets quality_threshold (85).
 
 Sample from a 50-case run with `quality_threshold: 85` in which three calls timed out; most of the per-case progress lines (`[i/N] model / prompt / case  pass | fail (score)  latency | ⚠ <error>`, on stderr; the results go to stdout) are trimmed. The `pipeline error(s) excluded from scoring` line and the closing warning give the run total across all combos; the last line is the CI gate (§18).
 
-**Columns tracked:** Model, Prompt, Score (%) with its 95 % Wilson interval, Pass/Scored, Errors (pipeline errors), prompt / completion tokens, Cost, p50 latency (p95 too in the Markdown report). Latency is the wall time of the candidate call's successful attempt (retries, backoff and judge calls excluded), cached with the reply. The recommendation adds **Within noise** (combos whose score can't be told apart from the best one's at 95 %, by Newcombe's interval for a difference of proportions), **Fastest** (lowest p50) and, with `repeats`, the count of **flaky** cases (repeats that disagree). The interval counts test cases, not repeats. Rows follow the config's model × prompt order. Score and Pass/Scored cover scored cases only — API errors (`api_error`) and judge errors (`judge_api_error` / `judge_error`) are counted under Errors and excluded. The tag table lists warning rows first, then the rest alphabetically. Best value is score per dollar, with cost floored at $0.0001 so free models fall back to the highest score.
+**Columns tracked:** Model, Prompt, Score (%) with its 95 % Wilson interval, Pass/Scored, Errors (pipeline errors), prompt / completion tokens, Cost, p50 latency (p95 too in the Markdown report). Latency is the wall time of the candidate call's successful attempt (retries, backoff and judge calls excluded), cached with the reply. The recommendation adds **Within noise** (combos whose score can't be told apart from the best one's at 95 %, by a paired sign-flip test over the cases both scored — McNemar's exact test with one run per case — or Newcombe's unpaired interval when fewer than 80 % of the cases pair), **Fastest** (lowest p50) and, with `repeats`, the count of **flaky** cases (repeats that disagree). The interval counts test cases, not repeats. Rows follow the config's model × prompt order. Score and Pass/Scored cover scored cases only — API errors (`api_error`) and judge errors (`judge_api_error` / `judge_error`) are counted under Errors and excluded. The tag table lists warning rows first, then the rest alphabetically. Best value is score per dollar, with cost floored at $0.0001 so free models fall back to the highest score.
 
 ### Markdown report structure
 
@@ -753,7 +753,7 @@ Changed (or one-sided) combos are listed first, then stable ones; combos present
 
 `--detailed` adds a per-combo test-case transition table (regressed / improved / new_error / recovered) and a global summary (change counts, worst-regressed cases, per-tag net).
 
-A quality Δ that chance alone could produce (Newcombe's interval for the difference contains 0) reads `within noise` in Notes, and the verdict says how many gains are beyond noise. The p50 latency Δ is `—` for a record from before latency was measured (schema v1). Cases are keyed by id and repeat index (`conv_001 #2`).
+A quality Δ that chance alone could produce (the paired test's p ≥ 0.05, over the cases the combo scored in both runs) reads `within noise` in Notes, and the verdict says how many gains are beyond noise. The p50 latency Δ is `—` for a record from before latency was measured (schema v1). Cases are keyed by id and repeat index (`conv_001 #2`).
 
 ---
 
@@ -822,7 +822,7 @@ NO_PROXY=               # behind a corporate proxy: the internal gateway's host
 SSL_CERT_FILE=          # a CA bundle for every request (or ca_bundle per provider)
 ```
 
-Every variable and every file evalblink writes: [Environment variables and files](docs/reference.md#environment-variables-and-files).
+Every variable and every file evalblink writes: [Environment variables and files](../reference.md#environment-variables-and-files).
 
 ---
 
@@ -859,13 +859,16 @@ evalblink/
 │   ├── local_models.yaml            # Ollama, no OpenRouter key
 │   ├── custom_labeling.yaml         # a company gateway, cases from a CSV
 │   └── cases/                       # CSV test cases
-├── examples/                # one ready-to-run config per setup or topic + README
+├── examples/                # one ready-to-run config per setup (OpenRouter, local, gateway, mixed, advanced_reco) + README
 ├── tests/                   # offline unit tests (fake httpx.Client, no API key needed)
 ├── results/                 # git-ignored
 ├── .evalblink_cache/        # git-ignored
 ├── docs/reference.md        # full reference (the README is the overview)
-├── docs/recipes.md          # settings for common situations
-├── docs/troubleshooting.md  # error messages and their fix
+├── docs/configuration.md    # every key annotated, environment variables, evaluation modes, thresholds
+├── docs/connections.md      # OpenRouter, vendor APIs, local models, company gateways
+├── docs/prompt-recommendations.md  # advanced-reco and prompt variants
+├── docs/recipes.md          # common settings, cost estimation, comparing runs, CI/CD
+├── docs/troubleshooting.md  # common errors and their fixes
 ├── docs/guides/             # methodology guides: test set, testable prompt, reading results, iterating
 ├── action.yml               # the GitHub Action
 ├── pyproject.toml
@@ -873,8 +876,8 @@ evalblink/
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
 ├── SECURITY.md
-├── CLAUDE.md
-├── PRD.md
+├── AGENTS.md              # architecture and conventions (CLAUDE.md imports it)
+├── docs/internal/PRD.md     # this document
 └── .env.example
 ```
 
@@ -904,27 +907,27 @@ Checked against promptfoo's documentation in November 2026.
 
 ---
 
-## 22. `[V1 — shipped]` Evaluation Methodology — [`docs/guides/`](docs/guides/README.md)
+## 22. `[V1 — shipped]` Evaluation Methodology — [`docs/guides/`](../guides/README.md)
 
 Four practitioner guides covering the full evaluation workflow, on one running example (labeling customer conversations). Their complete YAML configs are validated by `tests/test_docs_drift.py`.
 
 | Guide | What it covers |
 |---|---|
-| [`01_design_your_test_set.md`](docs/guides/01_design_your_test_set.md) | Real inputs, unambiguous expected outputs, scoring mode per case, test-set size from the precision needed (a table computed with evalblink's own intervals), 50/30/20 distribution, tag taxonomy, holdout split, contamination risk, stable ids |
-| [`02_write_a_testable_prompt.md`](docs/guides/02_write_a_testable_prompt.md) | Checkable output formats, variable isolation, noise-reducing settings, one change per version, judge criteria, common anti-patterns |
-| [`03_read_your_results.md`](docs/guides/03_read_your_results.md) | Pipeline errors first, scores with their intervals and ties within noise, aggregate vs subgroup scores, sorting failures (wrong answer, format, wrong expected output, ambiguous), parse errors |
-| [`04_refine_your_prompt.md`](docs/guides/04_refine_your_prompt.md) | The run → read → change → compare loop, `advanced-reco` as hypotheses, `compare --detailed`, deciding, when to expand the test set, locking it in CI |
+| [`01_design_your_test_set.md`](../guides/01_design_your_test_set.md) | Real inputs, unambiguous expected outputs, scoring mode per case, test-set size from the precision needed (a table computed with evalblink's own intervals), 50/30/20 distribution, tag taxonomy, holdout split, contamination risk, stable ids |
+| [`02_write_a_testable_prompt.md`](../guides/02_write_a_testable_prompt.md) | Checkable output formats, variable isolation, noise-reducing settings, one change per version, judge criteria, common anti-patterns |
+| [`03_read_your_results.md`](../guides/03_read_your_results.md) | Pipeline errors first, scores with their intervals and ties within noise, aggregate vs subgroup scores, sorting failures (wrong answer, format, wrong expected output, ambiguous), parse errors |
+| [`04_refine_your_prompt.md`](../guides/04_refine_your_prompt.md) | The run → read → change → compare loop, `advanced-reco` as hypotheses, `compare --detailed`, deciding, when to expand the test set, locking it in CI |
 
 ---
 
 ## 23. `[V1 — shipped]` Interactive Scaffolding — `evalblink init` (`[V1.1 — planned]` extension)
 
-> **Status:** `evalblink init` shipped in V1. It asks the connection (OpenRouter, a local server, a company gateway), the models, the checks to show and whether to ask an advisor after each run, and writes a commented starter that runs as-is instead of collecting every field at the prompt (the full behaviour is in docs/reference.md, under CLI details). V1.1 will extend the starter with pre-structured test case distributions (50/30/20 easy/medium/edge_case) and inline references to the `/docs/skills/` guides.
+> **Status:** `evalblink init` shipped in V1. It asks the connection (OpenRouter, a local server, a company gateway), the models, the checks to show and whether to ask an advisor after each run, and writes a commented starter that runs as-is instead of collecting every field at the prompt (the full behaviour is in docs/reference.md, under Commands). V1.1 will extend the starter with pre-structured test case distributions (50/30/20 easy/medium/edge_case) and inline references to the `/docs/skills/` guides.
 
 Shipped behavior:
 - Questions, each with a default (Enter accepts it) and an option for scripts: the benchmark name (`My benchmark`); the connection (`openrouter`, `local` with the server and the models it lists, `gateway` with its base URL or `${GATEWAY_URL}`, the key always from `GATEWAY_API_KEY`); the models to compare, comma-separated (trimmed and deduplicated; an empty list or an ID with spaces is asked again); the checks the examples show (at least one of eight, `weighted_match` left out); and `advanced_reco.auto`. The default model is the free `liquid/lfm-3-1.7b:free` (chosen on 2026-12-02, when OpenRouter retired `particle-ai/particle-1:free`, by running the example benchmarks on every free text model outside the judge's vendor, then rerunning the three usable ones: they scored within noise of each other, 43–48 of 58 case runs (29 cases × 2); it is the fastest of the three (median 2.6 s per call) and a full release, its only errors were rate limits, while the preview that scored 48 ran out of tokens twice), or the first free catalog model if OpenRouter has retired it. A model absent from the catalog gets a warning.
 - Shows up to five free text models from the catalog, sorted by ID: text in, text-only out, judged from the catalog's `architecture` modalities (a model the catalog gives no modalities for is kept). Below them, a small paid option without free-tier rate limits, `openai/gpt-oss-20b`, with its catalog price, shown only while the catalog lists it and never preselected. If the catalog can't be fetched, `init` warns and continues without suggestions.
-- Writes a complete, commented starter (`evalblink/starter.py`): one support-desk prompt, four short test cases over the checks picked (with a single check, inline, named once as the top-level `evaluation`; three meant to pass, one tagged `meant_to_fail` with a comment on the fix; one per check past four), `temperature: 0`, `max_tokens: 2048`, `concurrency: 2` (free models rate-limit bursts), for `llm_judge` the free judge `nvidia/nemotron-3-ultra-550b-a55b:free` (on OpenRouter; the first model elsewhere) with `judge.threshold: 0.70`, an `advanced_reco` block, and for `python` a scorer file next to it. Optional keys (`quality_threshold`, `request_interval`, `max_cost_usd`, a second prompt, `judge.max_tokens`) are present as comments. The file validates and runs as-is; the user replaces the example test cases in an editor. It then prints the next steps for the connection (the variables to set, never their values; a local server to start or a model to pull).
+- Writes a complete, commented starter (`evalblink/starter.py`): one support-desk scenario, two prompts to compare (`v1` short, `v2` the same plus explicit definitions and output rules), eight short test cases over the checks picked (with a single check, inline, named once as the top-level `evaluation`; clear ones, two tagged `ambiguous` with a comment on why, one tagged `meant_to_fail` with a comment on the fix; one per check past eight), `temperature: 0`, `max_tokens: 2048`, `concurrency: 2` (free models rate-limit bursts), for `llm_judge` the free judge `nvidia/nemotron-3-ultra-550b-a55b:free` (on OpenRouter; the first model elsewhere) with `judge.threshold: 0.70`, an `advanced_reco` block, and for `python` a scorer file next to it. Optional keys (`quality_threshold`, `request_interval`, `max_cost_usd`, `judge.max_tokens`) are present as comments. The file validates and runs as-is; the user replaces the example test cases in an editor. It then prints the next steps for the connection (the variables to set, never their values; a local server to start or a model to pull).
 - Output path: the optional positional argument, or `benchmarks/<slug>.yaml`, relative to the current directory (never the install directory); the absolute path is printed after writing using the results-file slug (`benchmarks/benchmark.yaml` for a name with no letters or digits). An existing file is overwritten only after confirmation.
 - `--yes` / `-y` asks nothing: the options given, else the defaults (OpenRouter, `My benchmark`, the default model, `exact_match`, no advisor); it exits 1 rather than overwrite an existing file.
 - Runs `validate` on the generated config and exits 1 without writing if there are errors; a write failure exits with a clear message.

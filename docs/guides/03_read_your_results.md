@@ -32,7 +32,7 @@ Scores built on very different numbers of scored cases aren't comparable: fix th
 
 - **Score** is the pass rate over the *scored* cases (**Pass/Scored**: 43 of 49, the 50th was an error).
 - **The interval** (`76–94`) is the range the pass rate could plausibly take on other cases like yours. With 50 cases it spans 10–20 points: that is the precision you have, whatever the decimals say.
-- **Within noise**, in the recommendation, lists the combos that can't be told apart from the best one at 95 %. Treat them as ties:
+- **Within noise**, in the recommendation, lists the combos that can't be told apart from the best one at 95 %. Treat them as ties. The test is paired: both combos answered the same cases, so it looks at the cases where they disagree. A difference is real when p < 0.05, i.e. chance alone would produce it less than 5 % of the time. With fewer than 80 % of the cases scored on both sides, it falls back to an unpaired test, and says so for the combos it lists as within noise (`compare` marks every such row). For example:
 
 ```
 Best quality : anthropic/claude-sonnet-4.6 / v2 (96.0%, 95% CI 87–99%)
@@ -42,6 +42,8 @@ Fastest      : mistralai/mistral-small-2603 / v2 (p50 0.50 s · 88.0%)
 ```
 
 Among tied combos, choose on cost (**Best value**) or speed (**Fastest**), or add test cases until one pulls ahead ([guide 1](01_design_your_test_set.md#3-choose-the-size-from-the-precision-you-need) says how many).
+
+When you compare many combos at once, some "real" differences are chance: at 5 % each, about one in 20 comparisons reads real when it isn't. Before you settle on a winner picked among many, confirm it on new cases or a rerun.
 
 - **With `repeats`**, a **Flaky** line counts the cases whose repeats disagree. A flaky case is one the model gets right by luck: read it before trusting its pass.
 - **Cost** is per combo for the whole run, judge calls included; **p50 latency** is the median call time. Latency depends on the network and on `concurrency`: compare it within a run, not between a laptop run and a CI run.
@@ -60,6 +62,24 @@ A 96 % average can hide 50 % on the cases that matter. The **Quality by tag** ta
 - **A weak tag is your next prompt change**, or a sign the label definitions are unclear for that kind of input.
 - **With `dev` / `holdout` tags**, a dev score well above the holdout one means the prompt fits the dev cases more than the task.
 - **For another combo than the best, or a single tag:** rerun a slice from the cache, `evalblink run bench.yaml -m <model> -p <prompt>` or `-t non_english`. The cache makes it free.
+
+### Labels: which ones the model mixes up
+
+When the expected outputs are labels (`exact_match`, or a text field of `json_match` / `weighted_match` rows), a **Labels** table gives each label's precision, recall and F1, and what the model most often gave instead. Under it, **TO FIX FIRST** says what to change, in the order to change it:
+
+```
+TO FIX FIRST
+1. 1 of 10 replies had no readable `use_case` (not JSON, or the field is missing): fix the output format first; `run -v` shows the replies.
+2. Most frequent confusion: "refund" missed while "account" was given (3 cases). Make the boundary between these two labels explicit in the prompt, with an example of each.
+3. "billing" is given 5 times and right 2 (precision 40%): say when not to use it.
+```
+
+- **Fix the format first.** Replies that are no label (a sentence, `Label: billing`, unreadable JSON) hide every other problem.
+- **One confusion, one change.** Low recall on one label and low precision on another usually point at the same pair: two definitions that overlap. Sharpen that boundary, rerun, and `compare --detailed` shows whether those two labels moved.
+- **Several labels per case** (several rows for one conversation): the summary line compares the labels per case, expected and given. A model that gives more is over-labeling: ask only for the labels that clearly apply.
+- **Macro F1** weighs a rare label as much as a common one: a pass rate of 90 % with a macro F1 of 70 % means a small label is failing.
+- **With `weighted_match`**, each case's score shows its three parts in the Markdown report (`use_case 0.80 · percent 0.50 · order 0.50`): a low score is the labels, the percentages or the order.
+- As with tags, read the **Cases** column before the percentage. The reference has [every rule](../reference.md#labeling-tasks-precision-recall-and-confusions).
 
 ## 4. Read the failed cases themselves
 

@@ -16,6 +16,7 @@ from rich.console import Console
 from rich.table import Table
 
 from . import analysis, providers
+from . import labels as label_scores
 from .compare import CHANGED_TRANSITIONS
 from .openrouter import is_number
 from .schemas import (
@@ -90,6 +91,16 @@ def _fmt_cost(value) -> str:
     return "<$0.000001" if value and float(text) == 0 else f"${text}"
 
 
+def fmt_parts(parts) -> str:
+    """A weighted_match case's parts: ``use_case 1.00 · percent 0.50 ·
+    order 0.00``, or why there are none."""
+    if not isinstance(parts, dict):
+        return "none: the reply isn't a JSON list of {use_case, percent, order} rows"
+    return " · ".join(
+        f"{name} {value:.2f}" for name, value in parts.items() if is_number(value)
+    )
+
+
 def fmt_usd(value) -> str:
     """A cost to 6 decimals (results table, Markdown, ``-v``, ``history``), or
     ``<$0.000001`` for a paid amount that 6 decimals would show as free."""
@@ -125,6 +136,203 @@ def _fmt_number(value) -> str:
 def _text(value) -> str:
     """A record field for display: ``—`` when it is missing."""
     return "—" if value is None else str(value)
+
+
+# A confusion matrix wider than this many labels is listed, not drawn.
+_MATRIX_MAX_LABELS = 12
+_NOT_A_LABEL = "not a label"
+
+
+def _fmt_rate(value) -> str:
+    """A 0-1 rate as a whole percentage, ``—`` when undefined."""
+    return "—" if value is None else f"{value * 100:.0f}%"
+
+
+def _md_cell(text) -> str:
+    """Free text (a label) safe inside a Markdown table cell."""
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def _instead(entry, label) -> str:
+    """What was most often given instead of ``label``: ``refund (3)``,
+    ``not a label (2)`` or, for several labels per case, ``nothing (2)``."""
+    for c in entry["confusions"]:
+        if c["expected"] == label:
+            return f"{_given_instead(c)} ({c['count']})"
+    return "—"
+
+
+def _given_instead(confusion) -> str:
+    """A confusion's reply: the label given, ``not a label`` or ``nothing``.
+    Records from before ``not_a_label`` read ``None`` as single fields did."""
+    if confusion["predicted"]:
+        return confusion["predicted"]
+    return _NOT_A_LABEL if confusion.get("not_a_label", True) else "nothing"
+
+
+def _label_title(entry) -> str:
+    """``LABELS`` for an exact_match label, ``LABELS: use_case`` for a field."""
+    return "LABELS" if entry["field"] is None else f"LABELS: {entry['field']}"
+
+
+def _repeated(entry) -> bool:
+    """Whether some test case gave several scored replies (``repeats``)."""
+    return entry.get("replies", entry["cases"]) > entry["cases"]
+
+
+def _labels_line(entry) -> str:
+    """The field's headline figures, in one line."""
+    count = len(entry["labels"])
+    n = f"{entry['cases']} case(s)"
+    if _repeated(entry):
+        n += f" ({entry['replies']} replies)"
+    if entry["kind"] == "multi":
+        return (
+            f"Micro F1 {_fmt_rate(entry['micro_f1'])} · macro F1"
+            f" {_fmt_rate(entry['macro_f1'])} over {n}, {count} labels ·"
+            f" exact label set {_fmt_rate(entry['exact_sets'])} · labels per case:"
+            f" {entry['avg_expected']:.1f} expected, {entry['avg_given']:.1f} given"
+        )
+    other = entry["other"]
+    tail = (
+        f" · {other} repl{'y was' if other == 1 else 'ies were'} not a label"
+        if other
+        else ""
+    )
+    return (
+        f"Macro F1 {_fmt_rate(entry['macro_f1'])} · accuracy"
+        f" {_fmt_rate(entry['accuracy'])} over {n}, {count} labels{tail}"
+    )
+
+
+def _label_markdown(entry) -> list:
+    """A combo's label section for one field: headline, what to fix first,
+    per-label scores, then the confusions."""
+    title = "Labels" if entry["field"] is None else f"Labels — `{entry['field']}`"
+    lines = ["", f"### {title}", "", _labels_line(entry) + "."]
+    if entry["findings"]:
+        lines += ["", "**To fix first**", ""]
+        lines += [f"{i}. {text}" for i, text in enumerate(entry["findings"], 1)]
+    given = "Given (replies)" if _repeated(entry) else "Given"
+    lines += [
+        "",
+        (
+            f"| Label | Cases | {given} | Precision | Recall | F1 | Most often given"
+            " instead |"
+        ),
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in entry["labels"]:
+        lines.append(
+            f"| {_md_cell(row['label'])} | {_label_cases(row)} | {row['predicted']} |"
+            f" {_fmt_rate(row['precision'])} | {_fmt_rate(row['recall'])} |"
+            f" {_fmt_rate(row['f1'])} |"
+            f" {_md_cell(_instead(entry, row['label']))} |"
+        )
+    lines += [
+        "",
+        (
+            "*Precision*: when the model gives the label, how often it is right."
+            " *Recall*: of the cases expecting it, how many get it. *F1*: both"
+            " together."
+            + (
+                " With repeats, each reply counts once in the rates and the"
+                " counts below; *Cases* counts test cases."
+                if _repeated(entry)
+                else ""
+            )
+        ),
+    ]
+    if entry["kind"] == "multi":
+        if entry["confusions"]:
+            lines += [
+                "",
+                "Labels missed, and what the same reply gave instead:",
+                "",
+            ]
+            lines += [
+                f"- {_md_cell(c['expected'])} → {_md_cell(_given_instead(c))}:"
+                f" {c['count']}"
+                for c in entry["confusions"]
+            ]
+        if entry["extras"]:
+            lines += ["", "Labels given on top of all the right ones:", ""]
+            lines += [
+                f"- {_md_cell(x['label'])}: {x['count']}" for x in entry["extras"]
+            ]
+        return lines
+    names = [row["label"] for row in entry["labels"]]
+    if len(names) > _MATRIX_MAX_LABELS:
+        if entry["confusions"]:
+            lines += ["", "Confusions (expected → reply):", ""]
+            lines += [
+                f"- {_md_cell(c['expected'])} →"
+                f" {_md_cell(_given_instead(c))}: {c['count']}"
+                for c in entry["confusions"]
+            ]
+        return lines
+    columns = names + ([_NOT_A_LABEL] if entry["other"] else [])
+    lines += [
+        "",
+        "Confusion matrix (rows: expected label, columns: the reply):",
+        "",
+        "| Expected | " + " | ".join(_md_cell(c) for c in columns) + " |",
+        "| --- |" + " --- |" * len(columns),
+    ]
+    for name, row in zip(names, entry["matrix"]):
+        cells = row[: len(columns)]
+        lines.append(
+            f"| {_md_cell(name)} | " + " | ".join(str(n) for n in cells) + " |"
+        )
+    return lines
+
+
+def _label_cases(row) -> int:
+    """A label's test cases (``support`` in records from before ``cases``)."""
+    return row.get("cases", row["support"])
+
+
+def _markdown_pointer(entry) -> str:
+    """Where the Markdown report has more than the terminal: the confusion
+    matrix (single, up to ``_MATRIX_MAX_LABELS`` labels), else the list of
+    confusions when there are any (and a multi field's extras)."""
+    if entry["kind"] == "single" and len(entry["labels"]) <= _MATRIX_MAX_LABELS:
+        return " Confusion matrix: the Markdown report."
+    if entry["confusions"]:
+        return " Every confusion: the Markdown report."
+    if entry.get("extras"):
+        return " Labels given on top of the right ones: the Markdown report."
+    return ""
+
+
+def _print_labels(entry, top, console: Console, report: bool = True) -> None:
+    """The best combo's per-label scores for one field, then what to fix.
+    ``report``: a Markdown report was written, so point to its full detail."""
+    table = Table(title=f"{_label_title(entry)} — best combo ({_combo_label(top)})")
+    table.add_column("Label", overflow="fold")
+    for header in ("Cases", "Precision", "Recall", "F1"):
+        table.add_column(header, justify="right", overflow="fold")
+    table.add_column("Most often given instead", overflow="fold")
+    for row in entry["labels"]:
+        weak = row["f1"] is not None and row["f1"] * 100 < analysis.WARN_THRESHOLD
+        table.add_row(
+            row["label"],
+            str(_label_cases(row)),
+            _fmt_rate(row["precision"]),
+            _fmt_rate(row["recall"]),
+            _fmt_rate(row["f1"]),
+            _instead(entry, row["label"]),
+            style="yellow" if weak else None,
+        )
+    console.print(table)
+    where = ""
+    if report:
+        where = _markdown_pointer(entry)
+    console.print(_labels_line(entry) + "." + where, style="dim")
+    if entry["findings"]:
+        console.print("TO FIX FIRST", style="bold")
+        for i, text in enumerate(entry["findings"], 1):
+            console.print(f"{i}. {text}")
 
 
 def _modes(results) -> set:
@@ -306,6 +514,8 @@ def _write_markdown(data) -> str:
             else:
                 match = _text(tc.get("match_result"))
                 score = f"{tc['match_score']:.4f}"
+                if "parts" in tc:  # weighted_match: what the score is made of
+                    score += f" ({fmt_parts(tc['parts'])})"
             latency = tc.get("latency_s")
             lines.append(
                 f"| {analysis.case_label(tc)} | {_text(tc.get('evaluation'))} |"
@@ -313,6 +523,8 @@ def _write_markdown(data) -> str:
                 f" {fmt_total(tc)} |"
                 f" {_fmt_seconds(latency if isinstance(latency, (int, float)) else None)} |"
             )
+        for entry in label_scores.metrics(run):
+            lines += _label_markdown(entry)
 
     summary = data.get("insights")
     if summary and not summary["best_quality"]:
@@ -465,7 +677,7 @@ def _print_table(data, console: Console) -> None:
     console.print(_results_table(data, console.width))
 
 
-def _print_insights(summary, console: Console) -> None:
+def _print_insights(summary, console: Console, report: bool = True) -> None:
     top = summary["best_quality"]
     if top is None:  # every case a pipeline error: nothing to rank
         console.print("\nRECOMMENDATION", style="bold")
@@ -497,6 +709,8 @@ def _print_insights(summary, console: Console) -> None:
         )
     if summary["tag_breakdown"]:  # no tags: no empty table
         console.print(tags)
+    for entry in summary.get("labels") or []:
+        _print_labels(entry, top, console, report)
 
     console.print("\nRECOMMENDATION", style="bold")
     console.print(
@@ -518,14 +732,41 @@ def _print_insights(summary, console: Console) -> None:
         console.print(f"⚠️  Warning  : {tag} quality is below 70%.", style="yellow")
 
 
+# Why analysis.noise_test fell back to the unpaired test.
+_UNPAIRED_WHY = (
+    "fewer than 80% of the cases are scored in both, as many times,"
+    " or those cases lean the other way from the scores"
+)
+
+
+def _fmt_p(p) -> str:
+    """A test's p-value: ``p = 0.016``, ``p < 0.001``. Never rounded across
+    ``analysis.NOISE_ALPHA``: near it, four decimals, and a p-value below it
+    never reads as it (``p = 0.0496`` is real, ``p = 0.0501`` within noise,
+    ``p = 0.0499`` for 0.04996)."""
+    if p < 0.001:
+        return "p < 0.001"
+    alpha = analysis.NOISE_ALPHA
+    if abs(p - alpha) >= 0.005:
+        return f"p = {p:.3f}"
+    shown = round(p, 4)
+    shown = min(shown, alpha - 0.0001) if p < alpha else max(shown, alpha)
+    return f"p = {shown:.4f}"
+
+
 def _noise_text(summary) -> str:
     """The combos the best one can't be told apart from, and what to do."""
     tied = summary["within_noise"]
     names = ", ".join(f"{_combo_label(c)} ({c['score']:.1f}%)" for c in tied[:2])
     more = f" and {len(tied) - 2} more" if len(tied) > 2 else ""
+    # Entries from before the paired test have no `paired` key: not unpaired.
+    unpaired = sum(c.get("paired") is False for c in tied)
+    note = (
+        f" Unpaired test for {unpaired} of them: {_UNPAIRED_WHY}." if unpaired else ""
+    )
     return (
         f"{names}{more} — not distinguishable from the best at 95%;"
-        " add test cases to separate them."
+        f" add test cases to separate them.{note}"
     )
 
 
@@ -561,34 +802,27 @@ def write(config, results, timestamp) -> dict:
         data["run_id"], n = f"{base}-{n}", n + 1
     json_path = _write_json(data)
     md_path = _write_markdown(data)
-    console = make_console()
-    _print_table(data, console)
-    if summary:
-        _print_insights(summary, console)
+    _print_run(data, make_console())
     print(f"Results saved to {json_path}")
     print(f"Markdown report saved to {md_path}")
     passed = True if summary is None else summary["passed"]
     return {"json": json_path, "markdown": md_path, "passed": passed}
 
 
-def write_from_record(record: dict) -> str:
-    """Regenerate the Markdown report from a persisted JSON record.
-
-    ``record`` comes from ``compare.load_record`` (shape already checked). The
-    insights are recomputed from ``results`` rather than trusted from the file,
+def _replayed(record: dict) -> dict:
+    """A persisted record as ``report`` and ``demo`` show it: its ``run_id``
+    reduced to a basename (or derived, for records that predate the field) and
+    its insights recomputed from ``results`` rather than trusted from the file,
     so old records get current semantics (e.g. the run-total error count), with
     the run's own CI gate: the stored ``insights.quality_threshold`` and
-    ``insights.gate`` (a record from before gates has neither: no gate). The
-    filename is the record's ``run_id`` (basename only), or a derived fallback for
-    records that predate the field.
-    """
+    ``insights.gate`` (a record from before gates has neither: no gate)."""
     run_id = record.get("run_id")
     if not isinstance(run_id, str) or not os.path.basename(run_id):
         run_id = f"{record['timestamp']}_{_slugify(record['benchmark'])}"
     stored = record.get("insights")
     stored = stored if isinstance(stored, dict) else {}
     threshold = stored.get("quality_threshold")
-    record = {
+    return {
         **record,
         "run_id": os.path.basename(run_id),
         "insights": analysis.summarize(
@@ -597,11 +831,35 @@ def write_from_record(record: dict) -> str:
             _stored_gate(stored.get("gate")),
         ),
     }
+
+
+def _print_run(data, console: Console, report: bool = True) -> None:
+    """The terminal end of a run: the results table, then the insights.
+    ``report``: a Markdown report was written (``demo`` writes none)."""
+    _print_table(data, console)
+    if data.get("insights"):
+        _print_insights(data["insights"], console, report)
+
+
+def show_record(record: dict, console: Console | None = None) -> dict:
+    """Print a persisted record's table and insights, as ``run`` printed them,
+    without writing any file (``demo``). Returns the record as shown."""
+    data = _replayed(record)
+    _print_run(data, console or make_console(), report=False)
+    return data
+
+
+def write_from_record(record: dict) -> str:
+    """Regenerate the Markdown report from a persisted JSON record.
+
+    ``record`` comes from ``compare.load_record`` (shape already checked); see
+    ``_replayed`` for what is recomputed. The filename is the record's
+    ``run_id`` (basename only), or a derived fallback for records that predate
+    the field.
+    """
+    record = _replayed(record)
     md_path = _write_markdown(record)
-    console = make_console()
-    _print_table(record, console)
-    if record.get("insights"):
-        _print_insights(record["insights"], console)
+    _print_run(record, make_console())
     print(f"Markdown report saved to {md_path}")
     return md_path
 
@@ -833,14 +1091,27 @@ def _comparison_note_and_style(row) -> tuple[str, str | None]:
     delta = row["score_delta"]
     if delta is None:  # every case a pipeline error, on both sides
         return "no score in either run", None
+    test = _test_note(row)
     if row.get("noise"):
         # Real-looking arrows, but chance alone can produce a gap this size.
-        return "within noise", None
+        return f"within noise ({test})" if test else "within noise", None
+    if test:
+        note = f"{note} · {test}" if note else test
     if delta > 0.05:
         return note, "green"
     if delta < -0.05:
         return note, "red"
     return note, None
+
+
+def _test_note(row) -> str:
+    """How the noise test read a changed row: its p-value, ``unpaired test``,
+    or ``""`` when no test ran (an unchanged row, or no counts)."""
+    if row.get("paired") is False:
+        return "unpaired test"
+    if row.get("p_value") is not None:
+        return _fmt_p(row["p_value"])
+    return ""
 
 
 def render_comparison(diff_result, console: Console | None = None) -> None:
@@ -875,6 +1146,12 @@ def render_comparison(diff_result, console: Console | None = None) -> None:
     if diff_result.get("version_note"):
         console.print(diff_result["version_note"], style="dim")
     console.print(f"\nVerdict: {diff_result['verdict']}", style="bold")
+    unpaired = sum(r.get("paired") is False for r in diff_result["rows"])
+    if unpaired:
+        console.print(
+            f"Unpaired test for {unpaired} combo(s): {_UNPAIRED_WHY}.",
+            style="dim",
+        )
 
 
 # How each case transition is labelled and coloured in the detailed view.
@@ -925,6 +1202,76 @@ def _render_case_combo(combo, console: Console) -> None:
     console.print(f"{unchanged} unchanged", style="dim")
 
 
+def _fmt_rate_change(a, b) -> str:
+    return f"{_fmt_rate(a)} → {_fmt_rate(b)}"
+
+
+def _rate_points_delta(a, b) -> int | None:
+    """``b - a`` in the whole points the two rates are shown as, so the Δ
+    always matches ``99% → 100%``; ``None`` when either is undefined."""
+    if a is None or b is None:
+        return None
+    return label_scores.points(b) - label_scores.points(a)
+
+
+def _fmt_rate_delta(points) -> str:
+    """An F1 change in points: ``+12 ↑``, ``0``, ``—``."""
+    if points is None:
+        return "—"
+    if not points:
+        return "0"
+    return f"{points:+d} {'↑' if points > 0 else '↓'}"
+
+
+def _render_label_combo(combo, console: Console) -> None:
+    """One shared combo's per-label changes, field by field: drops first."""
+    for field in combo.get("labels") or []:
+        _render_label_field(combo, field, console)
+
+
+def _render_label_field(combo, field, console: Console) -> None:
+    label = f"{combo['model']} / {combo['prompt_id']}"
+    title = (
+        "LABEL CHANGES"
+        if field["field"] is None
+        else f"LABEL CHANGES: {field['field']}"
+    )
+    scores = f"macro F1 {_fmt_rate_change(field['macro_f1_a'], field['macro_f1_b'])}"
+    if field["kind"] == "multi":
+        micro = _fmt_rate_change(field["micro_f1_a"], field["micro_f1_b"])
+        scores = f"micro F1 {micro} · {scores}"
+    changed = sorted(
+        (r for r in field["rows"] if r["changed"]),
+        key=lambda r: (r["f1_delta"] is None, r["f1_delta"] or 0.0),
+    )
+    if not changed:
+        name = "" if field["field"] is None else f" in {field['field']}"
+        console.print(f"{label}: no label changes{name} ({scores})", style="dim")
+        return
+    table = Table(title=f"{title} — {label}")
+    table.add_column("Label", overflow="fold")
+    table.add_column("F1 A → B", justify="right", overflow="fold")
+    table.add_column("F1 Δ", justify="right", overflow="fold")
+    table.add_column("Precision A → B", justify="right", overflow="fold")
+    table.add_column("Recall A → B", justify="right", overflow="fold")
+    for row in changed:
+        delta = _rate_points_delta(row["f1_a"], row["f1_b"])
+        style = None
+        if delta:
+            style = "green" if delta > 0 else "red"
+        table.add_row(
+            row["label"],
+            _fmt_rate_change(row["f1_a"], row["f1_b"]),
+            _fmt_rate_delta(delta),
+            _fmt_rate_change(row["precision_a"], row["precision_b"]),
+            _fmt_rate_change(row["recall_a"], row["recall_b"]),
+            style=style,
+        )
+    console.print(table)
+    unchanged = len(field["rows"]) - len(changed)
+    console.print(f"{scores} · {unchanged} label(s) unchanged", style="dim")
+
+
 def render_detailed(detailed_result, console: Console | None = None) -> None:
     """Print the combo table, per-combo case changes, and the global summary."""
     console = console or make_console()
@@ -937,6 +1284,7 @@ def render_detailed(detailed_result, console: Console | None = None) -> None:
     for combo in detailed_result["case_combos"]:
         console.print()
         _render_case_combo(combo, console)
+        _render_label_combo(combo, console)
 
     summary = detailed_result["summary"]
     console.print("\nGLOBAL SUMMARY", style="bold")

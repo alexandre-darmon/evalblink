@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 import io
+from pathlib import Path
 
 import httpx
 import pytest
@@ -105,6 +107,179 @@ def test_a_refused_temperature_is_dropped_and_said_once(client_factory, capsys):
     other = client_factory([_reply()])
     openrouter_request(other, "p", "anthropic:n", use_cache=False)
     assert other.calls[0]["json"]["temperature"] == 0
+
+
+ANTHROPIC_JSON_REFUSAL = {
+    "type": "error",
+    "error": {
+        "type": "invalid_request_error",
+        "message": "response_format.type: Input should be 'json_schema'",
+    },
+}
+JSON_MODE = {"response_format": {"type": "json_object"}}
+
+
+@pytest.mark.parametrize("kind", ["json_object", "text"])
+def test_a_refused_format_hint_is_dropped_and_said_once(client_factory, capsys, kind):
+    params = {"response_format": {"type": kind}}
+    refusal = httpx.Response(400, json=ANTHROPIC_JSON_REFUSAL)
+    client = client_factory([refusal, _reply("{}"), _reply("{}")])
+    for prompt in ("p", "q"):
+        result = openrouter_request(
+            client, prompt, "anthropic:m", use_cache=False, params=params
+        )
+        assert result["response"] == "{}"
+    sent = ["response_format" in c["json"] for c in client.calls]
+    assert sent == [True, False, False]
+    # The temperature and the rest of the request are kept.
+    assert client.calls[1]["json"]["temperature"] == 0
+    err = capsys.readouterr().err
+    assert err.count(f"anthropic:m doesn't accept response_format {kind}") == 1
+
+
+def test_a_refused_json_mode_leaves_a_schema_alone(client_factory):
+    # Remembered for json_object only: a schema is still sent, and its own
+    # refusal is the user's to see.
+    refusal = httpx.Response(400, json=ANTHROPIC_JSON_REFUSAL)
+    client = client_factory([refusal, _reply("{}")])
+    openrouter_request(client, "p", "anthropic:m", use_cache=False, params=JSON_MODE)
+    schema = {
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "x", "schema": {"type": "object"}},
+        }
+    }
+    bad_schema = httpx.Response(
+        400, json={"error": {"message": "response_format: invalid schema"}}
+    )
+    other = client_factory([bad_schema])
+    with pytest.raises(RuntimeError, match="invalid schema"):
+        openrouter_request(other, "p", "anthropic:m", use_cache=False, params=schema)
+    assert other.calls[0]["json"]["response_format"]["type"] == "json_schema"
+
+
+def test_a_gateway_names_the_refused_json_mode_by_param(client_factory):
+    refusal = _refusal("Unsupported value", "response_format.type")
+    client = client_factory([refusal, _reply("{}")])
+    openrouter_request(
+        client, "p", "gw:m", use_cache=False, providers_config=GW, params=JSON_MODE
+    )
+    assert "response_format" not in client.calls[1]["json"]
+
+
+OPENAI_JSON_WORD = {
+    "error": {
+        "message": "'messages' must contain the word 'json' in some form, to use"
+        " 'response_format' of type 'json_object'.",
+        "type": "invalid_request_error",
+        "param": "messages",
+        "code": None,
+    }
+}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        OPENAI_JSON_WORD,
+        # The same message, passed on by a gateway without its `param`.
+        {"error": {"message": OPENAI_JSON_WORD["error"]["message"]}},
+    ],
+)
+def test_a_prompt_without_the_word_json_is_the_users_error(
+    client_factory, capsys, body
+):
+    # OpenAI takes JSON mode, but only when the prompt says "json": the
+    # server's message says how to fix the prompt, and JSON mode stays on.
+    client = client_factory([httpx.Response(400, json=body)])
+    with pytest.raises(RuntimeError, match="must contain the word 'json'"):
+        openrouter_request(client, "p", "openai:m", use_cache=False, params=JSON_MODE)
+    assert len(client.calls) == 1 and openrouter._refused_by == {}
+    assert "accept" not in capsys.readouterr().err
+
+
+def test_json_mode_is_kept_when_the_error_is_elsewhere(client_factory):
+    client = client_factory([_refusal("model m not found")])
+    with pytest.raises(RuntimeError, match="not found"):
+        openrouter_request(
+            client, "p", "anthropic:m", use_cache=False, params=JSON_MODE
+        )
+    assert len(client.calls) == 1 and openrouter._refused_by == {}
+
+
+def _anthropic_error(message):
+    error = {"type": "invalid_request_error", "message": message}
+    return httpx.Response(400, json={"type": "error", "error": error})
+
+
+def test_a_refused_top_p_is_dropped_and_said_once(client_factory, capsys):
+    refusal = _anthropic_error("`top_p` is deprecated for this model.")
+    client = client_factory([refusal, _reply(), _reply()])
+    for prompt in ("p", "q"):
+        openrouter_request(
+            client, prompt, "anthropic:m", use_cache=False, params={"top_p": 0.9}
+        )
+    assert ["top_p" in c["json"] for c in client.calls] == [True, False, False]
+    assert client.calls[1]["json"]["temperature"] == 0
+    err = capsys.readouterr().err
+    assert err.count("anthropic:m doesn't accept top_p 0.9") == 1
+    assert "temperature still applies" in err and "vary" not in err
+    # Another value is still sent.
+    other = client_factory([_reply()])
+    openrouter_request(
+        other, "p", "anthropic:m", use_cache=False, params={"top_p": 0.5}
+    )
+    assert other.calls[0]["json"]["top_p"] == 0.5
+
+
+VLLM_RANGE = {"object": "error", "message": "top_p must be in (0, 1], got 0.0."}
+TGI_RANGE = {"error": "`top_p` must be > 0.0 and < 1.0"}
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [httpx.Response(400, json=VLLM_RANGE), httpx.Response(422, json=TGI_RANGE)],
+)
+def test_a_top_p_out_of_the_servers_range_is_shown(client_factory, refusal):
+    client = client_factory([refusal])
+    with pytest.raises(RuntimeError, match="top_p"):
+        openrouter_request(client, "p", "vllm:m", use_cache=False, params={"top_p": 0})
+    assert len(client.calls) == 1 and openrouter._refused_by == {}
+
+
+def test_temperature_and_top_p_together_keep_the_temperature(client_factory):
+    refusal = _anthropic_error(
+        "`temperature` and `top_p` cannot both be specified for this model."
+        " Please use only one."
+    )
+    client = client_factory([refusal, _reply()])
+    openrouter_request(client, "p", "anthropic:m", use_cache=False, params={"top_p": 1})
+    retry = client.calls[1]["json"]
+    assert "top_p" not in retry and retry["temperature"] == 0
+
+
+def test_the_whole_anthropic_chain_of_refusals(client_factory, capsys):
+    # What a recent Claude model answers, one refusal at a time, to the
+    # live test's request: each is dropped and the call goes through.
+    client = client_factory(
+        [
+            httpx.Response(400, json=ANTHROPIC_JSON_REFUSAL),
+            _anthropic_error("`top_p` is deprecated for this model."),
+            _anthropic_error("`temperature` is deprecated for this model."),
+            _reply("{}"),
+        ]
+    )
+    params = {"seed": 7, "top_p": 1, **JSON_MODE}
+    result = openrouter_request(
+        client, "p", "anthropic:m", use_cache=False, params=params
+    )
+    assert result["response"] == "{}"
+    last = client.calls[-1]["json"]
+    assert not {"top_p", "temperature", "response_format"} & set(last)
+    assert last["seed"] == 7
+    err = capsys.readouterr().err
+    for said in ("response_format json_object", "top_p 1", "temperature 0"):
+        assert f"anthropic:m doesn't accept {said}" in err
 
 
 def test_the_param_field_is_enough(client_factory):
@@ -250,6 +425,51 @@ def test_no_catalog_leaves_the_cost_unknown(monkeypatch):
     assert estimate.estimate(config, {})["missing_pricing"] == ["openai:gpt-x"]
 
 
+def _live_module():
+    """tests/test_vendors_live.py, imported without running its live tests."""
+    path = Path(__file__).with_name("test_vendors_live.py")
+    spec = importlib.util.spec_from_file_location("_vendors_live", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _live_combo(passes, cost, unknown=False):
+    cases = [
+        {"id": f"c{i}", "match_score": float(ok), "latency_s": 0.5}
+        for i, ok in enumerate(passes)
+    ]
+    success = sum(passes)
+    combo = {
+        "test_cases": cases,
+        "success": success,
+        "score": success / len(cases) * 100,
+        "latency_p50_s": 0.5,
+        "total_cost": cost,
+    }
+    if unknown:
+        combo["cost_unknown"] = True
+    return combo
+
+
+def test_the_live_run_check_holds_its_own_bars():
+    check = _live_module().check_run
+    check(_live_combo([True, True, False], 0.001), "openai", "")
+    # 1 of 3 passing (a score of 33.3 %) is not enough.
+    with pytest.raises(AssertionError):
+        check(_live_combo([True, False, False], 0.001), "openai", "")
+    # Priced: the cost must be positive; unpriced (warned), unknown.
+    with pytest.raises(AssertionError):
+        check(_live_combo([True, True, True], 0.0), "openai", "")
+    with pytest.raises(AssertionError):
+        check(_live_combo([True, True, True], 0.0, unknown=True), "openai", "")
+    warned = "⚠  No price for openai:x"
+    check(_live_combo([True, True, True], 0.0, unknown=True), "openai", warned)
+    with pytest.raises(AssertionError):
+        check(_live_combo([True, True, True], 0.0), "openai", warned)
+    check(_live_combo([True, True, True], 0.0), "ollama", "")
+
+
 def test_the_judge_warning_knows_the_vendors():
     assert "shares vendor 'openai'" in judge_vendor_warning("openai:a", ["openai/b"])
     assert "anthropic" in judge_vendor_warning("anthropic/a", ["anthropic:b"])
@@ -315,3 +535,17 @@ def test_what_one_gateway_refuses_is_not_assumed_of_another(client_factory):
     other = client_factory([_reply()])
     _ask(other, config={"gw": {"base_url": "https://other.example/v1"}})
     assert other.calls[0]["json"]["temperature"] == 0
+
+
+def test_the_live_workflow_passes_every_vendors_key():
+    workflow = (
+        Path(__file__).resolve().parent.parent / ".github" / "workflows" / "vendors.yml"
+    )
+    if not workflow.is_file():
+        pytest.skip("no .github/workflows (running from the sdist)")
+    text = workflow.read_text(encoding="utf-8")
+    for env in [
+        "OPENROUTER_API_KEY",
+        *(v["api_key_env"] for v in providers.CLOUD.values()),
+    ]:
+        assert f"{env}: ${{{{ secrets.{env} }}}}" in text, env

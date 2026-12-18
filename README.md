@@ -1,206 +1,171 @@
-# evalblink
-
 ![evalblink: benchmark LLM prompts × models. Quality, cost and latency in one command.](https://raw.githubusercontent.com/alexandre-darmon/evalblink/main/docs/assets/banner.svg)
 
-[![PyPI version](https://img.shields.io/pypi/v/evalblink)](https://pypi.org/project/evalblink/)
-[![Python versions](https://img.shields.io/pypi/pyversions/evalblink)](https://pypi.org/project/evalblink/)
-[![CI](https://github.com/alexandre-darmon/evalblink/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/alexandre-darmon/evalblink/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/alexandre-darmon/evalblink/blob/main/LICENSE)
+[![PyPI version](https://img.shields.io/pypi/v/evalblink)](https://pypi.org/project/evalblink/) [![Python versions](https://img.shields.io/pypi/pyversions/evalblink)](https://pypi.org/project/evalblink/) [![CI](https://img.shields.io/github/actions/workflow/status/alexandre-darmon/evalblink/ci.yml?branch=main&label=CI)](https://github.com/alexandre-darmon/evalblink/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/alexandre-darmon/evalblink/blob/main/LICENSE)
 
-**Which model and which prompt work best on your own data, and for how much?** Describe your test cases in a YAML file, run one command, and compare quality, cost and latency, with the confidence interval that tells you whether a difference is real.
+Benchmark LLM prompts and models on your own data: quality, cost and latency, and whether the difference is real.
 
-```bash
-pipx install evalblink          # or: uv tool install evalblink / pip install evalblink
-evalblink init                  # a few questions → a ready benchmark, and how to set your API key
-evalblink run                   # results in the terminal, as Markdown and as JSON
-```
-
-![Results of evalblink run: a progress line per case, a table of six model and prompt combinations with score and 95% interval, pass count, errors, tokens, cost and p50 latency, quality by tag, a recommendation with the combos within noise and the fastest one, and a PASS verdict.](https://raw.githubusercontent.com/alexandre-darmon/evalblink/main/docs/assets/run-output.svg)
-
-[Quickstart](https://github.com/alexandre-darmon/evalblink#quickstart) · [Examples](https://github.com/alexandre-darmon/evalblink#examples) · [Scoring](https://github.com/alexandre-darmon/evalblink#scoring) · [Models](https://github.com/alexandre-darmon/evalblink#models) · [Commands](https://github.com/alexandre-darmon/evalblink#commands) · [CI/CD](https://github.com/alexandre-darmon/evalblink#cicd) · [Documentation](https://github.com/alexandre-darmon/evalblink#documentation)
-
-## Why evalblink
-
-- **Your data, not public benchmarks.** Public benchmarks leak into training data. Your prompts, inputs and labels don't.
-- **Any model, side by side.** OpenRouter, OpenAI, Anthropic, models on your machine and your company's LLM gateway, in one table. Not owned by a vendor you're evaluating.
-- **Honest numbers.** Every score has a 95 % interval, and combos that can't be told apart are marked *within noise*: 2 points on 50 cases isn't a winner.
-- **Costs under control.** Judge calls are counted, a dry run estimates the bill before you spend a cent, and a local cache makes reruns free.
-- **Your data can stay in-house.** With local or gateway models only, nothing goes to openrouter.ai.
-- **Ready for CI.** Exit codes, a quality gate, a regression check and a GitHub Action.
-
-## Quickstart
-
-You need Python 3.10+ and, for hosted models, an [OpenRouter key](https://openrouter.ai/keys) (it has free models).
+## Try it now
 
 ```bash
-export OPENROUTER_API_KEY=your_key_here      # or put it in a .env file
+uvx evalblink demo          # or: pipx run evalblink demo
 ```
 
-`evalblink init` writes a first benchmark for you. Or write your own:
+It replays a real recorded run, two models labeling eight support tickets, as `evalblink run` prints it. No API key, no network call, no file written.
+
+![Output of evalblink demo: a results table of two models with each score's 95% interval, errors, tokens, cost and p50 latency; quality by tag; precision, recall and F1 per label with what to fix first; a recommendation saying the two models are within noise; and a note that eight cases only show large differences.](https://raw.githubusercontent.com/alexandre-darmon/evalblink/main/docs/assets/demo.svg)
+
+<details>
+<summary>The same output as text</summary>
+
+```
+Replaying a recorded run from 18 December 2026. No API call is made.
+                          Ticket triage (prompt recommendations) —
+                   2026-12-18_072551_ticket-triage-prompt-recommendations
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━┓
+┃                             ┃    Score ┃  Pass/ ┃        ┃   Tokens ┃           ┃     p50 ┃
+┃ Model / Prompt              ┃ (95% CI) ┃ Scored ┃ Errors ┃   in/out ┃      Cost ┃ latency ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━┩
+│ liquid/lfm-3-1.7b:free / v1 │    85.7% │    6/7 │      1 │ 744/1659 │ $0.000000 │  1.97 s │
+│                             │  (49–97) │        │        │          │           │         │
+│ openai/gpt-oss-20b / v1     │    87.5% │    7/8 │      0 │ 1267/483 │ $0.000121 │  0.93 s │
+│                             │  (53–98) │        │        │          │           │         │
+└─────────────────────────────┴──────────┴────────┴────────┴──────────┴───────────┴─────────┘
+QUALITY BY TAG — best combo (openai/gpt-oss-20b
+                     / v1)
+┏━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━┳━━━━━━━━┳━━━━┓
+┃ Tag         ┃ Cases ┃ Quality ┃ Errors ┃    ┃
+┡━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━╇━━━━━━━━╇━━━━┩
+│ bug         │     3 │     67% │      0 │ ⚠️ │
+│ edge_case   │     3 │     67% │      0 │ ⚠️ │
+│ account     │     1 │    100% │      0 │    │
+│ billing     │     3 │    100% │      0 │    │
+│ easy        │     4 │    100% │      0 │    │
+│ non_english │     1 │    100% │      0 │    │
+│ other       │     1 │    100% │      0 │    │
+└─────────────┴───────┴─────────┴────────┴────┘
+              LABELS — best combo (openai/gpt-oss-20b / v1)
+┏━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━┳━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Label   ┃ Cases ┃ Precision ┃ Recall ┃   F1 ┃ Most often given instead ┃
+┡━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━╇━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ account │     1 │       50% │   100% │  67% │ —                        │
+│ billing │     3 │      100% │   100% │ 100% │ —                        │
+│ bug     │     3 │      100% │    67% │  80% │ account (1)              │
+│ other   │     1 │      100% │   100% │ 100% │ —                        │
+└─────────┴───────┴───────────┴────────┴──────┴──────────────────────────┘
+Macro F1 87% · accuracy 88% over 8 case(s), 4 labels.
+TO FIX FIRST
+1. "bug" is found in 2 of 3 cases (recall 67%): describe it more precisely, or add an example of it
+(on 3 case(s): a lead, not a measure).
+2. "account" is given 2 times and right 1 (precision 50%): say when not to use it (on 2 case(s): a
+lead, not a measure).
+
+RECOMMENDATION
+Best quality : openai/gpt-oss-20b / v1 (87.5%, 95% CI 53–98%)
+Within noise : liquid/lfm-3-1.7b:free / v1 (85.7%) — not distinguishable from the best at 95%; add
+test cases to separate them.
+Best value   : liquid/lfm-3-1.7b:free / v1 (85.7% · $0.0000/run)
+Fastest      : openai/gpt-oss-20b / v1 (p50 0.93 s · 87.5%)
+1 pipeline error(s) excluded from scoring.
+⚠️  Warning  : bug quality is below 70%.
+⚠️  Warning  : edge_case quality is below 70%.
+
+⚠  1 of 16 case(s) hit a pipeline error (API error) and are excluded from scores.
+
+8 cases only show large differences. Aim for 50 or more before you decide.
+
+Try it on your data: evalblink init
+```
+
+</details>
+
+## How to read the output
+
+- **Score (95% CI)** is the pass rate over the cases that could be scored. The range is where it would plausibly fall on other cases like yours (a Wilson interval). On 8 cases it is wide: 87.5 % reads 53–98 %.
+- **Errors** are pipeline errors: a failed API call, an unusable judge reply. They are counted apart, never as wrong answers. The CI gate counts them as failures.
+- **Within noise** lists the combos you can't tell apart from the best one. A paired test compares them case by case on the same test cases. Here the two models tie: add cases, or choose on cost or speed.
+- **Cost** is what each model × prompt cost, judge calls included. **p50 latency** is its median time per call. **Best value** and **Fastest** pick from them.
+- **Quality by tag** shows the best combo's pass rate per tag, so an average can't hide a weak category.
+- **Labels** appear when the expected outputs are labels: precision, recall and F1 per label, and what the model gave instead. **To fix first** says what to change in the prompt. Details: [labeling tasks](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#labeling-tasks-precision-recall-and-confusions).
+
+More: [Read your results](https://github.com/alexandre-darmon/evalblink/blob/main/docs/guides/03_read_your_results.md).
+
+## Your own data
+
+```bash
+pipx install evalblink          # or: uv tool install evalblink
+evalblink init                  # a few questions; Enter takes the defaults
+evalblink run benchmarks/my-benchmark.yaml
+evalblink compare               # after a change: the latest run against the previous one
+```
+
+evalblink needs Python 3.10 or later. `init` writes a benchmark that runs as-is: two prompts to compare and eight test cases. It asks how you reach the models: OpenRouter (one key for hundreds of models), a local server such as Ollama (no key), or your company's LLM gateway. It then prints what is left to set up. To call OpenAI or Anthropic with their own keys, write the models as `openai:…` or `anthropic:…`. `init --csv` puts the test cases in a spreadsheet file.
+
+Then make it yours. A benchmark is one YAML file:
 
 ```yaml
-# my_benchmark.yaml
 name: "Ticket triage"
-
 models:
-  - "openai/gpt-4o-mini"
+  - "openai/gpt-4o-mini"          # OpenRouter; "ollama:llama3.2" for a local model
   - "mistralai/mistral-small-2603"
-
-inference:
-  max_tokens: 1024            # reasoning models think in this budget
-
-evaluation:
-  judge_model: "google/gemini-2.5-flash-lite"   # grades the llm_judge cases
-
 prompts:
   - id: "v1"
-    template: "Label this ticket: billing, bug or account. Ticket: {{ ticket }}"
-  - id: "v2"
     template: |
-      Label this ticket with one of: billing, bug, account.
-      Answer with the label only, in lowercase.
+      Label this ticket: billing, bug, account or other. Answer with the label only.
 
       Ticket: {{ ticket }}
-
 test_cases:
   - id: "double_charge"
     variables: {ticket: "I was charged twice this month."}
     evaluation: exact_match
     expected_output: "billing"
-  - id: "freeze_and_silence"
-    variables: {ticket: "The app freezes on export and nobody answered my emails."}
-    evaluation: llm_judge
-    criteria: "The reply is the label bug: the freeze is what needs fixing. Anything else fails."
+  - id: "export_crash"
+    variables: {ticket: "The export button crashes the app."}
+    evaluation: exact_match
+    expected_output: "bug"
 ```
 
-```bash
-evalblink validate my_benchmark.yaml         # finds mistakes, no API call
-evalblink run my_benchmark.yaml --dry-run    # estimates the cost, no key needed
-evalblink run my_benchmark.yaml
-```
+`evalblink validate` checks it offline. `evalblink run --dry-run` estimates the cost without a key. Each run saves a JSON record and a Markdown report in `results/`. `evalblink compare` shows what changed between two runs, and whether each change is beyond noise.
 
-How to read the results:
+## A real result
 
-- **Score (95% CI)** is the pass rate, and the range it would plausibly take on other cases like yours.
-- **Errors** are cases that couldn't be scored: a failed API call, an unreadable judge reply. They are left out of the score, but the CI gate counts them as failures.
-- **Within noise** lists the combos that tie with the best: choose on cost or speed, or add test cases.
-- **Quality by tag** shows where the best combo breaks. A 96 % average can hide 50 % on non-English messages.
+The demo is that recorded run, unedited: a ticket triage benchmark with one prompt, 2 models and 8 test cases, run on 18 December 2026. `openai/gpt-oss-20b` passed 7 of 8 for $0.000121. The free `liquid/lfm-3-1.7b:free` passed 6 of the 7 it answered; one call failed. evalblink says it can't separate them on 8 cases, and that is the right answer: a test set this small only shows large differences.
 
-## Examples
+A larger benchmark, `benchmarks/support-triage/`, is in preparation. Its result will replace this section.
 
-Copy the closest one and change the models, prompts and test cases. Each is a complete, commented file.
+## Why evalblink
 
-| You want to | Start from |
-|---|---|
-| Compare hosted models through OpenRouter | [`openrouter.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/openrouter.yaml) |
-| Run for $0 on free models | [`free_models.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/free_models.yaml) |
-| Call OpenAI or Anthropic with your own key | [`vendors.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/vendors.yaml) |
-| Use models on your machine | [`local.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/local.yaml) |
-| Use your company's LLM gateway | [`company_gateway.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/company_gateway.yaml), [`gateway_auth.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/gateway_auth.yaml) |
-| Compare local and hosted models | [`mixed.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/mixed.yaml) |
-| Keep test cases in a spreadsheet | [`test_cases_file.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/test_cases_file.yaml) |
-| Check JSON replies, set request parameters | [`json_output.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/json_output.yaml) |
-| Grade open-ended replies with a judge | [`llm_judge.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/llm_judge.yaml) |
-| Fail a build when quality drops | [`ci_gate.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/ci_gate.yaml) |
-| Get advice on a prompt, or new variants of it | [`advanced_reco.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/advanced_reco.yaml), [`prompt_variants.yaml`](https://github.com/alexandre-darmon/evalblink/blob/main/examples/prompt_variants.yaml) |
+- **It says when a difference is real.** Every score has a 95 % Wilson interval, and a paired test on the shared test cases says which combos are within noise of the best.
+- **Quality, cost and latency together.** Each model × prompt gets its pass rate, its cost (judge calls included) and its p50 and p95 latency. `--dry-run` estimates the bill first.
+- **Any model.** OpenRouter with one key, the OpenAI and Anthropic APIs, local servers (Ollama, LM Studio, llama.cpp, vLLM) and company gateways, in one table. With local or gateway models only, nothing goes to openrouter.ai.
+- **Label metrics.** For classification tasks: precision, recall and F1 per label, a confusion matrix, and what to fix first.
+- **Offline cache.** Every reply is cached locally. A rerun is reproducible and only pays for new calls.
+- **Built for CI.** Exit codes, a quality gate, a regression check against a kept baseline, and a GitHub Action.
 
-[All examples, by setup, scoring mode and setting](https://github.com/alexandre-darmon/evalblink/blob/main/examples/README.md) · [Every key in one annotated file](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#configuration-reference)
+## When to use something else
 
-## Scoring
+Other tools do other jobs better:
 
-Each test case picks its check with `evaluation:`, and one benchmark can mix them. Only `llm_judge` makes an extra model call.
+- **[promptfoo](https://github.com/promptfoo/promptfoo)** if you work in JavaScript, or want red-teaming and security scans, or a web viewer to compare outputs side by side.
+- **[DeepEval](https://github.com/confident-ai/deepeval)** if you want LLM tests written like pytest unit tests, with many ready-made metrics for RAG and agents.
+- **[Inspect AI](https://github.com/UKGovernmentBEIS/inspect_ai)** if you evaluate agents that use tools in sandboxes, or run published research benchmarks.
+- **[openbench](https://github.com/groq/openbench)** if you want standard public benchmarks (knowledge, maths, coding) across many providers.
+- **Tracing platforms such as [Langfuse](https://github.com/langfuse/langfuse)** if you need to watch production traffic, trace multi-step calls and collect user feedback. evalblink tests before you ship; they watch after.
 
-| Mode | Passes when |
-|---|---|
-| `exact_match` | the reply is the expected label (case and surrounding spaces ignored) |
-| `contains` / `not_contains` | every / none of the expected texts appears in the reply |
-| `regex` | a Python regular expression matches the reply |
-| `json_match` | the reply's JSON has the expected values |
-| `json_schema` | the reply's JSON satisfies a JSON Schema |
-| `python` | your own function says so |
-| `llm_judge` | a judge model scores the reply high enough against your `criteria` |
-| `weighted_match` | a JSON list of labels, shares and ranks is close enough to the expected one |
+## Go further
 
-Options and edge cases: [evaluation modes](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#evaluation-modes). To know whether a model is stable, `repeats: 3` runs each case three times and reports the ones whose answer flips: [statistics](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#statistics-intervals-noise-and-repeats).
+- [Configuration](https://github.com/alexandre-darmon/evalblink/blob/main/docs/configuration.md): every key in one annotated file, environment variables, test cases from CSV or JSONL, evaluation modes, thresholds.
+- [Connections](https://github.com/alexandre-darmon/evalblink/blob/main/docs/connections.md): OpenRouter, vendor APIs, local models, company gateways.
+- [Prompt recommendations](https://github.com/alexandre-darmon/evalblink/blob/main/docs/prompt-recommendations.md): an advisor model reads the failed cases and proposes prompt edits, or variants ready to run.
+- [Recipes](https://github.com/alexandre-darmon/evalblink/blob/main/docs/recipes.md): common settings, cost estimates, comparing runs, CI.
+- [Troubleshooting](https://github.com/alexandre-darmon/evalblink/blob/main/docs/troubleshooting.md): common errors and fixes.
+- [Reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md): every key, check, mode, command and exit code.
+- [Methodology guides](https://github.com/alexandre-darmon/evalblink/blob/main/docs/guides/README.md): design a test set, write a testable prompt, read results, refine a prompt.
+- [Examples](https://github.com/alexandre-darmon/evalblink/blob/main/examples/README.md): ready-to-run configs, by setup, topic, scoring mode and setting.
+- [GitHub Action](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#cicd-integration): the quality gate and regression check in CI.
+- [Changelog](https://github.com/alexandre-darmon/evalblink/blob/main/CHANGELOG.md).
 
-## Models
+## Contributing and license
 
-The prefix says where a model runs. All of them work in one run, as candidates or as the judge.
+Bugs and ideas go through the [issue forms](https://github.com/alexandre-darmon/evalblink/issues/new/choose). [CONTRIBUTING.md](https://github.com/alexandre-darmon/evalblink/blob/main/CONTRIBUTING.md) covers setup, tests and docs. Report a vulnerability privately, as [SECURITY.md](https://github.com/alexandre-darmon/evalblink/blob/main/SECURITY.md) explains, never in a public issue.
 
-| Where | Write | You need |
-|---|---|---|
-| [OpenRouter](https://openrouter.ai) | `openai/gpt-4o-mini` | `OPENROUTER_API_KEY` |
-| [OpenAI, Anthropic](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#vendor-apis) | `openai:gpt-5.4-mini`, `anthropic:claude-haiku-5-5` | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` |
-| [Your machine](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#local-and-self-hosted-models) | `ollama:llama3.2`, or `lmstudio:`, `llamacpp:`, `vllm:` | the server running, no key |
-| [Your gateway](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#company-llm-gateways), or any OpenAI-compatible server | `custom:mistral-large` | a `providers:` entry |
-
-`openai:` and `anthropic:` need a version above 0.2.3. A gateway is declared once, and the YAML never holds a secret:
-
-```yaml
-providers:
-  custom:                              # any name
-    base_url: "${CUSTOM_URL}"          # read from the environment or .env
-    api_key_env: CUSTOM_API_KEY        # the variable's name, never the key
-    pricing:                           # optional, USD per million tokens
-      "*": {input: 1.00, output: 4.00}
-```
-
-## Commands
-
-| Command | What it does |
-|---|---|
-| `evalblink init` | Writes a benchmark for your setup (`--csv`: with its test cases in a spreadsheet) |
-| `evalblink validate FILE` | Checks a benchmark offline, with a suggestion for each typo |
-| `evalblink run FILE` | Runs it. `--dry-run` estimates the cost, `--limit 5` runs the first 5 cases, `-m` / `-p` / `-t` pick models, prompts, tags |
-| `evalblink compare` | Compares the last two runs: quality, cost and latency. `--detailed` shows each case that changed |
-| `evalblink advanced-reco FILE` | Asks a model you choose how to fix the prompt from its failed cases. `--variants 3` writes three new prompts, ready to test |
-| `evalblink history`, `report`, `models`, `cache` | Past runs, the Markdown report again, OpenRouter's models and prices, the local cache |
-
-![Output of evalblink compare: quality, cost and p50 latency changes per model and prompt between two runs; both quality gains are flagged within noise.](https://raw.githubusercontent.com/alexandre-darmon/evalblink/main/docs/assets/compare.svg)
-
-Every option: `evalblink COMMAND -h`, or the [command reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#commands).
-
-## CI/CD
-
-```yaml
-# .github/workflows/llm-eval.yml
-on: [pull_request]
-jobs:
-  eval:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: alexandre-darmon/evalblink@v0.2.3
-        with:
-          config: benchmarks/my-benchmark.yaml
-          openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
-          baseline: benchmarks/baseline.json   # optional: a run you kept, to catch regressions
-```
-
-The report goes to the job summary, and the job fails below your `quality_threshold` or on a regression. In any other CI, use the exit code of `evalblink run`. Details: [CI/CD integration](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#cicd-integration).
-
-## Documentation
-
-- **[Guides](https://github.com/alexandre-darmon/evalblink/blob/main/docs/guides/README.md):** [design your test set](https://github.com/alexandre-darmon/evalblink/blob/main/docs/guides/01_design_your_test_set.md), [write a testable prompt](https://github.com/alexandre-darmon/evalblink/blob/main/docs/guides/02_write_a_testable_prompt.md), [read your results](https://github.com/alexandre-darmon/evalblink/blob/main/docs/guides/03_read_your_results.md), [refine your prompt](https://github.com/alexandre-darmon/evalblink/blob/main/docs/guides/04_refine_your_prompt.md)
-- **[Recipes](https://github.com/alexandre-darmon/evalblink/blob/main/docs/recipes.md):** settings for common situations
-- **[Troubleshooting](https://github.com/alexandre-darmon/evalblink/blob/main/docs/troubleshooting.md):** error messages and what to do
-- **[Reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md):** every key, command, file and exit code, and the [limitations](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#limitations)
-- **[Changelog](https://github.com/alexandre-darmon/evalblink/blob/main/CHANGELOG.md)**
-
-## Roadmap
-
-Planned, not available yet:
-
-- **Test your own application:** an HTTP endpoint or a command as the "model", for a RAG pipeline or an agent
-- **`evalblink calibrate`:** check the judge's scores against human labels
-- **Pairwise judge:** compare two replies, with the order swapped to detect ties
-- **Subgroup diagnosis** in `advanced-reco`: find where failures concentrate, then advise per group
-- **Later:** a web dashboard, and multi-turn conversations
-
-## Contributing
-
-Bug reports, ideas and pull requests are welcome: [open an issue](https://github.com/alexandre-darmon/evalblink/issues/new/choose), or read [CONTRIBUTING.md](https://github.com/alexandre-darmon/evalblink/blob/main/CONTRIBUTING.md) to set up the project (the tests run offline, without a key). To report a vulnerability, see [SECURITY.md](https://github.com/alexandre-darmon/evalblink/blob/main/SECURITY.md).
-
-## License
-
-[MIT](https://github.com/alexandre-darmon/evalblink/blob/main/LICENSE)
+evalblink is released under the [MIT license](https://github.com/alexandre-darmon/evalblink/blob/main/LICENSE).
