@@ -12,13 +12,15 @@ A "combo" is one ``model × prompt`` entry of ``results``; each carries a ``scor
 It also owns the statistics: the 95 % interval on a score (:func:`score_interval`),
 whether two scores differ beyond noise (:func:`within_noise`), latency
 percentiles (:func:`latency_stats`), cases whose repeats disagree
-(:func:`flaky_cases`) and, for a labeling task, per-label precision / recall
-and the confusion matrix (:func:`label_metrics`).
+(:func:`flaky_cases`); ``summarize`` adds the best combo's per-label scores
+for a labeling task (``labels.metrics``).
 """
 
 from __future__ import annotations
 
 import math
+
+from . import labels as label_scores
 
 # Any tag whose pass-rate falls below this gets flagged (README: "below 70%").
 WARN_THRESHOLD = 70.0
@@ -203,108 +205,6 @@ def tag_breakdown(combo) -> list[dict]:
     return rows
 
 
-def _label_key(text: str) -> str:
-    """How ``exact_match`` compares a reply with its label."""
-    return text.strip().lower()
-
-
-def label_metrics(combo) -> dict | None:
-    """Per-label precision / recall / F1 and the confusion matrix of a
-    labeling task: the combo's scored ``exact_match`` cases.
-
-    The labels are the cases' expected outputs, compared as ``exact_match``
-    does (stripped, case-insensitive; the first spelling met names a label).
-    A reply that is one of them is that prediction; any other reply is *not a
-    label* — the matrix's last column, which counts against recall but against
-    no label's precision. Each repeat counts; a pipeline error counts in no
-    figure, but its label is still listed. ``None`` unless this reads as a
-    labeling task — at least two labels and, on average, two test cases per
-    label, over every ``exact_match`` case (a question-answer set whose
-    answers are all different is not one) — or when no case was scored.
-
-    Returns ``{cases, labels, matrix, confusions, other, accuracy, macro_f1}``:
-    ``labels`` is ``[{label, support, predicted, correct, precision, recall,
-    f1}]`` in alphabetical order (``precision`` is ``None`` when the label was
-    never predicted, ``recall`` and ``f1`` when none of its cases was scored;
-    rates are 0–1; ``macro_f1`` is over the labels with an ``f1``); ``matrix[i][j]`` counts the cases of
-    label *i* answered with label *j*, its last column the replies that are no
-    label; ``confusions`` lists every wrong answer ``{expected, predicted,
-    count}``, most frequent first, ``predicted`` ``None`` for not a label.
-    """
-    labeled = [
-        tc
-        for tc in combo.get("test_cases") or []
-        if tc.get("evaluation") == "exact_match"
-        and isinstance(tc.get("expected"), str)
-        and _label_key(tc["expected"])
-    ]
-    # The labels and the task's shape come from every case, so a pipeline
-    # error never hides a label or the section; the counts, from the scored.
-    names: dict[str, str] = {}
-    for tc in labeled:
-        names.setdefault(_label_key(tc["expected"]), tc["expected"].strip())
-    case_ids = {str(tc.get("id")) for tc in labeled}
-    cases = [tc for tc in labeled if tc.get("match_score") is not None]
-    if len(names) < 2 or len(case_ids) < 2 * len(names) or not cases:
-        return None
-    keys = sorted(names, key=lambda k: (names[k].casefold(), names[k]))
-    index = {k: i for i, k in enumerate(keys)}
-    other = len(keys)
-    matrix = [[0] * (len(keys) + 1) for _ in keys]
-    for tc in cases:
-        reply = tc.get("response")
-        guess = _label_key(reply) if isinstance(reply, str) else None
-        matrix[index[_label_key(tc["expected"])]][index.get(guess, other)] += 1
-
-    labels = []
-    for i, key in enumerate(keys):
-        support = sum(matrix[i])
-        predicted = sum(row[i] for row in matrix)
-        correct = matrix[i][i]
-        precision = correct / predicted if predicted else None
-        recall = correct / support if support else None
-        if correct:
-            f1 = 2 * precision * recall / (precision + recall)
-        else:  # undefined only when the label had no scored case
-            f1 = 0.0 if support else None
-        labels.append(
-            {
-                "label": names[key],
-                "support": support,
-                "predicted": predicted,
-                "correct": correct,
-                "precision": precision,
-                "recall": recall,
-                "f1": f1,
-            }
-        )
-    confusions = sorted(
-        (
-            {
-                "expected": names[keys[i]],
-                "predicted": names[keys[j]] if j < other else None,
-                "count": count,
-            }
-            for i, row in enumerate(matrix)
-            for j, count in enumerate(row)
-            if count and i != j
-        ),
-        key=lambda c: -c["count"],
-    )
-    total = sum(map(sum, matrix))
-    scored_f1 = [row["f1"] for row in labels if row["f1"] is not None]
-    return {
-        "cases": total,
-        "labels": labels,
-        "matrix": matrix,
-        "confusions": confusions,
-        "other": sum(row[other] for row in matrix),
-        "accuracy": sum(row["correct"] for row in labels) / total,
-        # Over the labels with a scored case.
-        "macro_f1": sum(scored_f1) / len(scored_f1),
-    }
-
-
 def combo_score(combo) -> float | None:
     """The combo's score (%), or ``None`` when none of its cases was scored.
 
@@ -457,7 +357,7 @@ def summarize(results, quality_threshold, gate=None) -> dict | None:
         "flaky": sum(len(flaky_cases(c)) for c in results),
         "tag_breakdown": breakdown,
         # Precision / recall per label of the best combo, for a labeling task.
-        "labels": label_metrics(top) if top else None,
+        "labels": label_scores.metrics(top) if top else [],
         "warnings": [r["tag"] for r in breakdown if r["warn"]],
         # Run total (every combo), matching the end-of-run pipeline-error warning.
         "errors": errors,

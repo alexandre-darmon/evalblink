@@ -42,7 +42,7 @@ New to prompt evaluation? Four short [methodology guides](https://github.com/ale
 | Cost | Per call, judge calls included; a dry-run estimate and a budget |
 | Latency | p50 / p95 per combo, and its change in `compare` |
 | Per-category breakdown | Tags, with automatic warnings |
-| Labeling tasks | Precision, recall and F1 per label, a confusion matrix, and their change in `compare --detailed` |
+| Labeling tasks | Precision, recall and F1 per label (one or several labels per case, in text or JSON), what to fix first, a confusion matrix, and their change in `compare --detailed` |
 | Run comparison | `compare`, per-case transitions with `--detailed`, a CI regression gate |
 | Prompt advice | `advanced-reco`: a model of your choice reads the failed cases and proposes general prompt edits and a revised template; `--variants N` writes N rewrites of a prompt (one much more concise) into a new benchmark, ready to run on the same test cases |
 | CI | Exit codes, a quality gate, a GitHub Action |
@@ -91,7 +91,7 @@ Running 300 cases (3 models × 2 prompts × 50 test cases), 5 at a time
 └─────────────┴───────┴─────────┴────────┴────┘
            LABELS — best combo (anthropic/claude-sonnet-4.6 / v2)
 ┏━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━┳━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ Label     ┃ Cases ┃ Precision ┃ Recall ┃   F1 ┃ Most often confused with ┃
+┃ Label     ┃ Cases ┃ Precision ┃ Recall ┃   F1 ┃ Most often given instead ┃
 ┡━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━╇━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━┩
 │ account   │    14 │       93% │    93% │  93% │ billing (1)              │
 │ billing   │    12 │       92% │   100% │  96% │ —                        │
@@ -123,7 +123,7 @@ A sample 50-case run (3 models × 2 prompts, `quality_threshold: 85`) in which t
 - **Score (95% CI)** is the pass rate over the cases that could be scored, and the range it would plausibly take on other cases like yours. A failed API call or judge reply is a *pipeline error*: counted under **Errors**, never as a wrong answer.
 - **Within noise** lists the combos that can't be told apart from the best one. Here, with 50 cases, five combos tie: pick on cost (**Best value**) or speed (**Fastest**), or add cases.
 - **Quality by tag** shows where the best combo breaks: a 96 % average can hide 50 % on non-English messages.
-- **Labels** appears for a labeling task (`exact_match` cases sharing a few expected labels): per label, how often the model is right when it gives that label (**Precision**), how many of its cases it labels right (**Recall**), their balance (**F1**), and the wrong answer it most often gave instead. Here one `account` message was labeled `billing`. The Markdown report adds the full confusion matrix for every combo.
+- **Labels** appears when the expected outputs are labels (`exact_match`, or a text field of `json_match` / `weighted_match` rows, one or several per case): per label, how often the model is right when it gives it (**Precision**), how many of its cases it gets (**Recall**), both together (**F1**), and what it most often gave instead. When something stands out, a **TO FIX FIRST** list says what to change in the prompt: a format problem, the label pair most often confused, a label missed or overused, too many labels per reply. Here nothing does: one `account` message was labeled `billing`, once. The Markdown report adds every combo's confusions.
 - The last line is the CI gate. Progress goes to stderr and results to stdout, so `evalblink run bench.yaml > results.txt` keeps only the results.
 
 ---

@@ -370,7 +370,7 @@ def run_output(fonts):
             ("Precision", 9, True),
             ("Recall", 6, True),
             ("F1", 4, True),
-            ("Confused with", 13, False),
+            ("Given instead", 13, False),
         ),
         (
             ("account", "14", "93%", "93%", "93%", "billing (1)"),

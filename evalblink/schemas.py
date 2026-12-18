@@ -31,8 +31,8 @@ ERROR_LABELS = {
 # `latency_p50_s` / `latency_p95_s` / `latency_mean_s`, `repeats`, `flaky`.
 # v3 (additive): top-level `prompts`, `variables` and `test_cases` — the
 # templates and test-case inputs that ran, read by `advanced-reco`.
-# v4 (additive): per-combo `labels` — per-label precision / recall / F1 and the
-# confusion matrix of the combo's `exact_match` cases (`analysis.label_metrics`).
+# v4 (additive): per-combo `labels` — per label field, precision / recall / F1,
+# confusions and findings (`labels.metrics`); per-case `parts` of weighted_match.
 SCHEMA_VERSION = 4
 
 # Applied when a config omits ``inference:`` or one of its keys. Shared by the
@@ -158,37 +158,55 @@ class TestCaseResult(TypedDict, total=False):
     judge_cost: float
     total_cost: float
     latency_s: float | None  # candidate call; None for an API error
+    parts: dict[str, float] | None  # weighted_match: use_case / percent / order
     sample: int  # repeat index, only with `repeats` > 1
 
 
 class LabelRow(TypedDict):
     label: str
     support: int  # cases expecting this label
-    predicted: int  # replies giving it
+    predicted: int  # cases whose reply gives it
     correct: int
-    precision: float | None  # 0-1; None when never predicted
+    precision: float | None  # 0-1; None when never given
     recall: float | None  # 0-1; None when none of its cases was scored
     f1: float | None  # 0-1; None when none of its cases was scored
 
 
 class Confusion(TypedDict):
     expected: str
-    predicted: str | None  # None: the reply was no label
+    # single: the label given (None: not a label); multi: a label given in
+    # the same case (None: nothing given in its place)
+    predicted: str | None
     count: int
 
 
-class LabelMetrics(TypedDict):
-    """A labeling task's scores (``analysis.label_metrics``)."""
+class LabelField(TypedDict, total=False):
+    """One label field of a combo (``labels.metrics``)."""
 
-    cases: int
+    field: str | None  # None: the exact_match label itself
+    mode: str  # exact_match / json_match / weighted_match
+    kind: str  # single (one label per case) / multi (several)
+    cases: int  # scored
     labels: list[LabelRow]  # alphabetical
-    # matrix[i][j]: cases of labels[i] answered with labels[j]; last column:
-    # replies that were no label.
-    matrix: list[list[int]]
     confusions: list[Confusion]  # most frequent first
-    other: int  # replies that were no label
-    accuracy: float  # 0-1
     macro_f1: float  # 0-1, over the labels with an f1
+    unreadable: int  # replies with no readable JSON
+    missing: int  # readable replies without the field
+    invented: list[dict]  # [{value, count}]: labels no case expects
+    findings: list[str]  # what to fix first, most important first
+    # single
+    matrix: list[list[int]]  # rows: expected; columns: labels, then not a label
+    other: int  # replies that were not a label
+    several: int  # replies giving several labels
+    accuracy: float  # 0-1
+    example: str | None  # a reply that was not a label
+    # multi
+    micro_f1: float
+    exact_sets: float  # share of cases whose label set is exactly right
+    avg_expected: float  # labels per case
+    avg_given: float
+    extras: list[dict]  # [{label, count}]: given on top of every right label
+    duplicates: int  # replies repeating a label
 
 
 class RunResult(TypedDict, total=False):
@@ -206,7 +224,7 @@ class RunResult(TypedDict, total=False):
     latency_mean_s: float | None
     repeats: int
     flaky: list[str]  # test-case ids whose repeats disagree
-    labels: LabelMetrics | None  # v4; None unless a labeling task
+    labels: list[LabelField]  # v4; [] unless a labeling task
     test_cases: list[TestCaseResult]
 
 

@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 from jinja2.sandbox import SandboxedEnvironment
 
-from . import analysis, providers
+from . import analysis, labels, providers
 from .evaluator import (
     TEXT_CHECKS,
     ScorerError,
@@ -31,9 +31,10 @@ from .evaluator import (
     load_scorer,
     python_score,
     weighted_match,
+    weighted_parts,
 )
 from .openrouter import CANCELLED, close_clients, make_client, openrouter_request
-from .reporter import fmt_usd
+from .reporter import fmt_parts, fmt_usd
 from .schemas import DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE, ERROR_LABELS
 
 # Templates come from user-supplied YAML: parse (validator) and render them in a
@@ -220,6 +221,7 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
     match_score = None
     status = "scored"
     reasoning = None
+    parts = None
     judge_prompt_tokens = 0
     judge_completion_tokens = 0
     judge_cost = 0.0
@@ -255,12 +257,16 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
             response["response"],
             test_case["expected_output"],
         )
+        parts = weighted_parts(
+            eval_config, response["response"], test_case["expected_output"]
+        )
         threshold = eval_config.get("quality_threshold", 0.7)
         match_result = match_score >= threshold
         detail.append(
             f"Match score: {match_score:.4f} (threshold: {threshold:.4f})"
             f" match result: {match_result}"
         )
+        detail.append(f"Parts: {fmt_parts(parts)}")
     elif evaluation == "llm_judge":
         judge_result = evaluate_llm_judge(
             client,
@@ -343,6 +349,9 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
     }
     if error is not None:
         result["test_case"]["error"] = error
+    if evaluation == "weighted_match" and status not in ERROR_LABELS:
+        # The three weighed parts (`None`: the reply had no readable rows).
+        result["test_case"]["parts"] = parts
     return _sampled(sample, result)
 
 
@@ -522,8 +531,8 @@ def run(config, verbose=False, use_cache=True):
                     **analysis.latency_stats(test_case_results),
                     "repeats": repeats,
                     "flaky": analysis.flaky_cases(combo),
-                    # Per-label precision / recall and confusions (exact_match labels).
-                    "labels": analysis.label_metrics(combo),
+                    # Per-label precision / recall / F1 of a labeling task.
+                    "labels": labels.metrics(combo),
                     "test_cases": test_case_results,
                 }
             )

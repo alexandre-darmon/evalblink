@@ -63,18 +63,21 @@ A 96 % average can hide 50 % on the cases that matter. The **Quality by tag** ta
 
 ### Labels: which ones the model mixes up
 
-For a labeling task (`exact_match` cases sharing a few labels), a **Labels** table gives each label's precision, recall and F1, and the wrong answer it most often got:
+When the expected outputs are labels (`exact_match`, or a text field of `json_match` / `weighted_match` rows), a **Labels** table gives each label's precision, recall and F1, and what the model most often gave instead. Under it, **TO FIX FIRST** says what to change, in the order to change it:
 
 ```
-│ account   │    14 │       93% │    93% │  93% │ billing (1)              │
-│ billing   │    12 │       92% │   100% │  96% │ —                        │
-│ other     │     8 │      100% │    88% │  93% │ account (1)              │
+TO FIX FIRST
+1. 1 of 10 replies had no readable `use_case` (not JSON, or the field is missing): fix the output format first; `run -v` shows the replies.
+2. Most frequent confusion: "refund" missed while "account" was given (3 cases). Make the boundary between these two labels explicit in the prompt, with an example of each.
+3. "billing" is given 5 times and right 2 (precision 40%): say when not to use it.
 ```
 
-- **Low recall** (the model misses the label) and **low precision** on another label (the model overuses it) usually point at the same pair: two definitions that overlap. Sharpen the boundary between them in the prompt, with one example on each side.
-- **Replies that are no label** (`Label: billing`, a sentence) are a format problem, not a judgement one: fix the output instructions first.
-- **Macro F1** weighs a rare label as much as a common one. A pass rate of 90 % with a macro F1 of 70 % means a small label is failing.
-- The Markdown report has each combo's full confusion matrix, and `compare --detailed` the labels that moved between two runs. As with tags, read the **Cases** column before the percentage.
+- **Fix the format first.** Replies that are no label (a sentence, `Label: billing`, unreadable JSON) hide every other problem.
+- **One confusion, one change.** Low recall on one label and low precision on another usually point at the same pair: two definitions that overlap. Sharpen that boundary, rerun, and `compare --detailed` shows whether those two labels moved.
+- **Several labels per case** (several rows for one conversation): the summary line compares the labels per case, expected and given. A model that gives more is over-labeling: ask only for the labels that clearly apply.
+- **Macro F1** weighs a rare label as much as a common one: a pass rate of 90 % with a macro F1 of 70 % means a small label is failing.
+- **With `weighted_match`**, each case's score shows its three parts in the Markdown report (`use_case 0.80 · percent 0.50 · order 0.50`): a low score is the labels, the percentages or the order.
+- As with tags, read the **Cases** column before the percentage. The reference has [every rule](../reference.md#labeling-tasks-precision-recall-and-confusions).
 
 ## 4. Read the failed cases themselves
 
