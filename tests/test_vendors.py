@@ -207,6 +207,65 @@ def test_json_mode_is_kept_when_the_error_is_elsewhere(client_factory):
     assert len(client.calls) == 1 and openrouter._refused_by == {}
 
 
+def _anthropic_error(message):
+    error = {"type": "invalid_request_error", "message": message}
+    return httpx.Response(400, json={"type": "error", "error": error})
+
+
+def test_a_refused_top_p_is_dropped_and_said_once(client_factory, capsys):
+    refusal = _anthropic_error("`top_p` is deprecated for this model.")
+    client = client_factory([refusal, _reply(), _reply()])
+    for prompt in ("p", "q"):
+        openrouter_request(
+            client, prompt, "anthropic:m", use_cache=False, params={"top_p": 0.9}
+        )
+    assert ["top_p" in c["json"] for c in client.calls] == [True, False, False]
+    assert client.calls[1]["json"]["temperature"] == 0
+    err = capsys.readouterr().err
+    assert err.count("anthropic:m doesn't accept top_p 0.9") == 1
+    # Another value is still sent.
+    other = client_factory([_reply()])
+    openrouter_request(
+        other, "p", "anthropic:m", use_cache=False, params={"top_p": 0.5}
+    )
+    assert other.calls[0]["json"]["top_p"] == 0.5
+
+
+def test_temperature_and_top_p_together_keep_the_temperature(client_factory):
+    refusal = _anthropic_error(
+        "`temperature` and `top_p` cannot both be specified for this model."
+        " Please use only one."
+    )
+    client = client_factory([refusal, _reply()])
+    openrouter_request(client, "p", "anthropic:m", use_cache=False, params={"top_p": 1})
+    retry = client.calls[1]["json"]
+    assert "top_p" not in retry and retry["temperature"] == 0
+
+
+def test_the_whole_anthropic_chain_of_refusals(client_factory, capsys):
+    # What a recent Claude model answers, one refusal at a time, to the
+    # live test's request: each is dropped and the call goes through.
+    client = client_factory(
+        [
+            httpx.Response(400, json=ANTHROPIC_JSON_REFUSAL),
+            _anthropic_error("`top_p` is deprecated for this model."),
+            _anthropic_error("`temperature` is deprecated for this model."),
+            _reply("{}"),
+        ]
+    )
+    params = {"seed": 7, "top_p": 1, **JSON_MODE}
+    result = openrouter_request(
+        client, "p", "anthropic:m", use_cache=False, params=params
+    )
+    assert result["response"] == "{}"
+    last = client.calls[-1]["json"]
+    assert not {"top_p", "temperature", "response_format"} & set(last)
+    assert last["seed"] == 7
+    err = capsys.readouterr().err
+    for said in ("response_format json_object", "top_p 1", "temperature 0"):
+        assert f"anthropic:m doesn't accept {said}" in err
+
+
 def test_the_param_field_is_enough(client_factory):
     client = client_factory([_refusal("Unsupported value", "temperature"), _reply()])
     openrouter_request(client, "p", "openai:m", use_cache=False)
