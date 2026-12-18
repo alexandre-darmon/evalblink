@@ -278,11 +278,14 @@ def check_run(combo, vendor, output):
     assert combo["latency_p50_s"] > 0
     # The vendors' prices come from OpenRouter's catalog; OpenRouter bills;
     # a local server costs nothing. A vendor model the catalog doesn't price
-    # (the dry-run test names it), or a catalog that couldn't be fetched,
-    # counts $0 in a run, with a warning.
-    if vendor == LOCAL or "No price for" in output:
+    # (the dry-run test names it), or a catalog that couldn't be fetched, has
+    # an unknown cost in a run, with a warning.
+    if vendor == LOCAL:
         assert combo["total_cost"] == 0, combo
+    elif "No price for" in output:
+        assert combo.get("cost_unknown"), combo
     else:
+        assert not combo.get("cost_unknown"), combo
         assert combo["total_cost"] > 0, combo
 
 

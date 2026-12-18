@@ -261,19 +261,22 @@ def _live_module():
     return module
 
 
-def _live_combo(passes, cost):
+def _live_combo(passes, cost, unknown=False):
     cases = [
         {"id": f"c{i}", "match_score": float(ok), "latency_s": 0.5}
         for i, ok in enumerate(passes)
     ]
     success = sum(passes)
-    return {
+    combo = {
         "test_cases": cases,
         "success": success,
         "score": success / len(cases) * 100,
         "latency_p50_s": 0.5,
         "total_cost": cost,
     }
+    if unknown:
+        combo["cost_unknown"] = True
+    return combo
 
 
 def test_the_live_run_check_holds_its_own_bars():
@@ -282,10 +285,15 @@ def test_the_live_run_check_holds_its_own_bars():
     # 1 of 3 passing (a score of 33.3 %) is not enough.
     with pytest.raises(AssertionError):
         check(_live_combo([True, False, False], 0.001), "openai", "")
-    # Priced: the cost must be positive; unpriced (warned), $0.
+    # Priced: the cost must be positive; unpriced (warned), unknown.
     with pytest.raises(AssertionError):
         check(_live_combo([True, True, True], 0.0), "openai", "")
-    check(_live_combo([True, True, True], 0.0), "openai", "⚠  No price for openai:x")
+    with pytest.raises(AssertionError):
+        check(_live_combo([True, True, True], 0.0, unknown=True), "openai", "")
+    warned = "⚠  No price for openai:x"
+    check(_live_combo([True, True, True], 0.0, unknown=True), "openai", warned)
+    with pytest.raises(AssertionError):
+        check(_live_combo([True, True, True], 0.0), "openai", warned)
     check(_live_combo([True, True, True], 0.0), "ollama", "")
 
 
