@@ -164,9 +164,11 @@ class TestCaseResult(TypedDict, total=False):
 
 class LabelRow(TypedDict):
     label: str
-    support: int  # cases expecting this label
-    predicted: int  # cases whose reply gives it
+    support: int  # scored replies expecting this label (each repeat counts)
+    predicted: int  # scored replies giving it
     correct: int
+    cases: int  # distinct test cases expecting it
+    cases_given: int  # distinct test cases whose reply gave it
     precision: float | None  # 0-1; None when never given
     recall: float | None  # 0-1; None when none of its cases was scored
     f1: float | None  # 0-1; None when none of its cases was scored
@@ -175,9 +177,12 @@ class LabelRow(TypedDict):
 class Confusion(TypedDict):
     expected: str
     # single: the label given (None: not a label); multi: a label given in
-    # the same case (None: nothing given in its place)
+    # the same case (None: a made-up label, not_a_label, or nothing given in
+    # its place)
     predicted: str | None
-    count: int
+    count: int  # scored replies
+    cases: int  # distinct test cases
+    not_a_label: bool
 
 
 class LabelField(TypedDict, total=False):
@@ -186,7 +191,8 @@ class LabelField(TypedDict, total=False):
     field: str | None  # None: the exact_match label itself
     mode: str  # exact_match / json_match / weighted_match
     kind: str  # single (one label per case) / multi (several)
-    cases: int  # scored
+    cases: int  # scored test cases
+    replies: int  # scored replies (more than cases with repeats)
     labels: list[LabelRow]  # alphabetical
     confusions: list[Confusion]  # most frequent first
     macro_f1: float  # 0-1, over the labels with an f1

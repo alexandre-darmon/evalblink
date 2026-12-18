@@ -23,6 +23,12 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
   The roadmap moved out of the README to a pinned GitHub issue. The docs tests now also check that every link between the docs resolves, heading anchors included.
 - **Repository layout.** The product requirements moved to `docs/internal/PRD.md`, the agent guide is now `AGENTS.md` (a one-line `CLAUDE.md` imports it), and `.claude/settings.json` is no longer tracked.
 
+### Fixed
+- **Label metrics with `repeats` count test cases where it matters.** Each reply still counts once in precision, recall, F1, the matrix and **Given**, but the **Cases** column, the summary line (`over 6 case(s) (18 replies)`), the *lead, not a measure* note and the most frequent confusion now count distinct test cases: one wrong test case repeated 3 times is no longer named as a confusion "in 3 cases". Each label and confusion in the JSON gains `cases` (and `cases_given`), each field `replies`.
+- **Made-up labels in a field with several labels per case** now count as wrong labels in the micro F1 (it read 100 % when every reply added an invented label to the right ones), and a missed label with only a made-up one in its place reads `not a label`, not `nothing` (`not_a_label` in the JSON's confusions).
+- **The terminal points to the Markdown report only for what it holds**: the confusion matrix up to 12 labels, else the list of confusions when there are any, else nothing.
+- **`compare --detailed` lists a label as changed only when a figure it shows moves** by a whole point; its F1 Δ is the difference of the two figures shown, so a row never reads `100% → 100%` with Δ `0`.
+
 ## [0.3.0] — 2026-12-18
 
 A minor release: calling the vendors' own APIs (`openai:`, `anthropic:`, `google:`, `mistral:`) is new, and the GitHub Action now installs its own release.

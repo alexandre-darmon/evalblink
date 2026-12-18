@@ -60,6 +60,16 @@ def _row(entry, label):
     return next(r for r in entry["labels"] if r["label"] == label)
 
 
+def _conf(expected, predicted, count, cases=1, not_a_label=False):
+    return {
+        "expected": expected,
+        "predicted": predicted,
+        "count": count,
+        "cases": cases,
+        "not_a_label": not_a_label,
+    }
+
+
 # ── one label per case (exact_match) ──────────────────────────────────────────
 
 
@@ -80,9 +90,9 @@ def test_metrics_per_label():
     assert m["accuracy"] == pytest.approx(4 / 7)
     assert m["macro_f1"] == pytest.approx((2 / 3 + 0 + 0.8) / 3)
     assert m["confusions"] == [
-        {"expected": "billing", "predicted": "Refund", "count": 1},
-        {"expected": "other", "predicted": "billing", "count": 1},
-        {"expected": "other", "predicted": None, "count": 1},
+        _conf("billing", "Refund", 1),
+        _conf("other", "billing", 1),
+        _conf("other", None, 1, not_a_label=True),
     ]
     assert m["example"] == "I think it is other"
 
@@ -110,7 +120,7 @@ def test_a_format_problem_hides_the_judgement_findings():
 def test_most_frequent_confusion_is_named_with_its_fix():
     pairs = [("a", "a"), ("a", "b"), ("b", "a"), ("b", "a"), ("b", "b"), ("a", "a")]
     m = _one(_combo(pairs))
-    assert m["confusions"][0] == {"expected": "b", "predicted": "a", "count": 2}
+    assert m["confusions"][0] == _conf("b", "a", 2, cases=2)
     assert m["findings"][0] == (
         'Most frequent confusion: "b" labeled "a" (2 cases). Make the boundary'
         " between these two labels explicit in the prompt, with an example of each."
@@ -141,13 +151,68 @@ def test_only_scored_label_cases_count():
     assert _one(combo)["cases"] == 7
 
 
-def test_each_repeat_counts():
+def test_each_repeat_counts_once_in_the_rates_but_cases_are_test_cases():
     cases = []
     for i, label in enumerate(["a", "a", "b", "b"]):
         for s in range(3):
             cases.append({**_case(f"c{i}", label, label), "sample": s})
     m = _one({"test_cases": cases})
-    assert (m["cases"], _row(m, "a")["support"]) == (12, 6)
+    assert (m["cases"], m["replies"]) == (4, 12)
+    a = _row(m, "a")
+    assert (a["support"], a["cases"], a["cases_given"]) == (6, 2, 2)
+
+
+def _repeated(pairs, repeats):
+    return {
+        "test_cases": [
+            {**_case(f"c{i}", e, r), "sample": s}
+            for i, (e, r) in enumerate(pairs)
+            for s in range(repeats)
+        ]
+    }
+
+
+def test_repeats_never_turn_one_wrong_test_case_into_a_pattern():
+    # One test case (b: billing → shipping) wrong, repeated 3 times: still
+    # one test case, so no "most frequent confusion" and the caveat stays.
+    pairs = [
+        ("billing", "billing"),
+        ("billing", "shipping"),
+        ("shipping", "shipping"),
+        ("shipping", "shipping"),
+        ("tech", "tech"),
+        ("tech", "tech"),
+    ]
+    once, thrice = _one(_combo(pairs)), _one(_repeated(pairs, 3))
+    assert (thrice["cases"], thrice["replies"]) == (6, 18)
+    assert thrice["confusions"][0] == _conf("billing", "shipping", 3)
+    assert [r["cases"] for r in thrice["labels"]] == [2, 2, 2]
+    assert not any("Most frequent confusion" in f for f in thrice["findings"])
+    assert once["findings"][0] == (
+        '"billing" is found in 1 of 2 cases (recall 50%): describe it more'
+        " precisely, or add an example of it (on 2 case(s): a lead, not a measure)."
+    )
+    assert thrice["findings"][0] == (
+        '"billing" is found in 3 of 6 replies over 2 test case(s) (recall 50%):'
+        " describe it more precisely, or add an example of it (on 2 case(s): a"
+        " lead, not a measure)."
+    )
+    assert any(f.endswith("a lead, not a measure).") for f in thrice["findings"][1:])
+    # The Cases column counts test cases; the line says how many replies.
+    md = "\n".join(reporter._label_markdown(thrice))
+    assert "over 6 case(s) (18 replies), 3 labels" in md
+    assert "| Label | Cases | Given (replies) |" in md
+    assert "| billing | 2 | 3 |" in md
+    # Two test cases with the same confusion: a pattern again.
+    pairs[2] = ("shipping", "billing")
+    pairs[3] = ("billing", "shipping")
+    assert any(
+        f.startswith(
+            'Most frequent confusion: "billing" labeled "shipping" (6 replies over'
+            " 2 test case(s))."
+        )
+        for f in _one(_repeated(pairs, 3))["findings"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -218,9 +283,7 @@ def test_each_json_text_field_is_its_own_task():
     ]
     label, urgency = entries
     assert label["accuracy"] == 1.0  # json_match compares case- and space-insensitively
-    assert urgency["confusions"] == [
-        {"expected": "high", "predicted": "low", "count": 1}
-    ]
+    assert urgency["confusions"] == [_conf("high", "low", 1)]
 
 
 def test_a_field_whose_values_all_differ_is_no_label():
@@ -291,11 +354,11 @@ def test_several_labels_per_case():
     assert billing["recall"] == pytest.approx(2 / 3)
     assert billing["precision"] == 0.5
     assert m["confusions"] == [
-        {"expected": "account", "predicted": None, "count": 1},
-        {"expected": "billing", "predicted": None, "count": 1},
-        {"expected": "refund", "predicted": "account", "count": 1},
-        {"expected": "refund", "predicted": "billing", "count": 1},
-        {"expected": "refund", "predicted": None, "count": 1},
+        _conf("account", None, 1),
+        _conf("billing", None, 1),
+        _conf("refund", "account", 1),
+        _conf("refund", "billing", 1),
+        _conf("refund", None, 1),
     ]
     assert m["extras"] == [{"label": "billing", "count": 1}]
     assert m["exact_sets"] == pytest.approx(1 / 6)
@@ -620,3 +683,100 @@ def test_detailed_compare_without_label_changes(capsys):
     )
     reporter.render_detailed(result)
     assert "m / p: no label changes (macro F1 73% → 73%)" in capsys.readouterr().out
+
+
+# ── review fixes ──────────────────────────────────────────────────────────────
+
+
+def test_made_up_labels_count_against_micro_f1_and_as_not_a_label():
+    # Each reply gives the right labels plus a made-up one: the scorer's own
+    # use_case F1 is below 1, and so is micro F1.
+    pairs = [
+        (("refund", "delay"), _reply("refund", "delay", f"made_up_{i}"))
+        for i in range(3)
+    ] + [(("billing",), _reply("billing", f"made_up_{i}")) for i in range(3, 6)]
+    m = _one(_multi(pairs))
+    hits, made_up = 9, 6
+    p, r = hits / (hits + made_up), 1.0
+    assert m["micro_f1"] == pytest.approx(2 * p * r / (p + r))
+    assert m["macro_f1"] == 1.0  # per label: no known label is wrong
+    # A missed label with a made-up one given in its place: "not a label".
+    swapped = [
+        (("refund", "delay"), _reply("refund", "invented")),
+        (("refund", "delay"), _reply("refund", "delay")),
+        (("billing",), _reply("billing")),
+        (("billing",), _reply("billing")),
+        (("delay",), _reply("delay")),
+        (("delay",), _reply("delay")),
+    ]
+    m = _one(_multi(swapped))
+    assert m["confusions"] == [_conf("delay", None, 1, not_a_label=True)]
+    assert reporter._instead(m, "delay") == "not a label (1)"
+    md = "\n".join(reporter._label_markdown(m))
+    assert "- delay → not a label: 1" in md
+    # Nothing in its place is still "nothing".
+    dropped = [*swapped[1:], (("refund", "delay"), _reply("refund"))]
+    m = _one(_multi(dropped))
+    assert m["confusions"] == [_conf("delay", None, 1)]
+    assert reporter._instead(m, "delay") == "nothing (1)"
+
+
+def _printed_labels(entry):
+    console = reporter.make_console()
+    with console.capture() as capture:
+        reporter._print_labels(entry, {"model": "m", "prompt_id": "p"}, console)
+    return capture.get()
+
+
+def test_the_markdown_pointer_leads_to_something():
+    names = [f"l{i:02d}" for i in range(reporter._MATRIX_MAX_LABELS + 1)]
+    right = [(n, n) for n in names] * 2
+    out = _printed_labels(_one(_combo(right)))
+    md = "\n".join(reporter._label_markdown(_one(_combo(right))))
+    assert "onfusion" not in md and "the Markdown report" not in out
+    # Past the matrix's size, with confusions: they are listed.
+    out = _printed_labels(_one(_combo([*right, ("l00", "l01")])))
+    assert "Every confusion: the Markdown report." in " ".join(out.split())
+    # Up to it: the matrix.
+    out = _printed_labels(_one(_combo([("a", "a"), ("a", "a"), ("b", "b")] * 2)))
+    assert "Confusion matrix: the Markdown report." in " ".join(out.split())
+    # A multi field with neither confusion nor extra: nothing to point at.
+    clean = [
+        (("a", "b"), _reply("a", "b")),
+        (("a",), _reply("a")),
+        (("b",), _reply("b")),
+        (("b",), _reply("b")),
+    ]
+    assert "the Markdown report" not in _printed_labels(_one(_multi(clean)))
+
+
+def test_a_change_within_a_point_is_no_label_change(capsys):
+    # 2000 cases: 1 then 2 replies of "a" labeled "b" move its rates by a
+    # tenth of a point, every one shown 100% → 100% with a Δ of 0: no change.
+    def run(wrong):
+        pairs = [("a", "a")] * (1000 - wrong) + [("a", "b")] * wrong
+        return _scored(_combo(pairs + [("b", "b")] * 1000))
+
+    (field,) = labels.diff(run(1), run(2))
+    assert not any(r["changed"] for r in field["rows"])
+    result = compare.detailed_diff(_record("1", run(1)), _record("2", run(2)))
+    reporter.render_detailed(result)
+    assert "m / p: no label changes" in capsys.readouterr().out
+    # A change that moves a shown figure shows a Δ that matches it.
+    (field,) = labels.diff(run(1), run(20))
+    a = next(r for r in field["rows"] if r["label"] == "a")
+    assert a["changed"]
+    delta = reporter._rate_points_delta(a["f1_a"], a["f1_b"])
+    assert delta == labels.points(a["f1_b"]) - labels.points(a["f1_a"]) == -1
+    assert reporter._fmt_rate_delta(delta) == "-1 ↓"
+    # A label on one side only: Δ "—".
+    assert reporter._fmt_rate_delta(reporter._rate_points_delta(None, 1.0)) == "—"
+    b = _combo([("a", "a"), ("a", "a"), ("b", "b"), ("b", "b"), ("c", "c"), ("c", "c")])
+    result = compare.detailed_diff(
+        _record("1", _scored(_combo([("a", "a"), ("a", "a"), ("b", "b"), ("b", "b")]))),
+        _record("2", _scored(b)),
+    )
+    reporter.render_detailed(result)
+    out = capsys.readouterr().out
+    row = next(line for line in out.splitlines() if line.startswith("│ c "))
+    assert "—" in row

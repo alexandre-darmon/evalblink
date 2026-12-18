@@ -15,7 +15,11 @@ a field whose values are numbers, or all different, never does. It is
 and **multi** as soon as one case expects several (several rows for one id):
 each label is then hit, missed or given extra, and a confusion is a label
 missed while another was given in the same case. Labels are compared as the
-mode's scorer compares them. Only scored cases count in the figures.
+mode's scorer compares them. Only scored cases count in the figures. With
+``repeats``, each scored reply counts once in the rates, the matrix and the
+counts of replies, while ``cases`` (per field, per label and per confusion)
+counts distinct test cases: the "lead, not a measure" note and the bar for
+the most frequent confusion use them, as repeats are not new test cases.
 
 :func:`findings` turns the figures into the few things to fix first, each
 with the change to try; :func:`diff` sets two runs of a combo side by side.
@@ -34,10 +38,14 @@ LOW = 0.70
 FEW_CASES = 5
 # At most this many findings per field: the first things to fix.
 MAX_FINDINGS = 4
-# A label pair confused fewer times than this is not "the most frequent".
+# A label pair confused in fewer test cases than this is not "the most
+# frequent".
 MIN_CONFUSIONS = 2
 # Replies quoted as examples are cut at this length.
 _EXAMPLE = 40
+# In a multi field's confusions: a made-up label given in place of a missed
+# one (``not_a_label``), apart from nothing given (``None``).
+_MADE_UP = "\0made up"
 
 # How each mode's scorer compares two labels.
 _KEYS = {
@@ -142,15 +150,25 @@ def _field_metrics(mode, field, cases) -> dict | None:
 
     tp, fn, fp = Counter(), Counter(), Counter()
     support, predicted = Counter(), Counter()
-    confusions: Counter = Counter()  # (expected key, given key or None)
+    # Distinct test cases per label expected / given and per confusion.
+    support_ids: dict = {}
+    given_ids: dict = {}
+    confusion_ids: dict = {}
+    # (expected key, given key, _MADE_UP or None)
+    confusions: Counter = Counter()
     extras: Counter = Counter()  # given on top of every right label
     invented: Counter = Counter()
     reasons: Counter = Counter()  # unreadable / missing / several / duplicate
     example = None  # a reply that gave no label, quoted in a finding
     matrix = [[0] * (len(order) + 1) for _ in order]
-    exact = sum_expected = sum_given = 0
+    exact = sum_expected = sum_given = made_up_given = 0
+
+    def confused(want, got, cid):
+        confusions[(want, got)] += 1
+        confusion_ids.setdefault((want, got), set()).add(cid)
 
     for tc, values in scored:
+        cid = str(tc.get("id"))
         expected = {key(v) for v in values}
         given_values, why = _given(tc, field)
         if why:
@@ -162,18 +180,21 @@ def _field_metrics(mode, field, cases) -> dict | None:
             invented[_clip(v)] += 1
         for k in expected:
             support[k] += 1
+            support_ids.setdefault(k, set()).add(cid)
         for k in known:
             predicted[k] += 1
+            given_ids.setdefault(k, set()).add(cid)
         if multi:
             if len(given_keys) > len(set(given_keys)):
                 reasons["duplicate"] += 1
             missed, extra = expected - known, known - expected
             for k in expected & known:
                 tp[k] += 1
+            instead = sorted(extra) + ([_MADE_UP] if made_up else [])
             for k in missed:
                 fn[k] += 1
-                for x in sorted(extra) or [None]:
-                    confusions[(k, x)] += 1
+                for x in instead or [None]:
+                    confused(k, x, cid)
             for k in extra:
                 fp[k] += 1
                 if not missed:
@@ -181,6 +202,7 @@ def _field_metrics(mode, field, cases) -> dict | None:
             exact += expected == known and not made_up
             sum_expected += len(expected)
             sum_given += len(known) + len(made_up)
+            made_up_given += len(made_up)
             continue
         (want,) = expected
         distinct = known | set(made_up)
@@ -196,7 +218,7 @@ def _field_metrics(mode, field, cases) -> dict | None:
         if got == want:
             tp[want] += 1
         else:
-            confusions[(want, got)] += 1
+            confused(want, got, cid)
 
     labels = []
     for k in order:
@@ -208,6 +230,8 @@ def _field_metrics(mode, field, cases) -> dict | None:
                 "support": support[k],
                 "predicted": predicted[k],
                 "correct": correct,
+                "cases": len(support_ids.get(k, ())),
+                "cases_given": len(given_ids.get(k, ())),
                 "precision": precision,
                 "recall": recall,
                 "f1": f1,
@@ -218,19 +242,28 @@ def _field_metrics(mode, field, cases) -> dict | None:
         "field": field,
         "mode": mode,
         "kind": "multi" if multi else "single",
-        "cases": len(scored),
+        "cases": len({str(tc.get("id")) for tc, _ in scored}),
+        "replies": len(scored),
         "labels": labels,
-        # Most frequent first; `predicted` None: no label (single) or
-        # nothing given in its place (multi).
+        # Most frequent first; `predicted` None: no label (single, and
+        # `not_a_label`), a made-up label (multi, `not_a_label`) or nothing
+        # given in its place (multi).
         "confusions": [
             {
                 "expected": names[e],
-                "predicted": names[g] if g is not None else None,
+                "predicted": names.get(g),
                 "count": n,
+                "cases": len(confusion_ids[(e, g)]),
+                "not_a_label": g is _MADE_UP if multi else g is None,
             }
             for (e, g), n in sorted(
                 confusions.items(),
-                key=lambda kv: (-kv[1], index[kv[0][0]], kv[0][1] is None),
+                key=lambda kv: (
+                    -kv[1],
+                    index[kv[0][0]],
+                    kv[0][1] is None,
+                    kv[0][1] is _MADE_UP,
+                ),
             )
         ],
         "macro_f1": sum(scored_f1) / len(scored_f1),
@@ -240,7 +273,8 @@ def _field_metrics(mode, field, cases) -> dict | None:
     }
     if multi:
         hits, misses, extra = sum(tp.values()), sum(fn.values()), sum(fp.values())
-        _, _, micro = _rates(hits, hits + extra, hits + misses)
+        # A made-up label is given wrongly too: it counts against precision.
+        _, _, micro = _rates(hits, hits + extra + made_up_given, hits + misses)
         entry.update(
             micro_f1=micro or 0.0,
             exact_sets=exact / len(scored),
@@ -268,10 +302,13 @@ def metrics(combo) -> list[dict]:
     """Every label field of ``combo``, in the order first met (``[]`` when
     the run is no labeling task). Each entry: ``field`` (``None`` for
     ``exact_match``), ``mode``, ``kind`` (``single`` / ``multi``), ``cases``
-    (scored), ``labels`` (``[{label, support, predicted, correct, precision,
-    recall, f1}]``, alphabetical; rates 0–1, ``precision`` ``None`` when never
-    given, ``recall`` / ``f1`` when no case of the label was scored),
-    ``confusions``, ``macro_f1``, ``unreadable`` / ``missing`` (replies with no
+    (scored test cases) and ``replies`` (scored replies: more with
+    ``repeats``), ``labels`` (``[{label, support, predicted, correct, cases,
+    cases_given, precision, recall, f1}]``, alphabetical; counts of replies,
+    but ``cases`` / ``cases_given``: test cases expecting / given it; rates
+    0–1, ``precision`` ``None`` when never given, ``recall`` / ``f1`` when no
+    case of the label was scored), ``confusions`` (``{expected, predicted,
+    count, cases, not_a_label}``), ``macro_f1``, ``unreadable`` / ``missing`` (replies with no
     readable label), ``invented`` (values no case expects) and ``findings``;
     a single field adds ``matrix`` (rows: expected, columns: labels then *not
     a label*), ``other``, ``several``, ``accuracy`` and ``example``; a multi
@@ -296,7 +333,16 @@ def field_name(entry) -> str:
 
 
 def _few(n) -> str:
+    """The caveat for a figure from ``n`` test cases."""
     return f" (on {n} case(s): a lead, not a measure)" if n < FEW_CASES else ""
+
+
+def _count(entry, n, cases) -> str:
+    """``n`` replies from ``cases`` test cases: ``3 cases``, or with repeats
+    ``6 replies over 2 test case(s)``."""
+    if entry["replies"] > entry["cases"]:
+        return f"{n} replies over {cases} test case(s)"
+    return f"{n} cases"
 
 
 def _replies(n) -> str:
@@ -316,21 +362,21 @@ def findings(entry) -> list[str]:
     findings: the rest would mostly measure the format. At most
     :data:`MAX_FINDINGS`; none when nothing stands out."""
     out = []
-    cases, multi = entry["cases"], entry["kind"] == "multi"
+    replies, multi = entry["replies"], entry["kind"] == "multi"
     field = field_name(entry)
     if entry["field"] is None:
         other = entry["other"]
         if other:
             seen = f' (e.g. "{entry["example"]}")' if entry.get("example") else ""
             out.append(
-                f"{other} of {cases} replies were not one of the labels{seen}:"
+                f"{other} of {replies} replies were not one of the labels{seen}:"
                 " ask for the label alone, from the list, and fix this first."
             )
     else:
         broken = entry["unreadable"] + entry["missing"]
         if broken:
             out.append(
-                f"{broken} of {cases} replies had no readable `{field}`"
+                f"{broken} of {replies} replies had no readable `{field}`"
                 " (not JSON, or the field is missing): fix the output format"
                 " first; `run -v` shows the replies."
             )
@@ -365,18 +411,28 @@ def findings(entry) -> list[str]:
         if entry["kind"] == "single"
         else entry["unreadable"] + entry["missing"]
     )
-    if 2 * unusable >= cases:
+    if 2 * unusable >= replies:
         return out[:MAX_FINDINGS]
 
-    top = next((c for c in entry["confusions"] if c["predicted"] is not None), None)
+    # Seen in one test case only, a confusion is no pattern, however many
+    # repeats gave it.
+    top = next(
+        (
+            c
+            for c in entry["confusions"]
+            if c["predicted"] is not None and c["cases"] >= MIN_CONFUSIONS
+        ),
+        None,
+    )
     named = set()
-    if top and top["count"] >= MIN_CONFUSIONS:
+    if top:
         e, g = top["expected"], top["predicted"]
         what = (
             f'"{e}" missed while "{g}" was given' if multi else f'"{e}" labeled "{g}"'
         )
         out.append(
-            f"Most frequent confusion: {what} ({top['count']} cases). Make the"
+            f"Most frequent confusion: {what}"
+            f" ({_count(entry, top['count'], top['cases'])}). Make the"
             " boundary between these two labels explicit in the prompt, with an"
             " example of each."
         )
@@ -390,9 +446,10 @@ def findings(entry) -> list[str]:
     if missed:
         r = missed[0]
         out.append(
-            f'"{r["label"]}" is found in {r["correct"]} of {r["support"]} cases'
+            f'"{r["label"]}" is found in {r["correct"]} of'
+            f" {_count(entry, r['support'], r['cases'])}"
             f" (recall {_pct(r['recall'])}): describe it more precisely, or add"
-            f" an example of it{_few(r['support'])}."
+            f" an example of it{_few(r['cases'])}."
         )
     overused = sorted(
         (
@@ -409,7 +466,7 @@ def findings(entry) -> list[str]:
         out.append(
             f'"{r["label"]}" is given {r["predicted"]} times and right'
             f" {r['correct']} (precision {_pct(r['precision'])}): say when not"
-            f" to use it{_few(r['predicted'])}."
+            f" to use it{_few(r['cases_given'])}."
         )
     if multi:
         want, got = entry["avg_expected"], entry["avg_given"]
@@ -476,11 +533,14 @@ def diff(combo_a, combo_b) -> list[dict]:
     return out
 
 
-# A change smaller than this (0-1) is no change.
-_RATE_EPS = 0.0005
+def points(rate) -> int:
+    """A 0-1 rate as the whole percentage the reports show it as."""
+    return int(f"{rate * 100:.0f}")
 
 
 def _moved(a, b) -> bool:
+    """Whether a rate changed as shown: a change within a whole point is
+    printed ``100% → 100%``, so it is no change."""
     if a is None or b is None:
         return (a is None) != (b is None)
-    return abs(b - a) >= _RATE_EPS
+    return points(a) != points(b)

@@ -135,11 +135,18 @@ def _md_cell(text) -> str:
 def _instead(entry, label) -> str:
     """What was most often given instead of ``label``: ``refund (3)``,
     ``not a label (2)`` or, for several labels per case, ``nothing (2)``."""
-    none = "nothing" if entry["kind"] == "multi" else _NOT_A_LABEL
     for c in entry["confusions"]:
         if c["expected"] == label:
-            return f"{c['predicted'] or none} ({c['count']})"
+            return f"{_given_instead(c)} ({c['count']})"
     return "—"
+
+
+def _given_instead(confusion) -> str:
+    """A confusion's reply: the label given, ``not a label`` or ``nothing``.
+    Records from before ``not_a_label`` read ``None`` as single fields did."""
+    if confusion["predicted"]:
+        return confusion["predicted"]
+    return _NOT_A_LABEL if confusion.get("not_a_label", True) else "nothing"
 
 
 def _label_title(entry) -> str:
@@ -147,13 +154,21 @@ def _label_title(entry) -> str:
     return "LABELS" if entry["field"] is None else f"LABELS: {entry['field']}"
 
 
+def _repeated(entry) -> bool:
+    """Whether some test case gave several scored replies (``repeats``)."""
+    return entry.get("replies", entry["cases"]) > entry["cases"]
+
+
 def _labels_line(entry) -> str:
     """The field's headline figures, in one line."""
-    n, count = entry["cases"], len(entry["labels"])
+    count = len(entry["labels"])
+    n = f"{entry['cases']} case(s)"
+    if _repeated(entry):
+        n += f" ({entry['replies']} replies)"
     if entry["kind"] == "multi":
         return (
             f"Micro F1 {_fmt_rate(entry['micro_f1'])} · macro F1"
-            f" {_fmt_rate(entry['macro_f1'])} over {n} case(s), {count} labels ·"
+            f" {_fmt_rate(entry['macro_f1'])} over {n}, {count} labels ·"
             f" exact label set {_fmt_rate(entry['exact_sets'])} · labels per case:"
             f" {entry['avg_expected']:.1f} expected, {entry['avg_given']:.1f} given"
         )
@@ -165,7 +180,7 @@ def _labels_line(entry) -> str:
     )
     return (
         f"Macro F1 {_fmt_rate(entry['macro_f1'])} · accuracy"
-        f" {_fmt_rate(entry['accuracy'])} over {n} case(s), {count} labels{tail}"
+        f" {_fmt_rate(entry['accuracy'])} over {n}, {count} labels{tail}"
     )
 
 
@@ -177,14 +192,18 @@ def _label_markdown(entry) -> list:
     if entry["findings"]:
         lines += ["", "**To fix first**", ""]
         lines += [f"{i}. {text}" for i, text in enumerate(entry["findings"], 1)]
+    given = "Given (replies)" if _repeated(entry) else "Given"
     lines += [
         "",
-        "| Label | Cases | Given | Precision | Recall | F1 | Most often given instead |",
+        (
+            f"| Label | Cases | {given} | Precision | Recall | F1 | Most often given"
+            " instead |"
+        ),
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in entry["labels"]:
         lines.append(
-            f"| {_md_cell(row['label'])} | {row['support']} | {row['predicted']} |"
+            f"| {_md_cell(row['label'])} | {_label_cases(row)} | {row['predicted']} |"
             f" {_fmt_rate(row['precision'])} | {_fmt_rate(row['recall'])} |"
             f" {_fmt_rate(row['f1'])} |"
             f" {_md_cell(_instead(entry, row['label']))} |"
@@ -195,6 +214,12 @@ def _label_markdown(entry) -> list:
             "*Precision*: when the model gives the label, how often it is right."
             " *Recall*: of the cases expecting it, how many get it. *F1*: both"
             " together."
+            + (
+                " With repeats, each reply counts once in the rates and the"
+                " counts below; *Cases* counts test cases."
+                if _repeated(entry)
+                else ""
+            )
         ),
     ]
     if entry["kind"] == "multi":
@@ -205,7 +230,7 @@ def _label_markdown(entry) -> list:
                 "",
             ]
             lines += [
-                f"- {_md_cell(c['expected'])} → {_md_cell(c['predicted'] or 'nothing')}:"
+                f"- {_md_cell(c['expected'])} → {_md_cell(_given_instead(c))}:"
                 f" {c['count']}"
                 for c in entry["confusions"]
             ]
@@ -221,7 +246,7 @@ def _label_markdown(entry) -> list:
             lines += ["", "Confusions (expected → reply):", ""]
             lines += [
                 f"- {_md_cell(c['expected'])} →"
-                f" {_md_cell(c['predicted'] or _NOT_A_LABEL)}: {c['count']}"
+                f" {_md_cell(_given_instead(c))}: {c['count']}"
                 for c in entry["confusions"]
             ]
         return lines
@@ -241,6 +266,24 @@ def _label_markdown(entry) -> list:
     return lines
 
 
+def _label_cases(row) -> int:
+    """A label's test cases (``support`` in records from before ``cases``)."""
+    return row.get("cases", row["support"])
+
+
+def _markdown_pointer(entry) -> str:
+    """Where the Markdown report has more than the terminal: the confusion
+    matrix (single, up to ``_MATRIX_MAX_LABELS`` labels), else the list of
+    confusions when there are any (and a multi field's extras)."""
+    if entry["kind"] == "single" and len(entry["labels"]) <= _MATRIX_MAX_LABELS:
+        return " Confusion matrix: the Markdown report."
+    if entry["confusions"]:
+        return " Every confusion: the Markdown report."
+    if entry.get("extras"):
+        return " Labels given on top of the right ones: the Markdown report."
+    return ""
+
+
 def _print_labels(entry, top, console: Console, report: bool = True) -> None:
     """The best combo's per-label scores for one field, then what to fix.
     ``report``: a Markdown report was written, so point to its full detail."""
@@ -253,7 +296,7 @@ def _print_labels(entry, top, console: Console, report: bool = True) -> None:
         weak = row["f1"] is not None and row["f1"] * 100 < analysis.WARN_THRESHOLD
         table.add_row(
             row["label"],
-            str(row["support"]),
+            str(_label_cases(row)),
             _fmt_rate(row["precision"]),
             _fmt_rate(row["recall"]),
             _fmt_rate(row["f1"]),
@@ -263,11 +306,7 @@ def _print_labels(entry, top, console: Console, report: bool = True) -> None:
     console.print(table)
     where = ""
     if report:
-        where = (
-            " Confusion matrix: the Markdown report."
-            if entry["kind"] == "single"
-            else " Every confusion: the Markdown report."
-        )
+        where = _markdown_pointer(entry)
     console.print(_labels_line(entry) + "." + where, style="dim")
     if entry["findings"]:
         console.print("TO FIX FIRST", style="bold")
@@ -1154,11 +1193,18 @@ def _fmt_rate_change(a, b) -> str:
     return f"{_fmt_rate(a)} → {_fmt_rate(b)}"
 
 
-def _fmt_rate_delta(delta) -> str:
+def _rate_points_delta(a, b) -> int | None:
+    """``b - a`` in the whole points the two rates are shown as, so the Δ
+    always matches ``99% → 100%``; ``None`` when either is undefined."""
+    if a is None or b is None:
+        return None
+    return label_scores.points(b) - label_scores.points(a)
+
+
+def _fmt_rate_delta(points) -> str:
     """An F1 change in points: ``+12 ↑``, ``0``, ``—``."""
-    if delta is None:
+    if points is None:
         return "—"
-    points = round(delta * 100)
     if not points:
         return "0"
     return f"{points:+d} {'↑' if points > 0 else '↓'}"
@@ -1196,9 +1242,9 @@ def _render_label_field(combo, field, console: Console) -> None:
     table.add_column("Precision A → B", justify="right", overflow="fold")
     table.add_column("Recall A → B", justify="right", overflow="fold")
     for row in changed:
-        delta = row["f1_delta"]
+        delta = _rate_points_delta(row["f1_a"], row["f1_b"])
         style = None
-        if delta is not None and round(delta * 100):
+        if delta:
             style = "green" if delta > 0 else "red"
         table.add_row(
             row["label"],
