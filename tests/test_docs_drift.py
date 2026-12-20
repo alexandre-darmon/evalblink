@@ -212,14 +212,14 @@ def test_readme_demo_text_is_what_the_demo_prints():
 
 # ── The README stays short ───────────────────────────────────────────────────
 
-README_MAX_WORDS = 1000
+README_MAX_WORDS = 1200
 README_SECTIONS = [
     "Try it now",
     "How to read the output",
     "Your own data",
+    "Commands",
     "A real result",
     "Why evalblink",
-    "When to use something else",
     "Go further",
     "Contributing and license",
 ]
@@ -257,10 +257,19 @@ def test_readme_word_count_rule():
 
 
 def test_readme_is_short():
-    """A stranger must see a useful result in a minute: at most 1000 words,
-    counted by ``readme_words``. Detail goes to docs/*.md."""
+    """A stranger must see a useful result in a minute: at most 1200 words
+    (the commands table included), counted by ``readme_words``. Detail goes to docs/*.md."""
     words = readme_words((ROOT / "README.md").read_text(encoding="utf-8"))
     assert words <= README_MAX_WORDS, f"README.md has {words} words"
+
+
+def test_readme_lists_every_command():
+    """The Commands table has one row per command the parser has, and no other."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    section = readme.split("\n## Commands\n", 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(r"^\| `evalblink ([^`]+)` \|", section, re.MULTILINE)
+    groups = {name.rsplit(" ", 1)[0] for name in SUBCOMMANDS if " " in name}
+    assert sorted(rows) == sorted(set(SUBCOMMANDS) - groups)
 
 
 README_FENCES = ["bash", "", "bash", "yaml"]

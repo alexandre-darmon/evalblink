@@ -939,12 +939,14 @@ def test_dotenv_with_bom_still_sets_the_key(monkeypatch, tmp_path):
 def test_ctrl_c_cancels_queued_calls_and_exits_130(fake_http, tmp_path, monkeypatch):
     fake_http(_ok("y"))
     calls = []
+    before = set(threading.enumerate())
+    release = threading.Event()
 
     def post(self, **kwargs):
         calls.append(kwargs)
         if len(calls) == 1:
             raise KeyboardInterrupt  # what the main thread sees on Ctrl-C
-        threading.Event().wait(2)  # in flight while the run stops (sleep is stubbed)
+        release.wait(2)  # in flight while the run stops (sleep is stubbed)
         return _ok("y")
 
     monkeypatch.setattr(httpx.Client, "post", post)
@@ -968,6 +970,12 @@ def test_ctrl_c_cancels_queued_calls_and_exits_130(fake_http, tmp_path, monkeypa
     assert time.monotonic() - started < 1.5  # did not wait for the in-flight call
     assert len(calls) <= 2  # queued calls were dropped (the worker may race in one)
     assert list((tmp_path / "results").glob("*.json")) == []
+    # The real CLI exits here. In the tests, a worker left running would make
+    # its call in the next test.
+    release.set()
+    for thread in set(threading.enumerate()) - before:
+        thread.join(5)
+        assert not thread.is_alive()
 
 
 def test_unwritable_results_dir_fails_before_any_call(fake_http, tmp_path):

@@ -869,6 +869,7 @@ evalblink/
 ├── docs/prompt-recommendations.md  # advanced-reco and prompt variants
 ├── docs/recipes.md          # common settings, cost estimation, comparing runs, CI/CD
 ├── docs/troubleshooting.md  # common errors and their fixes
+├── docs/other-tools.md      # when another tool fits better
 ├── docs/guides/             # methodology guides: test set, testable prompt, reading results, iterating
 ├── action.yml               # the GitHub Action
 ├── pyproject.toml

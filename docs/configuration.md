@@ -110,7 +110,7 @@ Templates are Jinja2: `{{ variable }}`, with double braces. Single braces are se
 | `inference` | `temperature: 0`, `max_tokens: 100` | Settings of every candidate call |
 | `evaluation` | none | The scorer of every test case without its own ([default scorer](reference.md#default-scorer)), or a mapping with the `weighted_match` settings |
 | `judge` | none | The judge of `llm_judge` cases: `model`, `threshold`, `max_tokens` (`evaluation.judge_model`, `judge_threshold` and `judge_max_tokens` in an older file) |
-| `quality_threshold` | no gate | The CI gate, a pass rate in % |
+| `quality_threshold` | no gate | The CI gate: the minimum pass rate, in %, for your automated checks (continuous integration) |
 | `gate` | the best combo | Which model and/or prompt the gate checks |
 | `max_cost_usd` | no budget | The budget `--dry-run` checks |
 | `concurrency` | `5` | Requests in flight at once |
@@ -190,13 +190,13 @@ Three settings are called thresholds. They coexist in one config and do differen
 
 | Setting | Scale | What it decides |
 |---|---|---|
-| `quality_threshold` (top level) | 0–100 % | The CI gate: `run` exits 1 when the best combo's pass rate (or the `gate` combo's) is below it. Cases that hit a pipeline error count as failures here |
+| `quality_threshold` (top level) | 0–100 % | The CI gate (CI as in continuous integration): `run` exits 1 when the best combo's pass rate (or the `gate` combo's) is below it. Cases that hit a pipeline error count as failures here |
 | `judge.threshold` | 0–1, default 0.70 | When an `llm_judge` case passes: the judge's 1–5 score is mapped to 0–1, so 0.70 means 4 or 5 |
 | `evaluation.quality_threshold` | 0–1 | When a `weighted_match` case passes |
 
 ## Numbers you can trust
 
-- **Intervals.** Each score's 95 % interval comes from the number of test cases: 48/50 reads `96.0% (87–99)`. The recommendation and `compare` flag differences that are **within noise**, with a paired test on the test cases both sides answered.
+- **Intervals.** `95% CI` is a 95 % *confidence interval* (nothing to do with the CI gate): the range where the true score plausibly is, given how few or many test cases measured it. 48/50 reads `96.0% (87–99)`. The recommendation and `compare` flag differences that are **within noise**, with a paired test on the test cases both sides answered.
 - **Repeats.** `repeats: 3` runs every case three times. Models aren't deterministic, even at `temperature: 0`: the score covers every repeat, and cases whose repeats disagree are reported as **flaky**. Repeats don't narrow the interval: more test cases do.
 - **Latency.** Every call's latency is measured (retries and backoff excluded): p50 per combo in the table, p50 and p95 in the report, the **Fastest** combo in the recommendation, and the change in `compare`.
 - **Pipeline errors are not failures.** A timeout, an unusable judge reply or a crashing scorer is counted apart and excluded from the score; the CI gate counts it as a failure, so a broken run can't pass.
@@ -273,8 +273,9 @@ PASS: best score meets quality_threshold (85).
 
 Read it this way:
 
-- **Score (95% CI)** is the pass rate over the cases that could be scored, and the range it would plausibly take on other cases like yours. A failed API call or judge reply is a *pipeline error*: counted under **Errors**, never as a wrong answer.
-- **Within noise** lists the combos that can't be told apart from the best one. Here, with 50 cases, five combos tie: pick on cost (**Best value**) or speed (**Fastest**), or add cases.
+- **Score (95% CI)** is the pass rate over the cases that could be scored, then its confidence interval: the range where the true score on cases like yours plausibly is.
+- **Errors** are the cases that got no score: the API call failed, or the judge's reply was unusable, so there was no answer to grade. They are left out of the score, never counted as wrong answers. The docs also call them *pipeline errors*.
+- **Within noise** means too close to call: the gap with the best one is small enough to be luck. Here, with 50 cases, five combos tie: pick on cost (**Best value**) or speed (**Fastest**), or add cases.
 - **Quality by tag** shows where the best combo breaks: a 96 % average can hide 50 % on non-English messages.
 - **Labels** appears when the expected outputs are labels (`exact_match`, or a text field of `json_match` / `weighted_match` rows, one or several per case): per label, how often the model is right when it gives it (**Precision**), how many of its cases it gets (**Recall**), both together (**F1**), and what it most often gave instead. When something stands out, a **TO FIX FIRST** list says what to change in the prompt: a format problem, the label pair most often confused, a label missed or overused, too many labels per reply. Here nothing does: one `account` message was labeled `billing`, once. The Markdown report adds every combo's confusions.
 - The last line is the CI gate. Progress goes to stderr and results to stdout, so `evalblink run bench.yaml > results.txt` keeps only the results.
