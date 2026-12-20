@@ -80,9 +80,9 @@ Try it on your data: evalblink init
 
 ## How to read the output
 
-- **Score (95% CI)** is the pass rate over the cases that could be scored. The range is where it would plausibly fall on other cases like yours (a Wilson interval). On 8 cases it is wide: 87.5 % reads 53–98 %.
-- **Errors** are pipeline errors: a failed API call, an unusable judge reply. They are counted apart, never as wrong answers. The CI gate counts them as failures.
-- **Within noise** lists the combos you can't tell apart from the best one. A paired test compares them case by case on the same test cases. Here the two models tie: add cases, or choose on cost or speed.
+- **Score (95% CI)** is the share of scored cases that passed: here 7 of 8, or 87.5 %. The range next to it, 53–98 %, is its *confidence interval*, the margin of error: 8 cases are too few to know the true score on tickets like these, but it is plausibly in that range. More test cases make it narrower.
+- **Errors** are cases with nothing to score: a failed API call, an unusable judge reply. They are left out of the score, never counted as wrong answers. The minimum score you can set for automated checks (`quality_threshold`) does count them as failures.
+- **Within noise** lists the combos (a model with a prompt) you can't tell apart from the best one. A paired test compares them case by case on the same test cases. Here the two models tie: add cases, or choose on cost or speed.
 - **Cost** is what each model × prompt cost, judge calls included. **p50 latency** is its median time per call. **Best value** and **Fastest** pick from them.
 - **Quality by tag** shows the best combo's pass rate per tag, so an average can't hide a weak category.
 - **Labels** appear when the expected outputs are labels: precision, recall and F1 per label, and what the model gave instead. **To fix first** says what to change in the prompt. Details: [labeling tasks](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#labeling-tasks-precision-recall-and-confusions).
@@ -159,19 +159,19 @@ A larger benchmark, `benchmarks/support-triage/`, is in preparation. Its result 
 - **Any model.** OpenRouter with one key, the OpenAI and Anthropic APIs, local servers (Ollama, LM Studio, llama.cpp, vLLM) and company gateways, in one table. With local or gateway models only, nothing goes to openrouter.ai.
 - **Label metrics.** For classification tasks: precision, recall and F1 per label, a confusion matrix, and what to fix first.
 - **Offline cache.** Every reply is cached locally. A rerun is reproducible and only pays for new calls.
-- **Built for CI.** Exit codes, a quality gate, a regression check against a kept baseline, and a GitHub Action.
+- **Built for continuous integration.** Exit codes, a minimum score to pass, a regression check against a kept baseline, and a GitHub Action.
 
 ## Go further
 
 - [Configuration](https://github.com/alexandre-darmon/evalblink/blob/main/docs/configuration.md): every key in one annotated file, environment variables, test cases from CSV or JSONL, evaluation modes, thresholds.
 - [Connections](https://github.com/alexandre-darmon/evalblink/blob/main/docs/connections.md): OpenRouter, vendor APIs, local models, company gateways.
 - [Prompt recommendations](https://github.com/alexandre-darmon/evalblink/blob/main/docs/prompt-recommendations.md): an advisor model reads the failed cases and proposes prompt edits, or variants ready to run.
-- [Recipes](https://github.com/alexandre-darmon/evalblink/blob/main/docs/recipes.md): common settings, cost estimates, comparing runs, CI.
+- [Recipes](https://github.com/alexandre-darmon/evalblink/blob/main/docs/recipes.md): common settings, cost estimates, comparing runs, continuous integration.
 - [Troubleshooting](https://github.com/alexandre-darmon/evalblink/blob/main/docs/troubleshooting.md): common errors and fixes.
 - [Reference](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md): every key, check, mode, command and exit code.
 - [Methodology guides](https://github.com/alexandre-darmon/evalblink/blob/main/docs/guides/README.md): design a test set, write a testable prompt, read results, refine a prompt.
 - [Examples](https://github.com/alexandre-darmon/evalblink/blob/main/examples/README.md): ready-to-run configs, by setup, topic, scoring mode and setting.
-- [GitHub Action](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#cicd-integration): the quality gate and regression check in CI.
+- [GitHub Action](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#cicd-integration): the minimum score and the regression check in your workflows.
 - [Other tools](https://github.com/alexandre-darmon/evalblink/blob/main/docs/other-tools.md): when promptfoo, DeepEval or another tool fits better.
 - [Changelog](https://github.com/alexandre-darmon/evalblink/blob/main/CHANGELOG.md).
 

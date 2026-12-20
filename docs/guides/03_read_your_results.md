@@ -20,7 +20,7 @@ A *pipeline error* is a case that couldn't be scored: the API call failed after 
 - **Many errors on one model:** read the case's error on its progress line (`⚠ API error: …`). Common causes: a free model's rate limit (lower `concurrency`, add `request_interval`), an empty reply from a reasoning model that ran out of tokens (raise `inference.max_tokens`), a model that's gone from the catalog.
 - **Judge errors:** usually a judge that ran out of tokens mid-verdict. Raise `judge.max_tokens`, as the error says.
 
-Scores built on very different numbers of scored cases aren't comparable: fix the errors, then read on. The CI gate counts errors as failures, so a broken run never passes.
+Scores built on very different numbers of scored cases aren't comparable: fix the errors, then read on. The CI gate (the minimum score for your automated checks, `quality_threshold`; here CI means continuous integration, not confidence interval) counts errors as failures, so a broken run never passes.
 
 ## 2. Read each score with its interval
 
@@ -31,7 +31,15 @@ Scores built on very different numbers of scored cases aren't comparable: fix th
 ```
 
 - **Score** is the pass rate over the *scored* cases (**Pass/Scored**: 43 of 49, the 50th was an error).
-- **The interval** (`76–94`) is the range the pass rate could plausibly take on other cases like yours. With 50 cases it spans 10–20 points: that is the precision you have, whatever the decimals say.
+- **The interval** (`76–94`) is the score's 95 % *confidence interval*, its margin of error. It isn't a second score: it comes from the same 43 of 49, and is the range where the true score on cases like yours plausibly is. With 50 cases it spans 10–20 points: that is the precision you have, whatever the decimals say. It depends on how many cases you have:
+
+  | Passed | Score | 95 % interval |
+  |---|---|---|
+  | 7 of 8 | 87.5 % | 53–98 % |
+  | 70 of 80 | 87.5 % | 78–93 % |
+  | 700 of 800 | 87.5 % | 85–90 % |
+
+  It says how precise the score is, not whether your test cases are good ones: on easy cases only, the score in production can be well below the range.
 - **Within noise**, in the recommendation, lists the combos that can't be told apart from the best one at 95 %. Treat them as ties. The test is paired: both combos answered the same cases, so it looks at the cases where they disagree. A difference is real when p < 0.05, i.e. chance alone would produce it less than 5 % of the time. With fewer than 80 % of the cases scored on both sides, it falls back to an unpaired test, and says so for the combos it lists as within noise (`compare` marks every such row). For example:
 
 ```
