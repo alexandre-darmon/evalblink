@@ -40,7 +40,7 @@ Scores built on very different numbers of scored cases aren't comparable: fix th
   | 700 of 800 | 87.5 % | 85–90 % |
 
   It says how precise the score is, not whether your test cases are good ones: on easy cases only, the score in production can be well below the range.
-- **Within noise**, in the recommendation, lists the combos that can't be told apart from the best one at 95 %. Treat them as ties. The test is paired: both combos answered the same cases, so it looks at the cases where they disagree. A difference is real when p < 0.05, i.e. chance alone would produce it less than 5 % of the time. With fewer than 80 % of the cases scored on both sides, it falls back to an unpaired test, and says so for the combos it lists as within noise (`compare` marks every such row). For example:
+- **Within noise**, in the recommendation, lists the combos too close to the best one to call: the gap is small enough to be luck (at 95 %). Treat them as ties. The test is paired: both combos answered the same cases, so it looks at the cases where they disagree. A difference is real when p < 0.05, i.e. chance alone would produce it less than 5 % of the time. With fewer than 80 % of the cases scored on both sides, it falls back to an unpaired test, and says so for the combos it lists as within noise (`compare` marks every such row). For example:
 
 ```
 Best quality : anthropic/claude-sonnet-4.6 / v2 (96.0%, 95% CI 87–99%)

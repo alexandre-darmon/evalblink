@@ -273,8 +273,9 @@ PASS: best score meets quality_threshold (85).
 
 Read it this way:
 
-- **Score (95% CI)** is the pass rate over the cases that could be scored, then its confidence interval: the range where the true score on cases like yours plausibly is. A failed API call or judge reply is a *pipeline error*: counted under **Errors**, never as a wrong answer.
-- **Within noise** lists the combos that can't be told apart from the best one. Here, with 50 cases, five combos tie: pick on cost (**Best value**) or speed (**Fastest**), or add cases.
+- **Score (95% CI)** is the pass rate over the cases that could be scored, then its confidence interval: the range where the true score on cases like yours plausibly is.
+- **Errors** are the cases that got no score: the API call failed, or the judge's reply was unusable, so there was no answer to grade. They are left out of the score, never counted as wrong answers. The docs also call them *pipeline errors*.
+- **Within noise** means too close to call: the gap with the best one is small enough to be luck. Here, with 50 cases, five combos tie: pick on cost (**Best value**) or speed (**Fastest**), or add cases.
 - **Quality by tag** shows where the best combo breaks: a 96 % average can hide 50 % on non-English messages.
 - **Labels** appears when the expected outputs are labels (`exact_match`, or a text field of `json_match` / `weighted_match` rows, one or several per case): per label, how often the model is right when it gives it (**Precision**), how many of its cases it gets (**Recall**), both together (**F1**), and what it most often gave instead. When something stands out, a **TO FIX FIRST** list says what to change in the prompt: a format problem, the label pair most often confused, a label missed or overused, too many labels per reply. Here nothing does: one `account` message was labeled `billing`, once. The Markdown report adds every combo's confusions.
 - The last line is the CI gate. Progress goes to stderr and results to stdout, so `evalblink run bench.yaml > results.txt` keeps only the results.

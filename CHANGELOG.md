@@ -8,6 +8,7 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 - **The README lists every command**, in a table with one line each. A test keeps it in step with the CLI.
 - **"When to use something else" moved** from the README to [`docs/other-tools.md`](docs/other-tools.md).
 - **The README says how to set the OpenRouter key**, and links to GitHub Discussions for questions.
+- **"How to read the output" in plain words**: each part of the README's explanation starts with what it tells you (`Errors: cases that got no score`, `Within noise: too close to call`).
 - **The docs tell the two CIs apart**: the `95% CI` of a score is its confidence interval, explained in plain words, and the CI gate is the minimum score for continuous integration.
 
 ## [0.3.0] — 2026-12-18

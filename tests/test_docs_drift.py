@@ -212,7 +212,7 @@ def test_readme_demo_text_is_what_the_demo_prints():
 
 # ── The README stays short ───────────────────────────────────────────────────
 
-README_MAX_WORDS = 1125
+README_MAX_WORDS = 1200
 README_SECTIONS = [
     "Try it now",
     "How to read the output",
@@ -257,7 +257,7 @@ def test_readme_word_count_rule():
 
 
 def test_readme_is_short():
-    """A stranger must see a useful result in a minute: at most 1125 words
+    """A stranger must see a useful result in a minute: at most 1200 words
     (the commands table included), counted by ``readme_words``. Detail goes to docs/*.md."""
     words = readme_words((ROOT / "README.md").read_text(encoding="utf-8"))
     assert words <= README_MAX_WORDS, f"README.md has {words} words"

@@ -80,12 +80,14 @@ Try it on your data: evalblink init
 
 ## How to read the output
 
-- **Score (95% CI)** is the share of scored cases that passed: here 7 of 8, or 87.5 %. The range next to it, 53–98 %, is its *confidence interval*, the margin of error: 8 cases are too few to know the true score on tickets like these, but it is plausibly in that range. More test cases make it narrower.
-- **Errors** are cases with nothing to score: a failed API call, an unusable judge reply. They are left out of the score, never counted as wrong answers. The minimum score you can set for automated checks (`quality_threshold`) does count them as failures.
-- **Within noise** lists the combos (a model with a prompt) you can't tell apart from the best one. A paired test compares them case by case on the same test cases. Here the two models tie: add cases, or choose on cost or speed.
-- **Cost** is what each model × prompt cost, judge calls included. **p50 latency** is its median time per call. **Best value** and **Fastest** pick from them.
-- **Quality by tag** shows the best combo's pass rate per tag, so an average can't hide a weak category.
-- **Labels** appear when the expected outputs are labels: precision, recall and F1 per label, and what the model gave instead. **To fix first** says what to change in the prompt. Details: [labeling tasks](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#labeling-tasks-precision-recall-and-confusions).
+In the demo, two models each label eight support tickets.
+
+- **Score (95% CI): how often it is right.** Here 7 of 8 scored cases, or 87.5 %. The range next to it, 53–98 %, is its *confidence interval*, the margin of error: 8 cases are too few to know the true score on tickets like these, but it is plausibly in that range. More test cases make it narrower.
+- **Errors: cases that got no score.** The API call failed, or the judge's reply was unusable, so there was no answer to grade. That says nothing about the model's quality, so these cases are left out of the score: one model reads 6 of 7, not 6 of 8. The minimum score you can set for automated checks (`quality_threshold`) does count them as failures.
+- **Within noise: too close to call.** 87.5 % against 85.7 % looks like a win, but on 8 cases a gap that small can be luck. evalblink compares the two case by case, and lists here every model and prompt it can't separate from the best one. Add cases, or choose on cost or speed.
+- **Cost and p50 latency: the price and the speed.** Cost covers all the calls, the judge's included. p50 latency is the median time of a call. **Best value** and **Fastest** pick from them.
+- **Quality by tag: where it is weak.** The best result's score for each tag you gave your cases, so an average can't hide a weak category.
+- **Labels: which labels get mixed up.** When the answers are labels: how often each one is right when given (precision), how many of its cases are found (recall), both together (F1), and what was given instead. **To fix first** says what to change in the prompt. Details: [labeling tasks](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#labeling-tasks-precision-recall-and-confusions).
 
 More: [Read your results](https://github.com/alexandre-darmon/evalblink/blob/main/docs/guides/03_read_your_results.md).
 
