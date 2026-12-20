@@ -98,7 +98,9 @@ evalblink run benchmarks/my-benchmark.yaml
 evalblink compare               # after a change: the latest run against the previous one
 ```
 
-evalblink needs Python 3.10 or later. `init` writes a benchmark that runs as-is: two prompts to compare and eight test cases. It asks how you reach the models: OpenRouter (one key for hundreds of models), a local server such as Ollama (no key), or your company's LLM gateway. It then prints what is left to set up. To call OpenAI or Anthropic with their own keys, write the models as `openai:…` or `anthropic:…`. `init --csv` puts the test cases in a spreadsheet file.
+evalblink needs Python 3.10 or later. `init` writes a benchmark that runs as-is: two prompts to compare and eight test cases. It asks how you reach the models: OpenRouter (one key for hundreds of models), a local server such as Ollama (no key), or your company's LLM gateway. It then prints what is left to set up.
+
+For OpenRouter, [create a key](https://openrouter.ai/keys) and put `OPENROUTER_API_KEY=…` in a `.env` file where you run evalblink. Keep that file out of git. To call OpenAI or Anthropic with their own keys, write the models as `openai:…` or `anthropic:…`. `init --csv` puts the test cases in a spreadsheet file.
 
 Then make it yours. A benchmark is one YAML file:
 
@@ -126,6 +128,24 @@ test_cases:
 
 `evalblink validate` checks it offline. `evalblink run --dry-run` estimates the cost without a key. Each run saves a JSON record and a Markdown report in `results/`. `evalblink compare` shows what changed between two runs, and whether each change is beyond noise.
 
+## Commands
+
+| Command | What it does |
+|---|---|
+| `evalblink demo` | Replays a recorded run. No API key. |
+| `evalblink init` | Writes a starter benchmark from a few questions. |
+| `evalblink validate` | Checks a benchmark file. No API call. |
+| `evalblink run` | Runs a benchmark. `--dry-run` only estimates its cost. |
+| `evalblink compare` | Shows what changed between two runs. |
+| `evalblink report` | Rebuilds a run's Markdown report from its JSON. |
+| `evalblink history` | Lists past runs. |
+| `evalblink advanced-reco` | Asks a model how to improve a prompt, from a run's failed cases. |
+| `evalblink models` | Lists OpenRouter's models and prices. |
+| `evalblink cache stats` | Shows the size of the reply cache. |
+| `evalblink cache clear` | Empties the reply cache, with `--yes`. |
+
+`evalblink <command> --help` lists the options. Examples of each: [all commands](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#commands).
+
 ## A real result
 
 The demo is that recorded run, unedited: a ticket triage benchmark with one prompt, 2 models and 8 test cases, run on 18 December 2026. `openai/gpt-oss-20b` passed 7 of 8 for $0.000121. The free `liquid/lfm-3-1.7b:free` passed 6 of the 7 it answered; one call failed. evalblink says it can't separate them on 8 cases, and that is the right answer: a test set this small only shows large differences.
@@ -141,16 +161,6 @@ A larger benchmark, `benchmarks/support-triage/`, is in preparation. Its result 
 - **Offline cache.** Every reply is cached locally. A rerun is reproducible and only pays for new calls.
 - **Built for CI.** Exit codes, a quality gate, a regression check against a kept baseline, and a GitHub Action.
 
-## When to use something else
-
-Other tools do other jobs better:
-
-- **[promptfoo](https://github.com/promptfoo/promptfoo)** if you work in JavaScript, or want red-teaming and security scans, or a web viewer to compare outputs side by side.
-- **[DeepEval](https://github.com/confident-ai/deepeval)** if you want LLM tests written like pytest unit tests, with many ready-made metrics for RAG and agents.
-- **[Inspect AI](https://github.com/UKGovernmentBEIS/inspect_ai)** if you evaluate agents that use tools in sandboxes, or run published research benchmarks.
-- **[openbench](https://github.com/groq/openbench)** if you want standard public benchmarks (knowledge, maths, coding) across many providers.
-- **Tracing platforms such as [Langfuse](https://github.com/langfuse/langfuse)** if you need to watch production traffic, trace multi-step calls and collect user feedback. evalblink tests before you ship; they watch after.
-
 ## Go further
 
 - [Configuration](https://github.com/alexandre-darmon/evalblink/blob/main/docs/configuration.md): every key in one annotated file, environment variables, test cases from CSV or JSONL, evaluation modes, thresholds.
@@ -162,10 +172,11 @@ Other tools do other jobs better:
 - [Methodology guides](https://github.com/alexandre-darmon/evalblink/blob/main/docs/guides/README.md): design a test set, write a testable prompt, read results, refine a prompt.
 - [Examples](https://github.com/alexandre-darmon/evalblink/blob/main/examples/README.md): ready-to-run configs, by setup, topic, scoring mode and setting.
 - [GitHub Action](https://github.com/alexandre-darmon/evalblink/blob/main/docs/reference.md#cicd-integration): the quality gate and regression check in CI.
+- [Other tools](https://github.com/alexandre-darmon/evalblink/blob/main/docs/other-tools.md): when promptfoo, DeepEval or another tool fits better.
 - [Changelog](https://github.com/alexandre-darmon/evalblink/blob/main/CHANGELOG.md).
 
 ## Contributing and license
 
-Bugs and ideas go through the [issue forms](https://github.com/alexandre-darmon/evalblink/issues/new/choose). [CONTRIBUTING.md](https://github.com/alexandre-darmon/evalblink/blob/main/CONTRIBUTING.md) covers setup, tests and docs. Report a vulnerability privately, as [SECURITY.md](https://github.com/alexandre-darmon/evalblink/blob/main/SECURITY.md) explains, never in a public issue.
+Ask questions in [Discussions](https://github.com/alexandre-darmon/evalblink/discussions). Report bugs and request features with the [issue forms](https://github.com/alexandre-darmon/evalblink/issues/new/choose). [CONTRIBUTING.md](https://github.com/alexandre-darmon/evalblink/blob/main/CONTRIBUTING.md) covers setup, tests and docs. Report a vulnerability privately, as [SECURITY.md](https://github.com/alexandre-darmon/evalblink/blob/main/SECURITY.md) explains, never in a public issue.
 
 evalblink is released under the [MIT license](https://github.com/alexandre-darmon/evalblink/blob/main/LICENSE).
