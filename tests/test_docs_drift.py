@@ -188,11 +188,21 @@ def test_readme_badges_come_from_shields_io():
     assert not any(word in url for url in badges for word in ("coverage", "stars"))
 
 
+# `evalblink demo` as a terminal shows it: on Windows, Rich takes a pipe for an
+# old console and draws plainer borders.
+_DEMO = """
+import rich.console
+rich.console.detect_legacy_windows = lambda: False
+from evalblink import main
+main.main(["demo"])
+"""
+
+
 def _demo_output() -> str:
     env = {k: v for k, v in os.environ.items() if k not in ("FORCE_COLOR", "TERM")}
     env |= {"COLUMNS": "100", "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8"}
     out = subprocess.run(
-        [sys.executable, "-m", "evalblink", "demo"],
+        [sys.executable, "-c", _DEMO],
         capture_output=True,
         check=True,
         cwd=ROOT,

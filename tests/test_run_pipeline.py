@@ -846,3 +846,18 @@ def test_each_case_says_which_replies_came_from_the_cache(monkeypatch):
         "spent": 0.75,  # c0's judge and c1's candidate
         "spent_unknown": True,
     }
+
+
+@pytest.mark.parametrize("cached, spent", [(False, True), (True, None)])
+def test_an_unpriced_judge_call_is_unknown_only_when_the_run_made_it(
+    monkeypatch, cached, spent
+):
+    case = {"id": "c", "variables": {"q": "a"}, "criteria": "polite"}
+    config = _config([{**case, "evaluation": "llm_judge"}], {"judge_model": "v/judge"})
+    judge = {**_resp('{"reasoning": "ok", "score": 5}'), "cost_unknown": True}
+    [combo] = _run(
+        monkeypatch, config, [_resp("a", 0.25)], [{**judge, "from_cache": cached}]
+    )
+    [tc] = combo["test_cases"]
+    assert tc["cost_unknown"] is True  # the Cost column's, cached or not
+    assert tc.get("spent_unknown") is spent

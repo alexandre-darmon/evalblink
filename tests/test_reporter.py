@@ -936,3 +936,15 @@ def test_pipes_in_ids_and_tags_stay_in_their_cell(tmp_path, monkeypatch):
         if set(row) <= set("| -"):
             assert cells == width
         width = cells
+
+
+@pytest.mark.parametrize(
+    "spent, unknown, shown",
+    [(0.003, False, "$0.003000"), (0.003, True, "$0.003000 + ?"), (0, True, "unknown")],
+)
+def test_the_cache_line_never_shows_an_unknown_cost_as_free(spent, unknown, shown):
+    use = {"replies": 5, "cached": 4, "spent": spent, "spent_unknown": unknown}
+    line = reporter._cache_text({"cache": use})
+    assert line.startswith("4 of 5 replies came from the cache")
+    assert f"This run spent {shown}. For fresh replies" in line
+    assert reporter._cache_text({"cache": {**use, "cached": 0}}) is None
