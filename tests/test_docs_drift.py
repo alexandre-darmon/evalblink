@@ -30,8 +30,8 @@ DOCS = [
     "README.md",
     "docs/internal/PRD.md",
     # reference, configuration, connections, recipes, prompt recommendations…
-    *sorted(str(p.relative_to(ROOT)) for p in ROOT.glob("docs/*.md")),
-    *sorted(str(p.relative_to(ROOT)) for p in ROOT.glob("docs/guides/*.md")),
+    *sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob("docs/*.md")),
+    *sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob("docs/guides/*.md")),
 ]
 # The shipped configs: one per evaluation mode, one per setup.
 BENCHMARKS = sorted([*ROOT.glob("benchmarks/*.yaml"), *ROOT.glob("examples/*.yaml")])
@@ -164,7 +164,7 @@ def test_every_drawn_visual_is_shown_and_self_contained():
     shown = set()
     for doc in [
         "README.md",
-        *(str(p.relative_to(ROOT)) for p in ROOT.glob("docs/*.md")),
+        *(p.relative_to(ROOT).as_posix() for p in ROOT.glob("docs/*.md")),
     ]:
         for alt, url in _IMAGE.findall((ROOT / doc).read_text(encoding="utf-8")):
             if url.startswith("https://img.shields.io/"):
@@ -630,3 +630,40 @@ def test_the_jsonl_sample_runs_as_one_file(tmp_path):
     }
     expanded, _ = dataset.expand(config, str(tmp_path))
     assert validate(expanded)[0] == []
+
+
+# ── docs/config-prompt.md: the prompt that writes a benchmark from tests ─────
+
+
+def _config_prompt() -> str:
+    text = (ROOT / "docs" / "config-prompt.md").read_text(encoding="utf-8")
+    [prompt] = re.findall(
+        r"^````text\n(.*?)^````$", text, flags=re.DOTALL | re.MULTILINE
+    )
+    return prompt
+
+
+def test_the_config_prompt_offers_scorers_that_exist():
+    section = _config_prompt().split("\nSCORERS")[1].split("\nRULES")[0]
+    offered = {
+        name
+        for names in re.findall(r"^- ([a-z_ /]+):", section, flags=re.MULTILINE)
+        for name in names.split(" / ")
+    }
+    # The two left out need a file of code, or weights to choose.
+    assert offered == set(validator.KNOWN_EVAL_TYPES) - {"python", "weighted_match"}
+
+
+def test_the_config_prompt_links_to_files_of_the_repository():
+    raw = "https://raw.githubusercontent.com/alexandre-darmon/evalblink/main/"
+    urls = re.findall(r"https://\S+", _config_prompt())
+    assert f"{REPO}#readme" in urls and len(urls) == 3
+    for url in urls:
+        if url != f"{REPO}#readme":
+            assert url.startswith(raw) and (ROOT / url.removeprefix(raw)).is_file()
+
+
+def test_both_configs_of_the_prompt_page_are_checked():
+    # The format sample inside the prompt, then the example; neither warns.
+    blocks = [yaml.safe_load(b) for b in _yaml_blocks("docs/config-prompt.md")]
+    assert [validate(b) for b in blocks] == [([], []), ([], [])]

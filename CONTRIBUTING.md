@@ -16,6 +16,7 @@ ruff check . && ruff format .
 - **Where docs go.** A user-visible change usually touches several places:
   - `README.md`: the short overview (at most 1200 words): the demo, how to read its output, getting started, the commands table and why evalblink. Its links are absolute (`https://github.com/alexandre-darmon/evalblink/blob/main/…`) so they work on PyPI. Anything longer goes in a docs page.
   - `docs/configuration.md`: the annotated config (every key), environment variables, test cases from a file, evaluation modes, thresholds, what a run prints.
+  - `docs/config-prompt.md`: the prompt that turns existing tests into a benchmark file, and an example. A new scorer or a change to the YAML format goes there too.
   - `docs/connections.md`: OpenRouter, vendor APIs, local models, company gateways.
   - `docs/prompt-recommendations.md`: `advanced-reco` and prompt variants.
   - `docs/recipes.md`: common settings, cost estimation, comparing runs, CI/CD.

@@ -13,6 +13,8 @@ This page covers the keys and what a run reports. Every accepted value and every
 - [Numbers you can trust](#numbers-you-can-trust)
 - [What a run prints](#what-a-run-prints)
 
+To have an AI assistant write the file from tests you already have, use [this prompt](config-prompt.md).
+
 ## Every key in one annotated file
 
 ```yaml

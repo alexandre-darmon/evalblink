@@ -162,6 +162,7 @@ A larger benchmark, `benchmarks/support-triage/`, is in preparation. Its result 
 
 ## Go further
 
+- [Generate a benchmark from your tests](https://github.com/alexandre-darmon/evalblink/blob/main/docs/config-prompt.md): a prompt for your AI assistant.
 - [Configuration](https://github.com/alexandre-darmon/evalblink/blob/main/docs/configuration.md): every key in one annotated file, environment variables, test cases from CSV or JSONL, evaluation modes, thresholds.
 - [Connections](https://github.com/alexandre-darmon/evalblink/blob/main/docs/connections.md): OpenRouter, vendor APIs, local models, company gateways.
 - [Prompt recommendations](https://github.com/alexandre-darmon/evalblink/blob/main/docs/prompt-recommendations.md): an advisor model reads the failed cases and proposes prompt edits, or variants ready to run.
