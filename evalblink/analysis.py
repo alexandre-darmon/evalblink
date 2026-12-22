@@ -26,6 +26,7 @@ import random
 from fractions import Fraction
 
 from . import labels as label_scores
+from .openrouter import is_number
 
 # Any tag whose pass-rate falls below this gets flagged (docs/reference.md: "below
 # 70%"), from ``labels.FEW_CASES`` test cases on: fewer give a lead, not a measure.
@@ -478,8 +479,10 @@ def cache_use(results) -> dict | None:
                 replies += 1
                 if tc[flag]:
                     cached += 1
-                elif isinstance(tc.get(cost), (int, float)):
+                elif is_number(tc.get(cost)):
                     spent += tc[cost]
+                else:  # a damaged record
+                    unknown = True
             unknown = unknown or tc.get("spent_unknown") is True
     if not replies:
         return None

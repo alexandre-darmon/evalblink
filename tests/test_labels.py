@@ -828,3 +828,28 @@ def test_an_empty_list_is_no_label_where_one_is_expected():
     entry = _one(_combo(pairs, evaluation="json_match"))
     assert entry["other"] == 1 and entry["missing"] == 1
     assert "1 of 4 replies had no readable `k`" in labels.findings(entry)[0]
+
+
+def test_a_reply_an_older_record_failed_gives_no_label():
+    """exact_match once failed `billing` plus an invisible character: the labels
+    of such a record must not call it right next to a score that says fail."""
+
+    def case(i, label, passed):
+        return {
+            "id": f"c{i}",
+            "evaluation": "exact_match",
+            "expected": label,
+            "response": label + "\u200b",
+            "match_result": passed,
+            "match_score": float(passed),
+        }
+
+    names = ["bug", "bug", "billing", "billing"]
+    [old] = labels.metrics(
+        {"test_cases": [case(i, n, False) for i, n in enumerate(names)]}
+    )
+    assert old["accuracy"] == 0 and len(old["invented"]) == 2
+    [new] = labels.metrics(
+        {"test_cases": [case(i, n, True) for i, n in enumerate(names)]}
+    )
+    assert new["accuracy"] == 1 and not new["invented"]

@@ -57,6 +57,9 @@ def _terminal_width(monkeypatch):
     80-column terminal, whatever the shell exports (a test about another
     width sets its own)."""
     monkeypatch.setenv("COLUMNS", "80")
+    # On Windows, Rich takes captured output for an old console: one column
+    # less, and plainer table borders.
+    monkeypatch.setattr("rich.console.detect_legacy_windows", lambda: False)
 
 
 @pytest.fixture(autouse=True)

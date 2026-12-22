@@ -438,7 +438,7 @@ Tags are free-form strings attached to test cases. evalblink groups results by t
 
 Aim for roughly 50% easy, 30% medium, 20% edge cases.
 
-**Auto-warning:** any tag scoring below 70% in the best-performing combination is flagged in both the CLI output and the Markdown report:
+**Auto-warning:** any tag scoring below 70% in the best-performing combination, over at least 5 scored test cases, is flagged in both the CLI output and the Markdown report:
 
 ```
 ⚠️  Warning  : edge_case quality is below 70%.
@@ -644,15 +644,15 @@ Running 300 cases (3 models × 2 prompts × 50 test cases), 5 at a time
           QUALITY BY TAG — best combo
           QUALITY BY TAG — best combo
       (anthropic/claude-sonnet-4.6 / v2)
-┏━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━┳━━━━━━━━┳━━━━┓
-┃ Tag         ┃ Cases ┃ Quality ┃ Errors ┃    ┃
-┡━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━╇━━━━━━━━╇━━━━┩
-│ edge_case   │     5 │     60% │      0 │ ⚠️ │
-│ non_english │     4 │     50% │      0 │ ⚠️ │
-│ billing     │    12 │    100% │      0 │    │
-│ easy        │    30 │    100% │      0 │    │
-│ medium      │    15 │    100% │      0 │    │
-└─────────────┴───────┴─────────┴────────┴────┘
+┏━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━┓
+┃ Tag         ┃ Cases ┃ Quality ┃ Errors ┃           ┃
+┡━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━┩
+│ edge_case   │     5 │     60% │      0 │ ⚠️        │
+│ non_english │     4 │     50% │      0 │ few cases │
+│ billing     │    12 │    100% │      0 │           │
+│ easy        │    30 │    100% │      0 │           │
+│ medium      │    15 │    100% │      0 │           │
+└─────────────┴───────┴─────────┴────────┴───────────┘
 
 RECOMMENDATION
 Best quality : anthropic/claude-sonnet-4.6 / v2 (96.0%, 95% CI 87–99%)
@@ -661,7 +661,6 @@ Best value   : openai/gpt-4o-mini / v1 (87.8% · $0.0008/run)
 Fastest      : mistralai/mistral-small-2603 / v2 (p50 0.50 s · 88.0%)
 3 pipeline error(s) excluded from scoring.
 ⚠️  Warning  : edge_case quality is below 70%.
-⚠️  Warning  : non_english quality is below 70%.
 Results saved to results/2026-06-10_143205_customer-support-classification.json
 Markdown report saved to results/2026-06-10_143205_customer-support-classification.md
 

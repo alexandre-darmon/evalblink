@@ -835,7 +835,7 @@ def test_report_regenerates_the_markdown_of_the_run(tmp_path, monkeypatch, old):
     if old:  # a record from before `judge_threshold` was saved
         del record["judge_threshold"]
     md.unlink()
-    assert reporter.write_from_record(record) == str(md)
+    assert Path(reporter.write_from_record(record)) == md
     assert md.read_text() == original
 
 

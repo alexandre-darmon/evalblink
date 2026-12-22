@@ -179,6 +179,10 @@ def _field_metrics(mode, field, cases) -> dict | None:
         if why:
             reasons[why] += 1
         given_keys = [key(v) for v in given_values]
+        if mode == "exact_match" and tc.get("match_result") is False:
+            # The score stands: a record from before exact_match ignored
+            # invisible characters failed this reply, so it gave no label.
+            given_keys = ["\0" + k if k in expected else k for k in given_keys]
         known = {k for k in given_keys if k in index}
         made_up = {k: v for v, k in zip(given_values, given_keys) if k not in index}
         for v in made_up.values():

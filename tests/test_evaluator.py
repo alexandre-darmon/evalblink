@@ -53,6 +53,8 @@ def test_exact_match_ignores_invisible_characters_and_nothing_more():
         ("x\u00b2", "x2"),
         ("a\u2013b", "a-b"),
         ("order  issue", "order issue"),
+        # The flags of England and Scotland differ by their tag characters only.
+        ("\U0001f3f4\U000e0067\U000e007f", "\U0001f3f4\U000e0073\U000e007f"),
     ):
         assert not exact_match(reply, expected), ascii(reply)
 

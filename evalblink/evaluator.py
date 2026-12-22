@@ -429,8 +429,10 @@ def _visible(text):
 def label_key(text):
     """What ``exact_match`` compares: ``text`` in lowercase, without invisible
     characters nor surrounding whitespace. Nothing else is normalized
-    (punctuation, accents, dashes, "x²"): the label must be the one asked for."""
-    return _visible(text).strip().lower()
+    (punctuation, accents, dashes, "x²"): the label must be the one asked for.
+    The tag characters stay: they tell the flags of England and Scotland apart."""
+    kept = "".join(c for c in text if "\U000e0020" <= c <= "\U000e007f" or _visible(c))
+    return kept.strip().lower()
 
 
 def exact_match(response, expected):

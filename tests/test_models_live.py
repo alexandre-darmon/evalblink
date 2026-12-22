@@ -47,7 +47,7 @@ def _configs():
         *sorted(ROOT.glob("docs/guides/*.md")),
     ]
     for path in docs:
-        doc = str(path.relative_to(ROOT))
+        doc = path.relative_to(ROOT).as_posix()
         for block in re.findall(
             r"```yaml\n(.*?)```", path.read_text(encoding="utf-8"), flags=re.DOTALL
         ):

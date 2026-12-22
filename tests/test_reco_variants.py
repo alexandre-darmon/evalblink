@@ -19,6 +19,9 @@ import yaml
 from evalblink import estimate, main, reco, variants
 from evalblink.validator import validate
 
+# As the commands print it: `results\` on Windows.
+RESULTS = os.path.join("results", "")
+
 # ── fakes ────────────────────────────────────────────────────────────────────
 
 CATALOG = {
@@ -110,7 +113,7 @@ advanced_reco:
 
 def _bench(tmp_path, text=BENCH, name="bench.yaml") -> Path:
     path = tmp_path / name
-    path.write_text(text)
+    path.write_text(text, newline="\n")
     return path
 
 
@@ -931,7 +934,7 @@ def test_variants_end_to_end(http, tmp_path, capsys):
 
     [md] = (tmp_path / "results").glob("*.variants-m-advisor.md")
     assert md.name == f"{record.stem}.variants-m-advisor.md"
-    assert f"Report: results/{md.name} (900 prompt + 300 completion" in out
+    assert f"Report: {RESULTS}{md.name} (900 prompt + 300 completion" in out
     report = md.read_text()
     assert "# Prompt variants — Reco" in report
     assert "- **Base prompt:** v1" in report
@@ -1016,7 +1019,7 @@ def test_prompt_option_picks_the_base(http, tmp_path, capsys):
     # a second report on the same run and advisor: numbered, never overwritten
     [first] = (tmp_path / "results").glob("*.variants-m-advisor.md")
     [md] = (tmp_path / "results").glob("*.variants-m-advisor-2.md")
-    assert f"Report: results/{md.name} (" in out
+    assert f"Report: {RESULTS}{md.name} (" in out
     assert "v2-fix" in first.read_text() and "v1-fix" not in first.read_text()
     assert (
         "> No case of the base prompt failed: the `fix` variant tightens and"
@@ -1048,7 +1051,7 @@ def test_prompt_option_may_name_a_prompt_outside_the_scope(http, tmp_path, capsy
     message = _exit_message(
         ["advanced-reco", "bench.yaml", "--variants", "1", "--force"]
     )
-    assert message.startswith("None of advanced_reco.prompts (v1) ran in results/")
+    assert message.startswith(f"None of advanced_reco.prompts (v1) ran in {RESULTS}")
     assert message.endswith("pass --prompt ID to vary another prompt of the config.")
     assert len(calls) == 1
     # the advice keeps its own scope check
@@ -1101,7 +1104,7 @@ def test_a_prompt_of_the_config_that_did_not_run_is_refused(http, tmp_path):
     message = _exit_message(
         ["advanced-reco", "bench.yaml", "--variants", "1", "-p", "v2"]
     )
-    assert message.startswith("Prompt 'v2' did not run in results/")
+    assert message.startswith(f"Prompt 'v2' did not run in {RESULTS}")
     assert message.endswith("pass one of v1.")
     assert calls == []
 
@@ -1147,7 +1150,9 @@ def test_a_run_with_none_of_the_configs_prompts_is_refused(http, tmp_path):
     _bench(tmp_path, other, name="other.yaml")
     calls = http(_reply(THREE))
     message = _exit_message(["advanced-reco", "other.yaml", "--variants", "1"])
-    assert message.startswith("None of the prompts of other.yaml (w1) ran in results/")
+    assert message.startswith(
+        f"None of the prompts of other.yaml (w1) ran in {RESULTS}"
+    )
     assert message.endswith(
         "it is a run of another config of 'Reco'. Run other.yaml first, or pass its"
         " run with --run."
@@ -1223,7 +1228,7 @@ def test_unusable_reply_exits_and_saves_it(http, tmp_path):
     http(_reply("Sure! Here are some ideas: be clearer."))
     message = _exit_message(["advanced-reco", "bench.yaml", "--variants", "2"])
     assert message.startswith("✗  m/advisor: the advisor's reply is not the JSON")
-    assert "the reply is saved in results/" in message
+    assert f"the reply is saved in {RESULTS}" in message
     assert not (tmp_path / "bench.variants.yaml").exists()
     [md] = (tmp_path / "results").glob("*.variants-m-advisor.md")
     text = md.read_text()

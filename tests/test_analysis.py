@@ -407,5 +407,13 @@ def test_cache_use_counts_both_replies_and_only_what_was_spent():
     assert summarize(combos, None)["cache"]["spent_unknown"] is True
 
 
+@pytest.mark.parametrize("cost", [10**400, float("nan"), True, "1", None])
+def test_cache_use_survives_a_damaged_cost(cost):
+    use = cache_use(
+        [_combo("m", "p", 100.0, 0.0, [_reply(from_cache=False, cost=cost)])]
+    )
+    assert use["spent"] == 0 and use["spent_unknown"] is True
+
+
 def test_cache_use_is_none_for_a_record_that_does_not_say():
     assert cache_use([_combo("m", "p", 100.0, 0.0, [_case([], True)])]) is None

@@ -18,6 +18,9 @@ import yaml
 
 from evalblink import main
 
+# As the commands print it: `results\` on Windows.
+RESULTS = os.path.join("results", "")
+
 
 def test_compare_subcommand_dispatches(monkeypatch):
     seen = {}
@@ -1434,11 +1437,11 @@ def test_compare_without_paths_skips_a_copy_of_the_latest_run(
     os.utime(copy, (2_000_000, 2_000_000))  # written last
     assert _run_cli(["compare", "--fail-on-regression", "1"]) == 1
     captured = capsys.readouterr()
-    assert "2026-01-01_000000_b.json → results/" in captured.err
+    assert f"2026-01-01_000000_b.json → {RESULTS}" in captured.err
     assert "REGRESSION: a/b / v1 pass rate -50.0 points" in captured.out
     latest.unlink()  # only the copy is left: no earlier run but 01-01
     assert _run_cli(["compare"]) == 0
-    assert "2026-01-01_000000_b.json → results/baseline.json" in (
+    assert f"2026-01-01_000000_b.json → {RESULTS}baseline.json" in (
         capsys.readouterr().err
     )
 
@@ -1454,7 +1457,9 @@ def test_one_run_is_the_baseline_for_the_latest_run(monkeypatch, tmp_path, capsy
     baseline = tmp_path / "kept" / "baseline.json"
     (tmp_path / "results" / "2026-01-01_000000_b.json").rename(baseline)
     assert _run_cli(["compare", str(baseline), "--fail-on-regression", "5"]) == 1
-    assert "baseline.json → results/2026-01-02_000000_b.json" in capsys.readouterr().err
+    assert (
+        f"baseline.json → {RESULTS}2026-01-02_000000_b.json" in capsys.readouterr().err
+    )
 
 
 def test_a_run_that_breaks_with_new_errors_is_a_regression(monkeypatch, tmp_path):
@@ -1495,7 +1500,7 @@ def test_slices_are_only_compared_with_the_same_slice(monkeypatch, tmp_path, cap
         ("2026-01-04_000000_b", "B", 1, 0, {"tag": ["hard"]}),
     )
     assert _run_cli(["compare"]) == 0  # the two "hard" slices
-    assert "2026-01-02_000000_b.json → results/2026-01-04" in capsys.readouterr().err
+    assert f"2026-01-02_000000_b.json → {RESULTS}2026-01-04" in capsys.readouterr().err
     # Explicitly comparing a slice with a full run: the cases differ.
     path = tmp_path / "results" / "2026-01-04_000000_b.json"
     record = json.loads(path.read_text())
@@ -1517,7 +1522,8 @@ def test_same_second_reruns_order_by_their_number(monkeypatch, tmp_path, capsys)
     )
     assert _run_cli(["compare", "--fail-on-regression", "0"]) == 1
     assert (
-        "000000_b.json → results/2026-01-01_000000_b-2.json" in capsys.readouterr().err
+        f"000000_b.json → {RESULTS}2026-01-01_000000_b-2.json"
+        in capsys.readouterr().err
     )
     assert _run_cli(["report", "2026-01-01_000000_b"]) == 0  # exact id, not ambiguous
 
@@ -1596,7 +1602,7 @@ def test_report_without_a_path_uses_the_latest_run(monkeypatch, tmp_path, capsys
         ("2026-01-02_000000_b", "B", 9, 0),
     )
     assert _run_cli(["report"]) == 0
-    assert "Using results/2026-01-02_000000_b.json" in capsys.readouterr().err
+    assert f"Using {RESULTS}2026-01-02_000000_b.json" in capsys.readouterr().err
     assert (tmp_path / "results" / "2026-01-02_000000_b.md").exists()
     assert not (tmp_path / "results" / "2026-01-01_000000_b.md").exists()
 
@@ -1745,7 +1751,7 @@ def test_a_baseline_with_other_filters_fails_the_regression_check(
     out = " ".join(capsys.readouterr().out.split())
     assert out.startswith("FAIL: no regression check possible.")
     assert (
-        "The latest run of 'B' in results/, results/2026-01-02_000000_b.json, used"
+        f"The latest run of 'B' in results/, {RESULTS}2026-01-02_000000_b.json, used"
         " --tag fact --limit 5, not the same filters as the baseline (no filters)."
     ) in out
     # Without --fail-on-regression it is an error too, with the same reason.
@@ -1842,7 +1848,7 @@ def test_without_arguments_the_latest_run_is_the_one_checked(
     _results_dir(tmp_path, ("2026-01-04_000000_b", "B", 9, 0))
     assert _run_cli(["compare", "--fail-on-regression", "0"]) == 1
     captured = capsys.readouterr()
-    assert "2026-01-02_000000_b.json → results/2026-01-04_000000_b.json" in (
+    assert f"2026-01-02_000000_b.json → {RESULTS}2026-01-04_000000_b.json" in (
         captured.err
     )
     assert "REGRESSION: a/b / v1 pass rate -10.0 points" in captured.out
@@ -2088,7 +2094,7 @@ def test_a_baseline_that_is_the_newest_run_has_nothing_to_check(
     _results_dir(tmp_path, ("2026-01-03_000000_b", "B", 9, 0))
     assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 0
     captured = capsys.readouterr()
-    assert "→ results/2026-01-03_000000_b.json" in captured.err
+    assert f"→ {RESULTS}2026-01-03_000000_b.json" in captured.err
     assert "No regression beyond 0 point(s)." in captured.out
 
 
@@ -2107,7 +2113,7 @@ def test_an_older_baseline_is_compared_with_the_latest_run(
     baseline.write_text((tmp_path / "results" / "2026-01-02_000000_b.json").read_text())
     assert _run_cli(["compare", str(baseline), "--fail-on-regression", "1"]) == 1
     captured = capsys.readouterr()
-    assert "baseline.json → results/2026-01-04_000000_b.json" in captured.err
+    assert f"baseline.json → {RESULTS}2026-01-04_000000_b.json" in captured.err
     assert "REGRESSION: a/b / v1 pass rate -20.0 points" in captured.out
 
 
@@ -2128,7 +2134,7 @@ def test_same_second_reruns_are_ordered_by_their_suffix_for_a_baseline(
     first = tmp_path / "results" / "2026-01-01_000000_b-2.json"
     assert _run_cli(["compare", str(first), "--fail-on-regression", "0"]) == 0
     captured = capsys.readouterr()
-    assert "b-2.json → results/2026-01-01_000000_b-3.json" in captured.err
+    assert f"b-2.json → {RESULTS}2026-01-01_000000_b-3.json" in captured.err
     assert "No regression beyond 0 point(s)." in captured.out
 
 
@@ -2221,7 +2227,7 @@ def test_a_baseline_without_run_id_is_not_any_run_without_one(
     baseline.write_text(json.dumps(record))
     assert _run_cli(["compare", str(baseline), "--fail-on-regression", "0"]) == 1
     captured = capsys.readouterr()
-    assert "baseline.json → results/2026-01-02_000000_b.json" in captured.err
+    assert f"baseline.json → {RESULTS}2026-01-02_000000_b.json" in captured.err
     assert "REGRESSION: a/b / v1 pass rate -50.0 points" in captured.out
 
 
