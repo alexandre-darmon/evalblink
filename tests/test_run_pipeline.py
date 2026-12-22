@@ -803,3 +803,46 @@ def test_verbose_shows_a_python_case_scorer(monkeypatch, capsys):
     lines = _verbose_block(capsys)
     assert lines[-2:] == ["Scorer: check.py:score", "Match result: True"]
     assert not any(line.startswith("Expected:") for line in lines)
+
+
+def test_each_case_says_which_replies_came_from_the_cache(monkeypatch):
+    def case(i):
+        return {
+            "id": f"c{i}",
+            "variables": {"q": str(i)},
+            "criteria": "polite",
+            "evaluation": "llm_judge",
+        }
+
+    config = _config([case(i) for i in range(4)], {"judge_model": "v/judge"})
+    verdict = '{"reasoning": "ok", "score": 5}'
+    unpriced = {"cost_unknown": True}
+    [combo] = _run(
+        monkeypatch,
+        config,
+        [
+            {**_resp("a", 0.25), "from_cache": True, **unpriced},
+            _resp("b", 0.25),
+            {**_resp("c", 0.25), "from_cache": True},
+            {**_resp("d", 0.0), **unpriced},
+        ],
+        [
+            _resp(verdict, 0.5),
+            RuntimeError("down"),  # no reply: neither fresh nor cached
+            {**_resp("not JSON", 0.5), "from_cache": True},  # unusable, but a reply
+            {**_resp(verdict, 0.5), "from_cache": True},
+        ],
+    )
+    keys = ("from_cache", "judge_from_cache", "spent_unknown")
+    assert [tuple(tc.get(k) for k in keys) for tc in combo["test_cases"]] == [
+        (True, False, None),  # the unpriced reply was not paid for again
+        (False, None, None),
+        (True, True, None),
+        (False, True, True),
+    ]
+    assert analysis.cache_use([combo]) == {
+        "replies": 7,
+        "cached": 4,
+        "spent": 0.75,  # c0's judge and c1's candidate
+        "spent_unknown": True,
+    }

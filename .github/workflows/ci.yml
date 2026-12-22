@@ -21,12 +21,19 @@ jobs:
         run: ruff format --check
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # Oldest and newest versions claimed in pyproject classifiers.
-        python-version: ["3.10", "3.13"]
+        os: [ubuntu-latest]
+        python-version: ["3.10", "3.14"]
+        include:
+          # evalblink has code of its own for each (awake.py, paths, encodings).
+          - os: windows-latest
+            python-version: "3.13"
+          - os: macos-latest
+            python-version: "3.13"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -36,6 +43,18 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Run tests
         run: pytest -q
+        env:
+          # The tests read files without naming their encoding.
+          PYTHONUTF8: "1"
+      - name: Run the command with the system's own encoding
+        # The tests above force UTF-8; a Windows user's console and files don't.
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          evalblink demo > demo.txt
+          grep -q "RECOMMENDATION" demo.txt
+          evalblink init --yes --csv starter.yaml > init.txt
+          evalblink validate starter.yaml
 
   build:
     # The same build and artifact upload as a release (publish.yml).

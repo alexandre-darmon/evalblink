@@ -233,3 +233,12 @@ def test_the_action_passes_the_config_as_one_path(config, args, expected):
         check=True,
     )
     assert done.stdout.splitlines() == expected
+
+
+def test_ci_covers_the_claimed_pythons_and_every_system():
+    project = (WORKFLOWS.parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    claimed = re.findall(r"Python :: (3\.\d+)", project)
+    matrix = _load("ci.yml")["jobs"]["test"]["strategy"]["matrix"]
+    assert matrix["python-version"] == [claimed[0], claimed[-1]]
+    systems = {*matrix["os"], *(extra["os"] for extra in matrix["include"])}
+    assert systems == {"ubuntu-latest", "windows-latest", "macos-latest"}

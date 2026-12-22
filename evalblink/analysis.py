@@ -27,7 +27,8 @@ from fractions import Fraction
 
 from . import labels as label_scores
 
-# Any tag whose pass-rate falls below this gets flagged (docs/reference.md: "below 70%").
+# Any tag whose pass-rate falls below this gets flagged (docs/reference.md: "below
+# 70%"), from ``labels.FEW_CASES`` test cases on: fewer give a lead, not a measure.
 WARN_THRESHOLD = 70.0
 
 # Floor on cost so best-value ranking never divides by zero (free models cost $0).
@@ -410,17 +411,21 @@ def flaky_cases(combo) -> list[str]:
 def tag_breakdown(combo) -> list[dict]:
     """Per-tag pass-rate for one combo.
 
-    Returns ``[{"tag", "cases", "scored", "errors", "quality", "warn"}, ...]``. A
+    Returns ``[{"tag", "cases", "scored", "errors", "quality", "warn", "few"}, ...]``. A
     test case carrying several tags counts toward each of them. Quality is the
     pass-rate over **scored** cases only (mean of ``match_result`` as 0/1);
     pipeline failures (``match_score is None`` — a judge API/parse error) are
     excluded from the denominator and tallied under ``errors`` rather than counted
     as a real failure. A tag with no scored cases has ``quality=None`` and never
-    warns. Untagged cases are omitted. Sorted warnings-first, then by tag name.
+    warns. A quality below ``WARN_THRESHOLD`` warns from ``labels.FEW_CASES``
+    scored test cases on (repeats count once); with fewer it is ``few`` instead:
+    one failure is enough to get there. Untagged cases are omitted. Sorted
+    warnings first, then the ``few``, then by tag name.
     """
     passed: dict[str, int] = {}
     scored: dict[str, int] = {}
     counts: dict[str, int] = {}
+    ids: dict[str, set] = {}
     for tc in combo["test_cases"]:
         errored = tc.get("match_score") is None
         for tag in tc.get("tags") or []:
@@ -428,6 +433,7 @@ def tag_breakdown(combo) -> list[dict]:
             if errored:
                 continue
             scored[tag] = scored.get(tag, 0) + 1
+            ids.setdefault(tag, set()).add(str(tc.get("id")))
             if tc["match_result"]:
                 passed[tag] = passed.get(tag, 0) + 1
 
@@ -435,7 +441,8 @@ def tag_breakdown(combo) -> list[dict]:
     for tag, n in counts.items():
         n_scored = scored.get(tag, 0)
         quality = passed.get(tag, 0) / n_scored * 100 if n_scored else None
-        warn = quality is not None and quality < WARN_THRESHOLD
+        low = quality is not None and quality < WARN_THRESHOLD
+        few = low and len(ids[tag]) < label_scores.FEW_CASES
         rows.append(
             {
                 "tag": tag,
@@ -443,11 +450,45 @@ def tag_breakdown(combo) -> list[dict]:
                 "scored": n_scored,
                 "errors": n - n_scored,
                 "quality": quality,
-                "warn": warn,
+                "warn": low and not few,
+                "few": few,
             }
         )
-    rows.sort(key=lambda r: (not r["warn"], r["tag"]))
+    rows.sort(key=lambda r: (not r["warn"], not r["few"], r["tag"]))
     return rows
+
+
+def cache_use(results) -> dict | None:
+    """How much of a run came from the response cache: ``{replies, cached,
+    spent, spent_unknown}`` over every candidate and judge reply. ``spent`` is
+    the cost of the calls the run really made (a combo's ``total_cost`` also
+    counts what its cached replies cost when they were fetched), and
+    ``spent_unknown`` says that some of those calls have no price. ``None`` for
+    a record from before the cases said where their replies came from."""
+    replies = cached = 0
+    spent, unknown = 0.0, False
+    for combo in results:
+        for tc in combo.get("test_cases") or []:
+            for flag, cost in (
+                ("from_cache", "cost"),
+                ("judge_from_cache", "judge_cost"),
+            ):
+                if not isinstance(tc.get(flag), bool):  # no reply, or an old record
+                    continue
+                replies += 1
+                if tc[flag]:
+                    cached += 1
+                elif isinstance(tc.get(cost), (int, float)):
+                    spent += tc[cost]
+            unknown = unknown or tc.get("spent_unknown") is True
+    if not replies:
+        return None
+    return {
+        "replies": replies,
+        "cached": cached,
+        "spent": spent,
+        "spent_unknown": unknown,
+    }
 
 
 def combo_score(combo) -> float | None:
@@ -628,6 +669,8 @@ def summarize(results, quality_threshold, gate=None) -> dict | None:
         "fastest": _brief(fastest) if fastest else None,
         "flaky": sum(len(flaky_cases(c)) for c in results),
         "tag_breakdown": breakdown,
+        # Replies the run read from the cache, and what it really spent.
+        "cache": cache_use(results),
         # Precision / recall per label of the best combo, for a labeling task.
         "labels": label_scores.metrics(top) if top else [],
         "warnings": [r["tag"] for r in breakdown if r["warn"]],

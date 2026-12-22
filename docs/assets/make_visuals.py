@@ -350,11 +350,11 @@ def run_output(fonts):
             ("Cases", 5, True),
             ("Quality", 7, True),
             ("Errors", 6, True),
-            ("", 2, True),
+            ("", 9, True),
         ),
         (
             ("edge_case", "5", ("60%", WARN), "0", "⚠"),
-            ("non_english", "4", ("50%", WARN), "0", "⚠"),
+            ("non_english", "4", "50%", "0", "few cases"),
             ("billing", "12", "100%", "0", ""),
             ("easy", "30", "100%", "0", ""),
             ("medium", "15", "100%", "0", ""),
@@ -407,7 +407,6 @@ def run_output(fonts):
         (
             "3 pipeline error(s) excluded from scoring.",
             "edge_case quality is below 70%.",
-            "non_english quality is below 70%.",
         ),
     )
     y += 32
@@ -606,11 +605,11 @@ def demo(fonts):
             ("Cases", 5, True),
             ("Quality", 7, True),
             ("Errors", 6, True),
-            ("", 2, True),
+            ("", 9, True),
         ),
         (
-            ("bug", "3", ("67%", WARN), "0", "⚠"),
-            ("edge_case", "3", ("67%", WARN), "0", "⚠"),
+            ("bug", "3", "67%", "0", "few cases"),
+            ("edge_case", "3", "67%", "0", "few cases"),
             ("account", "1", "100%", "0", ""),
             ("billing", "3", "100%", "0", ""),
             ("easy", "4", "100%", "0", ""),
@@ -681,11 +680,7 @@ def demo(fonts):
             ("Best value", "liquid/lfm-3-1.7b:free / v1 (85.7% · $0.0000/run)"),
             ("Fastest", "openai/gpt-oss-20b / v1 (p50 0.93 s · 87.5%)"),
         ),
-        (
-            "1 pipeline error(s) excluded from scoring.",
-            "bug quality is below 70%.",
-            "edge_case quality is below 70%.",
-        ),
+        ("1 pipeline error(s) excluded from scoring.",),
     )
     y += 32
     left = c.warning(MARGIN, y - 1)

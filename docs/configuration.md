@@ -164,7 +164,7 @@ Each test case picks its scorer with `evaluation:`, and one benchmark can mix th
 
 | Mode | Passes when | Cost |
 |---|---|---|
-| `exact_match` | the reply is the expected label (case and surrounding spaces ignored) | free |
+| `exact_match` | the reply is the expected label (case, surrounding spaces and invisible characters ignored) | free |
 | `contains` / `not_contains` | every / none of the expected texts appears in the reply | free |
 | `regex` | a Python regular expression matches the reply | free |
 | `json_match` | the reply's JSON has the expected values (extra keys ignored; partial credit shown) | free |
@@ -231,17 +231,17 @@ Running 300 cases (3 models × 2 prompts × 50 test cases), 5 at a time
 │ mistralai/mistral-small-2603 │ v1     │  85.4% (73–93) │       41/48 │      2 │      3936/288 │ $0.000768 │      0.52 s │
 │ mistralai/mistral-small-2603 │ v2     │  88.0% (76–94) │       44/50 │      0 │      5000/300 │ $0.000960 │      0.50 s │
 └──────────────────────────────┴────────┴────────────────┴─────────────┴────────┴───────────────┴───────────┴─────────────┘
-          QUALITY BY TAG — best combo
-      (anthropic/claude-sonnet-4.6 / v2)
-┏━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━┳━━━━━━━━┳━━━━┓
-┃ Tag         ┃ Cases ┃ Quality ┃ Errors ┃    ┃
-┡━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━╇━━━━━━━━╇━━━━┩
-│ edge_case   │     5 │     60% │      0 │ ⚠️ │
-│ non_english │     4 │     50% │      0 │ ⚠️ │
-│ billing     │    12 │    100% │      0 │    │
-│ easy        │    30 │    100% │      0 │    │
-│ medium      │    15 │    100% │      0 │    │
-└─────────────┴───────┴─────────┴────────┴────┘
+             QUALITY BY TAG — best combo
+          (anthropic/claude-sonnet-4.6 / v2)
+┏━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━┓
+┃ Tag         ┃ Cases ┃ Quality ┃ Errors ┃           ┃
+┡━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━┩
+│ edge_case   │     5 │     60% │      0 │ ⚠️        │
+│ non_english │     4 │     50% │      0 │ few cases │
+│ billing     │    12 │    100% │      0 │           │
+│ easy        │    30 │    100% │      0 │           │
+│ medium      │    15 │    100% │      0 │           │
+└─────────────┴───────┴─────────┴────────┴───────────┘
            LABELS — best combo (anthropic/claude-sonnet-4.6 / v2)
 ┏━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━┳━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Label     ┃ Cases ┃ Precision ┃ Recall ┃   F1 ┃ Most often given instead ┃
@@ -260,7 +260,6 @@ Best value   : openai/gpt-4o-mini / v1 (87.8% · $0.0008/run)
 Fastest      : mistralai/mistral-small-2603 / v2 (p50 0.50 s · 88.0%)
 3 pipeline error(s) excluded from scoring.
 ⚠️  Warning  : edge_case quality is below 70%.
-⚠️  Warning  : non_english quality is below 70%.
 Results saved to results/2026-06-10_143205_customer-support-classification.json
 Markdown report saved to results/2026-06-10_143205_customer-support-classification.md
 
@@ -276,7 +275,7 @@ Read it this way:
 - **Score (95% CI)** is the pass rate over the cases that could be scored, then its confidence interval: the range where the true score on cases like yours plausibly is.
 - **Errors** are the cases that got no score: the API call failed, or the judge's reply was unusable, so there was no answer to grade. They are left out of the score, never counted as wrong answers. The docs also call them *pipeline errors*.
 - **Within noise** means too close to call: the gap with the best one is small enough to be luck. Here, with 50 cases, five combos tie: pick on cost (**Best value**) or speed (**Fastest**), or add cases.
-- **Quality by tag** shows where the best combo breaks: a 96 % average can hide 50 % on non-English messages.
+- **Quality by tag** shows where the best combo breaks: a 96 % average can hide 60 % on edge cases. Under 70 % a tag gets a warning, or `few cases` when it has fewer than 5: a lead, not a measure.
 - **Labels** appears when the expected outputs are labels (`exact_match`, or a text field of `json_match` / `weighted_match` rows, one or several per case): per label, how often the model is right when it gives it (**Precision**), how many of its cases it gets (**Recall**), both together (**F1**), and what it most often gave instead. When something stands out, a **TO FIX FIRST** list says what to change in the prompt: a format problem, the label pair most often confused, a label missed or overused, too many labels per reply. Here nothing does: one `account` message was labeled `billing`, once. The Markdown report adds every combo's confusions.
 - The last line is the CI gate. Progress goes to stderr and results to stdout, so `evalblink run bench.yaml > results.txt` keeps only the results.
 

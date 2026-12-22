@@ -54,19 +54,20 @@ Among tied combos, choose on cost (**Best value**) or speed (**Fastest**), or ad
 When you compare many combos at once, some "real" differences are chance: at 5 % each, about one in 20 comparisons reads real when it isn't. Before you settle on a winner picked among many, confirm it on new cases or a rerun.
 
 - **With `repeats`**, a **Flaky** line counts the cases whose repeats disagree. A flaky case is one the model gets right by luck: read it before trusting its pass.
-- **Cost** is per combo for the whole run, judge calls included; **p50 latency** is the median call time. Latency depends on the network and on `concurrency`: compare it within a run, not between a laptop run and a CI run.
+- **From cache**, under the results table, says how many replies were read from the cache instead of asked again, and what the run really spent. Those replies are as old as their first fetch: to test a model as it is today, run with `--no-cache`.
+- **Cost** is per combo for the whole run, judge calls included, cached replies at the cost of their first fetch; **p50 latency** is the median call time. Latency depends on the network and on `concurrency`: compare it within a run, not between a laptop run and a CI run.
 
 ## 3. Look past the average: subgroups
 
-A 96 % average can hide 50 % on the cases that matter. The **Quality by tag** table breaks the best combo's score down by tag, and warns under 70 %:
+A 96 % average can hide 50 % on the cases that matter. The **Quality by tag** table breaks the best combo's score down by tag, and warns under 70 %, from 5 test cases on:
 
 ```
-│ edge_case   │     5 │     60% │      0 │ ⚠️ │
-│ non_english │     4 │     50% │      0 │ ⚠️ │
-│ billing     │    12 │    100% │      0 │    │
+│ edge_case   │     5 │     60% │      0 │ ⚠️        │
+│ non_english │     4 │     50% │      0 │ few cases │
+│ billing     │    12 │    100% │      0 │           │
 ```
 
-- **Look at the size before the percentage.** 50 % on 4 cases is 2 failures: a lead to follow, not a measure. Add cases to a tag before concluding about it.
+- **Look at the size before the percentage.** 50 % on 4 cases is 2 failures: a lead to follow, not a measure. That is what `few cases` says, in place of the warning. Add cases to a tag before concluding about it.
 - **A weak tag is your next prompt change**, or a sign the label definitions are unclear for that kind of input.
 - **With `dev` / `holdout` tags**, a dev score well above the holdout one means the prompt fits the dev cases more than the task.
 - **For another combo than the best, or a single tag:** rerun a slice from the cache, `evalblink run bench.yaml -m <model> -p <prompt>` or `-t non_english`. The cache makes it free.

@@ -98,7 +98,7 @@ def test_write_embeds_insights_in_json_and_markdown(tmp_path, monkeypatch):
     assert data["schema_version"] == 4
     insights = data["insights"]
     assert insights["best_quality"]["model"] == "m/cheap"
-    assert insights["warnings"] == ["edge_case"]
+    assert insights["warnings"] == []  # one case is too few to warn
     assert insights["passed"] is False
 
     md = Path(out["markdown"]).read_text()
@@ -109,7 +109,9 @@ def test_write_embeds_insights_in_json_and_markdown(tmp_path, monkeypatch):
     assert "threshold:**" not in md.replace("CI gate (quality_threshold):**", "")
     assert "Judge model" not in md
     assert "Recommendation" in md
-    assert "edge_case" in md
+    assert "| edge_case | 1 | 0% | 0 | few cases |" in md
+    assert "quality is below" not in md
+    assert "From cache" not in md  # the cases don't say where they came from
 
 
 def test_write_passes_gate_when_no_threshold(tmp_path, monkeypatch):

@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 
-from .evaluator import _extract_json
+from .evaluator import _extract_json, label_key
 
 # Below this, a label's precision / recall / F1 is weak (as the per-tag 70 %).
 LOW = 0.70
@@ -49,7 +49,7 @@ _MADE_UP = "\0made up"
 
 # How each mode's scorer compares two labels.
 _KEYS = {
-    "exact_match": lambda s: s.strip().lower(),
+    "exact_match": label_key,
     "json_match": lambda s: s.strip().casefold(),
     "weighted_match": lambda s: s,
 }

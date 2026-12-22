@@ -4,12 +4,21 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+- **A run says what came from the cache.** `run` printed the cost and latency of cached replies as if it had just called the models. It now adds a line under the results table, and in the Markdown report: `From cache: 42 of 50 replies came from the cache, with the cost and latency of their first fetch. This run spent $0.003000. For fresh replies: --no-cache.` A cached case is marked `(cached)` on its progress line, and the JSON record holds `from_cache` / `judge_from_cache` per case and `insights.cache`. The **Cost** column is unchanged.
+
 ### Changed
+- **No tag warning on a handful of cases.** A tag under 70 % gets its warning from 5 scored test cases on. With fewer, the **Quality by tag** table says `few cases` instead: one failure out of three is a lead, not a measure.
+- **`exact_match` ignores invisible characters** (a zero-width space, a soft hyphen, a byte-order mark), as `contains` already did: a reply that reads `billing` no longer fails `billing`. A score can go up on a rerun, from the cache too. Nothing else is normalized.
 - **The README lists every command**, in a table with one line each. A test keeps it in step with the CLI.
 - **"When to use something else" moved** from the README to [`docs/other-tools.md`](docs/other-tools.md).
 - **The README says how to set the OpenRouter key**, and links to GitHub Discussions for questions.
 - **"How to read the output" in plain words**: each part of the README's explanation starts with what it tells you (`Errors: cases that got no score`, `Within noise: too close to call`).
 - **The docs tell the two CIs apart**: the `95% CI` of a score is its confidence interval, explained in plain words, and the CI gate is the minimum score for continuous integration.
+
+### Tests
+- CI also runs the tests on Windows and macOS, and on Python 3.14, now listed in the package's classifiers.
+- Dependabot no longer raises the minimum version of a dependency when the current requirement already allows the new one.
 
 ## [0.3.0] — 2026-12-18
 

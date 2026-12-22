@@ -67,7 +67,7 @@ Tag each case with its level (`easy`, `medium`, `edge_case`) so the per-tag tabl
 
 ## 5. Tag along a few dimensions
 
-Tags drive the **Quality by tag** table: per-tag pass rate on the best combo, with a warning under 70 %. That table is where a 96 % average turns out to hide 50 % on non-English conversations.
+Tags drive the **Quality by tag** table: per-tag pass rate on the best combo, with a warning under 70 % once the tag has 5 test cases. That table is where a 96 % average turns out to hide 50 % on non-English conversations.
 
 - **Use 2–3 dimensions, not a tag cloud.** For example: the expected label (`billing`), the difficulty (`easy` / `medium` / `edge_case`) and a slice that matters to you (`non_english`, `long`, `channel_chat`).
 - **Name tags consistently.** `non_english` everywhere, never also `foreign` or `non-english`: each spelling is its own row.

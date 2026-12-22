@@ -38,6 +38,25 @@ def test_exact_match_is_case_and_whitespace_insensitive():
     assert not exact_match("order_issue", "billing")
 
 
+def test_exact_match_ignores_invisible_characters_and_nothing_more():
+    for reply in (
+        "billing\u200b",
+        "\ufeffbilling",
+        "bill\u00ading",
+        "billing \u200b\n",
+    ):
+        assert exact_match(reply, "billing"), ascii(reply)
+        assert exact_match("billing", reply), ascii(reply)
+    # Visible differences still fail, the ones NFKC would hide included.
+    for reply, expected in (
+        ("billing.", "billing"),
+        ("x\u00b2", "x2"),
+        ("a\u2013b", "a-b"),
+        ("order  issue", "order issue"),
+    ):
+        assert not exact_match(reply, expected), ascii(reply)
+
+
 # --- _extract_json ----------------------------------------------------------
 
 

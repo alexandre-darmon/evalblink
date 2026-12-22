@@ -173,8 +173,17 @@ def test_every_mode_scores_and_a_rerun_comes_from_the_cache(run, server, tmp_pat
     assert len(server.calls()) == 18 + 2  # and the judge's
     assert list((tmp_path / "results").glob("*.md"))
 
+    assert "From cache" not in first.out and "(cached)" not in first.err
+
     again = run("run", "b.yaml")
     assert again.code == 0 and len(server.calls()) == 20  # nothing new
+    assert "From cache: 20 of 20 replies" in again.out, again
+    assert "This run spent $0.000000." in again.out
+    assert again.err.count("(cached)") == 18  # one progress line per case
+    use = records(tmp_path)[-1]["insights"]["cache"]
+    assert (use["replies"], use["cached"], use["spent"]) == (20, 20, 0)
+    last = sorted((tmp_path / "results").glob("*.md"), key=lambda p: p.stat().st_mtime)
+    assert "**From cache:** 20 of 20" in last[-1].read_text(encoding="utf-8")
     compared = run("compare", "--fail-on-regression", "0")
     assert compared.code == 0, compared
     assert run("history").out.count("E2E") >= 2

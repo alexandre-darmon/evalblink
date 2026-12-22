@@ -5,11 +5,14 @@ All pure — no API, no I/O.
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
 from evalblink.analysis import (
     best_quality,
     best_value,
+    cache_use,
     combo_score,
     fail_safe_score,
     summarize,
@@ -19,13 +22,16 @@ from evalblink.analysis import (
 _AUTO = object()
 
 
+_IDS = itertools.count()
+
+
 def _case(tags, match_result, match_score=_AUTO):
     # A real (scored) case derives match_score from match_result; pass
     # match_score=None to model a pipeline error (judge API/parse failure).
     if match_score is _AUTO:
         match_score = 1.0 if match_result else 0.0
     return {
-        "id": "c",
+        "id": f"c{next(_IDS)}",
         "tags": tags,
         "match_result": match_result,
         "match_score": match_score,
@@ -66,11 +72,13 @@ def test_tag_breakdown_counts_multi_tag_cases_toward_each_tag():
         "errors": 0,
         "quality": 100.0,
         "warn": False,
+        "few": False,
     }
-    # "order" appears on a passing and a failing case → 50%.
+    # "order" appears on a passing and a failing case → 50%, on too few to warn.
     assert rows["order"]["cases"] == 2
     assert rows["order"]["quality"] == 50.0
-    assert rows["order"]["warn"] is True
+    assert rows["order"]["warn"] is False
+    assert rows["order"]["few"] is True
     assert rows["edge_case"]["quality"] == 0.0
 
 
@@ -86,6 +94,7 @@ def test_tag_breakdown_excludes_pipeline_errors_from_denominator():
         "errors": 1,
         "quality": 100.0,
         "warn": False,
+        "few": False,
     }
 
 
@@ -106,19 +115,36 @@ def test_tag_breakdown_warn_boundary_at_70():
     assert tag_breakdown(below)[0]["warn"] is True
 
 
-def test_tag_breakdown_sorts_warnings_first_then_by_name():
+def test_tag_breakdown_warns_from_five_scored_test_cases_on():
+    def row(cases):
+        [row] = tag_breakdown(_combo("m", "p", 0, 0, cases))
+        return row["warn"], row["few"]
+
+    four = [_case(["t"], False) for _ in range(4)]
+    assert row(four) == (False, True)
+    assert row([*four, _case(["t"], False)]) == (True, False)
+    # A pipeline error is no evidence, and neither is a repeat of a case.
+    assert row([*four, _error_case(["t"])]) == (False, True)
+    repeats = [{**tc, "sample": n} for tc in four for n in range(3)]
+    assert row(repeats) == (False, True)
+    # At or above 70 % there is nothing to say, however few the cases.
+    assert row([_case(["t"], True)]) == (False, False)
+
+
+def test_tag_breakdown_sorts_warnings_then_few_then_by_name():
     combo = _combo(
         "m",
         "p",
         0,
         0,
         [
-            _case(["zebra"], True),  # 100% no warn
-            _case(["alpha"], False),  # 0% warn
-            _case(["beta"], False),  # 0% warn
+            _case(["aaa"], True),  # 100%
+            *(_case(["zebra"], False) for _ in range(5)),  # 0%: warns
+            *(_case(["yak"], False) for _ in range(5)),  # 0%: warns
+            _case(["mule"], False),  # 0% of one case: few
         ],
     )
-    assert [r["tag"] for r in tag_breakdown(combo)] == ["alpha", "beta", "zebra"]
+    assert [r["tag"] for r in tag_breakdown(combo)] == ["yak", "zebra", "mule", "aaa"]
 
 
 def test_tag_breakdown_omits_untagged_cases():
@@ -160,7 +186,7 @@ def test_summarize_gate_above_below_and_at_threshold():
 
 
 def test_summarize_no_threshold_passes():
-    top = _combo("m", "p", 10.0, 0.0, [_case(["t"], False)])
+    top = _combo("m", "p", 10.0, 0.0, [_case(["t"], False) for _ in range(5)])
     s = summarize([top], None)
     assert s["passed"] is True
     assert s["warnings"] == ["t"]
@@ -354,3 +380,32 @@ def test_a_rate_equal_to_the_threshold_passes_whatever_the_rounding():
                 continue
             combo = {"success": success, "total": total}
             assert fail_safe_score(combo) == 100 * success // total
+
+
+# ── what came from the cache ──────────────────────────────────────────────────
+
+
+def _reply(**fields):
+    return {**_case([], True), "cost": 0.25, "judge_cost": 0.5, **fields}
+
+
+def test_cache_use_counts_both_replies_and_only_what_was_spent():
+    cases = [
+        _reply(from_cache=True, judge_from_cache=False),
+        _reply(from_cache=False),  # not judged: no judge reply
+        _reply(),  # an API error: no reply at all
+    ]
+    combos = [_combo("m", "p", 100.0, 0.0, cases[:1])]
+    combos.append(_combo("m", "q", 100.0, 0.0, cases[1:]))
+    assert cache_use(combos) == {
+        "replies": 3,
+        "cached": 1,
+        "spent": 0.75,
+        "spent_unknown": False,
+    }
+    combos[1]["test_cases"][0]["spent_unknown"] = True
+    assert summarize(combos, None)["cache"]["spent_unknown"] is True
+
+
+def test_cache_use_is_none_for_a_record_that_does_not_say():
+    assert cache_use([_combo("m", "p", 100.0, 0.0, [_case([], True)])]) is None
