@@ -4,9 +4,12 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.3.1] — 2026-12-23
+
+A patch release: a run now says what came from the cache, a low score on a handful of cases no longer raises a tag warning, and a ready-made prompt turns your existing tests into a benchmark file.
+
 ### Added
 - **A run says what came from the cache.** `run` printed the cost and latency of cached replies as if it had just called the models. It now adds a line under the results table, and in the Markdown report: `From cache: 42 of 50 replies came from the cache, with the cost and latency of their first fetch. This run spent $0.003000. For fresh replies: --no-cache.` A cached case is marked `(cached)` on its progress line, and the JSON record holds `from_cache` / `judge_from_cache` per case and `insights.cache`. The **Cost** column is unchanged.
-
 - **A prompt that turns your tests into a benchmark file.** [`docs/config-prompt.md`](docs/config-prompt.md): paste it with your tests (a list, a spreadsheet, assertions in code) into any AI assistant to get the YAML, ready for `evalblink validate`. It copies expected outputs word for word and lists the tests it had to leave out.
 
 ### Changed
@@ -237,7 +240,8 @@ A minor release: calling OpenAI's and Anthropic's own APIs (`openai:`, `anthropi
 
 First release: `run`, `validate`, `compare` (`--detailed`), `report`, `history`, `models`, `init` and `cache`, with exact-match, weighted-match and LLM-as-judge scoring through OpenRouter.
 
-[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/alexandre-darmon/evalblink/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/alexandre-darmon/evalblink/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/alexandre-darmon/evalblink/compare/v0.2.1...v0.2.2
