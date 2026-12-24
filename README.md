@@ -147,13 +147,13 @@ test_cases:
 
 ## A real result
 
-[`benchmarks/support-triage/`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/README.md): five models sort 120 public bank messages into 8 intents, from label names alone or with definitions. On 24 December 2026: 1,200 calls, no errors, $0.16.
+[`benchmarks/support-triage/`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/README.md): five models sort 120 public bank messages into 8 intents, from label names alone or with definitions. 1,200 calls, $0.16, on 24 December 2026.
 
 - **Eight of ten model and prompt pairs are too close to call**, from 90.8 % to 94.2 %.
 - **Price didn't buy quality here.** `anthropic/claude-haiku-5.5` ($0.0034 for all 120) and `openai/gpt-5.6-terra` ($0.0707) both reached 93.3 %, each with its better prompt.
 - **The prompt with definitions moved one model beyond noise**: `google/gemini-3.1-flash-lite`, from 85.8 % to 93.3 %.
 
-[Full report](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/result.md) and [its limits](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/README.md#the-result).
+[Full report](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/result.md), [six more models](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/README.md#six-more-models), [limits](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/README.md#the-result).
 
 ## Why evalblink
 
