@@ -157,7 +157,7 @@ def test_a_release_is_checked_from_pypi_after_the_upload():
     assert _needs(job) == {"publish-pypi"}
     script = "\n".join(step.get("run", "") for step in job["steps"])
     assert "evalblink==$version" in script
-    assert "examples/*.yaml benchmarks/*.yaml" in script
+    assert "examples/*.yaml benchmarks/*.yaml benchmarks/*/*.yaml" in script
     assert 'evalblink" validate' in script
 
 

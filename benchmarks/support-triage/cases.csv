@@ -1,0 +1,121 @@
+id,message,expected_output,tags
+row_0001,How do I locate my card?,card_arrival,delivery
+row_0005,My card has not arrived yet.,card_arrival,delivery
+row_0008,i have not received my card,card_arrival,delivery
+row_0013,I still don't have my card after 2 weeks.  What should I do?,card_arrival,delivery
+row_0016,"I have been waiting longer than expected for my bank card, could you provide information on when it will arrive?",card_arrival,delivery
+row_0017,I've been waiting longer than expected for my card.,card_arrival,delivery
+row_0018,Why hasn't my card been delivered?,card_arrival,delivery
+row_0019,Where is my new card? I have been waiting a week!,card_arrival,delivery
+row_0021,"I did not get my card yet, is it lost?",card_arrival,delivery
+row_0022,Status of the card I ordered.,card_arrival,delivery
+row_0031,My card hasn't arrived yet.,card_arrival,delivery
+row_0037,"I'm starting to think my card is lost because it still hasn't arrived, can you help?",card_arrival,delivery
+row_0038,Is there tracking info available?,card_arrival,delivery
+row_0039,What is the tracking number for the card you sent?,card_arrival,delivery
+row_0040,Where is the tracking number for the card you sent me?,card_arrival,delivery
+row_0282,my card was not in the mail again can you advise?,card_delivery_estimate,delivery
+row_0283,i need my card quick,card_delivery_estimate,delivery
+row_0284,How long will it take to get to me?,card_delivery_estimate,delivery
+row_0289,When can I expect my card to be delivered to the US?,card_delivery_estimate,delivery
+row_0291,Does delivery to the US take long?,card_delivery_estimate,delivery
+row_0292,How long will it take to arrive?,card_delivery_estimate,delivery
+row_0293,Can I have my card delivered on a specific day?,card_delivery_estimate,delivery
+row_0298,When should I expect my card?,card_delivery_estimate,delivery
+row_0302,"Ordered awhile back, what is the ETA in the US?",card_delivery_estimate,delivery
+row_0305,When will the card arrive?,card_delivery_estimate,delivery
+row_0312,When can I expect to receive my new card?,card_delivery_estimate,delivery
+row_0313,I am waiting for my card to arrive.,card_delivery_estimate,delivery
+row_0314,I need my card as soon as possible.,card_delivery_estimate,delivery
+row_0317,When will my card arrive?,card_delivery_estimate,delivery
+row_0320,Can I have it be delivered at a certain time?,card_delivery_estimate,delivery
+row_0443,"Someone stole my card. I need to report it stolen. I made a police report already, but how do I report it with you?",lost_or_stolen_card,card_security
+row_0444,"I cant find my card, it's gone.",lost_or_stolen_card,card_security
+row_0445,My card is lost! What can I do?,lost_or_stolen_card,card_security
+row_0446,I lost my card,lost_or_stolen_card,card_security
+row_0453,My card is gone I think it was stolen,lost_or_stolen_card,card_security
+row_0454,Is a copy of the police report necessary for completing the report process?,lost_or_stolen_card,card_security
+row_0455,I lost my wallet today with all my credit cards. Will you please block the card and send a replacement?,lost_or_stolen_card,card_security
+row_0458,Help!  I can't find my card.,lost_or_stolen_card,card_security
+row_0460,I need help with a lost card,lost_or_stolen_card,card_security
+row_0463,I think I lost my card . I dont know how long it has been missing. Can you see if maybe someone else has been using it?,lost_or_stolen_card,card_security
+row_0466,My bags were stolen. I need a new card but need to cancel the stolen one.,lost_or_stolen_card,card_security
+row_0469,My card got lost.,lost_or_stolen_card,card_security
+row_0471,How do I report my card lost or stolen?,lost_or_stolen_card,card_security
+row_0475,How do I report a stolen card?,lost_or_stolen_card,card_security
+row_0476,"Somebody has stolen my card, I need help please.",lost_or_stolen_card,card_security
+row_1404,My card was used without my permission.,compromised_card,card_security
+row_1406,Freeze my account it's been hacked.,compromised_card,card_security
+row_1407,"There are transactions I didn't make, someone else must have used my card.",compromised_card,card_security
+row_1412,What do I do if I think my card was improperly used?,compromised_card,card_security
+row_1414,"I think my identity has been stolen, can you check on unauthorized charges?",compromised_card,card_security
+row_1417,Can I use app to freeze account and dispute fraud?,compromised_card,card_security
+row_1418,My card is being used online to make a bunch of purchases! Someone else is using it fraudulently. Can you help me freeze it?,compromised_card,card_security
+row_1421,It seems someone used my card! There are a few transactions from a small town in the middle of nowhere that I definitely have not made! Please prevent them from using it immediately!,compromised_card,card_security
+row_1422,How do I freeze my card using the app?,compromised_card,card_security
+row_1425,"The transactions showing up are strange, I think my card was used without me knowing.",compromised_card,card_security
+row_1429,I think someone got my card details and used it because there are transactions i don't recognize. What do I do now?,compromised_card,card_security
+row_1430,Someone else used my card!,compromised_card,card_security
+row_1433,"There are a few transaction that I don't recognize, I think someone managed to get my card details and use it.",compromised_card,card_security
+row_1437,I think someone copied the numbers on my card and is using them.,compromised_card,card_security
+row_1438,What should I do if I think someone is using my card.,compromised_card,card_security
+row_1081,I have a strange payment in my statement,card_payment_not_recognised,unexpected_payment
+row_1082,There is a charge on my card that I did not make,card_payment_not_recognised,unexpected_payment
+row_1084,There is a payment that is not mine in the app.  Please advise/,card_payment_not_recognised,unexpected_payment
+row_1089,there is a transaction on my account that i didnt make,card_payment_not_recognised,unexpected_payment
+row_1093,There are some strange charges on my card that I didn't make from a few days ago.  Is my card stolen and if so should I cancel it?  Will I get refunded the charges?,card_payment_not_recognised,unexpected_payment
+row_1095,I have a payment I didn't do,card_payment_not_recognised,unexpected_payment
+row_1096,There is a payment that is not mine.,card_payment_not_recognised,unexpected_payment
+row_1105,I have a payment listed in error.,card_payment_not_recognised,unexpected_payment
+row_1106,What can I do about some payments on my card I didn't make.  Please put a freeze on my card till we can figure this out.,card_payment_not_recognised,unexpected_payment
+row_1107,I'm not familiar with a card payment.,card_payment_not_recognised,unexpected_payment
+row_1111,I see a charge on my account that I don't recall making. I feel like my account may have been compromised.,card_payment_not_recognised,unexpected_payment
+row_1113,Somebody used my card to make a purchase,card_payment_not_recognised,unexpected_payment
+row_1114,There's a recent charge on my card that I know I didn't make because I've never seen the name before. Can we investigate this?,card_payment_not_recognised,unexpected_payment
+row_1118,There is a fraudulent charge on my statement.,card_payment_not_recognised,unexpected_payment
+row_1119,What is the payment in my account that I did not do?,card_payment_not_recognised,unexpected_payment
+row_1963,Why am I being charged twice fro a restaurant?,transaction_charged_twice,unexpected_payment
+row_1964,I would like to know why I was charged twice for my purchase.,transaction_charged_twice,unexpected_payment
+row_1968,I have a duplicate payment showing up on the app. How do I stop myself being charged for the thing twice?,transaction_charged_twice,unexpected_payment
+row_1976,I think something may have happened that caused a charge to show up twice.,transaction_charged_twice,unexpected_payment
+row_1977,Why is there a transaction that shows multiple times?,transaction_charged_twice,unexpected_payment
+row_1981,Hello. I checked my transactions and saw I was double charged on my card for a restaurant visit. I would like to get my money back.,transaction_charged_twice,unexpected_payment
+row_1983,Transactions on my card look really weird. I've been charged twice for a couple things this week! Please check this and return the double charged ones.,transaction_charged_twice,unexpected_payment
+row_1987,I've been charged more than once for the same transaction,transaction_charged_twice,unexpected_payment
+row_1988,My card has been charged two separate times for a single transaction.,transaction_charged_twice,unexpected_payment
+row_1991,I see that I have been charged multiple times for the same transaction.,transaction_charged_twice,unexpected_payment
+row_1992,I was double charged,transaction_charged_twice,unexpected_payment
+row_1993,I have multiple charges on the same transaction.,transaction_charged_twice,unexpected_payment
+row_1994,"Looks like my card payment was duplicated. I went to pay at the store earlier, got declined once,second time it works. App still stays pending for one of the payments. Can you please remove one of them as it's wrong and clearly was declined?",transaction_charged_twice,unexpected_payment
+row_1998,I have a duplicate payment showing,transaction_charged_twice,unexpected_payment
+row_2000,What are my remedies if I think I was charged twice for the same expense?,transaction_charged_twice,unexpected_payment
+row_1681,"Hello- It is urgent I get a refund on this product. The merchant has not been helpful, what can I do now to get this resolved ASAP?",request_refund,refund
+row_1682,Can I receive a refund for my item?,request_refund,refund
+row_1685,I need to do a refund,request_refund,refund
+row_1686,I need a refund on an item I have not received.  Am I able to simply cancel the payment?  I don't know how to do this.,request_refund,refund
+row_1690,"I wasn't charged the correct amount for an item I purchased, how can I fix this?",request_refund,refund
+row_1696,"I ordered something ages ago online but it's simply not arriving. I've got enough! Give me back my money, I'm not paying these people.",request_refund,refund
+row_1700,I bought something but now I would like a refund. How do I do that?,request_refund,refund
+row_1703,How do I cancel a previous purchase,request_refund,refund
+row_1705,How do I claim a refund?,request_refund,refund
+row_1706,"I don't want the item, I bought it on accident, can I get a refund?",request_refund,refund
+row_1707,Hello I changed my mind and really need a refund on one of things I bought recently. Can you please cancel the transaction and get my money back. Please it's urgent.,request_refund,refund
+row_1712,I want to reverse a purchase. Can I cancel it?,request_refund,refund
+row_1713,I am chatting about an order from a long while back.  I never got it to this day and am deeply upset by this!  I want all of my money back!  I just can not accept paying for something I never got.,request_refund,refund
+row_1714,I bought this item and was charged the wrong amount can I get a refund?,request_refund,refund
+row_1716,What's the refund process?,request_refund,refund
+row_1761,The refund isn't showing up on my account.,Refund_not_showing_up,refund
+row_1762,My refund is missing from my statement.,Refund_not_showing_up,refund
+row_1765,There's a refund missing from my statement,Refund_not_showing_up,refund
+row_1766,"I need help. I asked for a refund from a merchant a while ago, but I have not gotten my money back. I keep checking my account, but nothing is showing up. What should I do now?",Refund_not_showing_up,refund
+row_1767,I am awaiting my refund,Refund_not_showing_up,refund
+row_1768,How long does it take for a refund?,Refund_not_showing_up,refund
+row_1769,"Help! I keep checking my account, but my refund is not showing. I requested that a seller refund my money a while back, but there is no money showing in my account. What can you do for me?",Refund_not_showing_up,refund
+row_1776,I bought something and returned it and the money from the return isn't in my account.,Refund_not_showing_up,refund
+row_1785,I requested a refund from a store but it hasn't arrived.,Refund_not_showing_up,refund
+row_1788,My refund doesn't seem to be showing on my statement.,Refund_not_showing_up,refund
+row_1789,I am not seeing a refund in my statement.,Refund_not_showing_up,refund
+row_1790,Why can't I see a recent refund in my statement?,Refund_not_showing_up,refund
+row_1791,"I did what you told me earlier and contacted the seller for a refund directly, but nothing is happening! It's been a week and I still haven't got anything. Please just give me back my money",Refund_not_showing_up,refund
+row_1792,Where is my refund? I have been checking my account all day.,Refund_not_showing_up,refund
+row_1795,Why doesn't a return show up im my account from a purchase I made?,Refund_not_showing_up,refund
