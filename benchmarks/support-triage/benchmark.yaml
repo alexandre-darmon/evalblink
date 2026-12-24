@@ -1,0 +1,71 @@
+# benchmarks/support-triage/benchmark.yaml: sort 120 bank customer messages into 8 intents.
+#
+#   evalblink run benchmarks/support-triage/benchmark.yaml --dry-run   # what it would cost
+#   evalblink run benchmarks/support-triage/benchmark.yaml             # needs OPENROUTER_API_KEY
+#
+# The messages and labels come from Banking77 (PolyAI, CC BY 4.0): see README.md here.
+name: "Support triage"
+
+models:
+  # One small model from each of four vendors, and one larger model.
+  - "anthropic/claude-haiku-5.5"
+  - "google/gemini-3.1-flash-lite"
+  - "mistralai/mistral-5-flash"
+  - "openai/gpt-5.6-luna"
+  - "openai/gpt-5.6-terra"
+
+inference:
+  temperature: 0
+  max_tokens: 2048          # headroom for models that reason before they answer
+
+concurrency: 10           # 1,200 calls: ten at a time
+
+evaluation: exact_match     # the reply must be the label, and nothing else
+
+prompts:
+  # The label names alone.
+  - id: "labels"
+    system: |-
+      You sort messages sent to a bank's customer support.
+      Answer with exactly one label from the list, and nothing else.
+    template: |-
+      Labels:
+      {{ labels }}
+
+      Message: {{ message }}
+
+  # The same, with what each label means and a rule for ties. Written before any model ran, and not
+  # adjusted to the results.
+  - id: "definitions"
+    system: |-
+      You sort messages sent to a bank's customer support.
+      Answer with exactly one label from the list, and nothing else.
+      When two labels could fit, choose the one that matches what the customer needs done.
+    template: |-
+      Labels:
+      {{ definitions }}
+
+      Message: {{ message }}
+
+variables:
+  labels: |-
+    card_arrival
+    card_delivery_estimate
+    lost_or_stolen_card
+    compromised_card
+    card_payment_not_recognised
+    transaction_charged_twice
+    request_refund
+    Refund_not_showing_up
+  definitions: |-
+    card_arrival: the customer already ordered a card and asks where it is, or says it has not come
+    card_delivery_estimate: a general question about how long card delivery takes, or about choosing a delivery date
+    lost_or_stolen_card: the customer no longer has the card, because it is lost or was stolen
+    compromised_card: someone else may be using the card or its details
+    card_payment_not_recognised: a card payment on the account that the customer did not make or does not recognise
+    transaction_charged_twice: the same payment was taken more than once
+    request_refund: the customer wants their money back for a purchase
+    Refund_not_showing_up: a refund was already requested or promised, but is not on the account
+
+test_cases:
+  file: cases.csv

@@ -147,9 +147,13 @@ test_cases:
 
 ## A real result
 
-The demo is that recorded run, unedited: a ticket triage benchmark with one prompt, 2 models and 8 test cases, run on 18 December 2026. `openai/gpt-oss-20b` passed 7 of 8 for $0.000121. The free `liquid/lfm-3-1.7b:free` passed 6 of the 7 it answered; one call failed. evalblink says it can't separate them on 8 cases, and that is the right answer: a test set this small only shows large differences.
+[`benchmarks/support-triage/`](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/README.md): five models sort 120 public bank messages into 8 intents, from label names alone or with definitions. On 24 December 2026: 1,200 calls, no errors, $0.16.
 
-A larger benchmark, `benchmarks/support-triage/`, is in preparation. Its result will replace this section.
+- **Eight of ten model and prompt pairs are too close to call**, from 90.8 % to 94.2 %.
+- **Price didn't buy quality here.** `anthropic/claude-haiku-5.5` ($0.0034 for all 120) and `openai/gpt-5.6-terra` ($0.0707) both reached 93.3 %, each with its better prompt.
+- **The prompt with definitions moved one model beyond noise**: `google/gemini-3.1-flash-lite`, from 85.8 % to 93.3 %.
+
+[Full report](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/result.md) and [its limits](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/README.md#the-result).
 
 ## Why evalblink
 

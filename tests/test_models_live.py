@@ -37,7 +37,7 @@ _NETWORK = {
 
 def _configs():
     for path in sorted(
-        [*ROOT.glob("benchmarks/*.yaml"), *ROOT.glob("examples/*.yaml")]
+        [*ROOT.glob("benchmarks/**/*.yaml"), *ROOT.glob("examples/*.yaml")]
     ):
         yield path.name, yaml.safe_load(path.read_text())
     docs = [

@@ -113,6 +113,6 @@ jobs:
           test "$("$RUNNER_TEMP/venv/bin/evalblink" --version | awk '{print $NF}')" = "$version"
       - name: Validate every shipped config with it
         run: |
-          for config in examples/*.yaml benchmarks/*.yaml; do
+          for config in examples/*.yaml benchmarks/*.yaml benchmarks/*/*.yaml; do
             "$RUNNER_TEMP/venv/bin/evalblink" validate "$config"
           done

@@ -33,8 +33,9 @@ DOCS = [
     *sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob("docs/*.md")),
     *sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob("docs/guides/*.md")),
 ]
-# The shipped configs: one per evaluation mode, one per setup.
-BENCHMARKS = sorted([*ROOT.glob("benchmarks/*.yaml"), *ROOT.glob("examples/*.yaml")])
+# The shipped configs: one per evaluation mode, the larger benchmarks in their own
+# folder, one per setup.
+BENCHMARKS = sorted([*ROOT.glob("benchmarks/**/*.yaml"), *ROOT.glob("examples/*.yaml")])
 
 
 def _yaml_blocks(doc):
@@ -327,6 +328,7 @@ def test_readme_sections_in_order():
 
 REPO = "https://github.com/alexandre-darmon/evalblink"
 LINKED_DOCS = [
+    "benchmarks/support-triage/README.md",
     "README.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
@@ -677,3 +679,23 @@ def test_both_configs_of_the_prompt_page_are_checked():
     # The format sample inside the prompt, then the example; neither warns.
     blocks = [yaml.safe_load(b) for b in _yaml_blocks("docs/config-prompt.md")]
     assert [validate(b) for b in blocks] == [([], []), ([], [])]
+
+
+def test_support_triage_labels_match_its_cases():
+    folder = ROOT / "benchmarks" / "support-triage"
+    config = main.load_config(str(folder / "benchmark.yaml"))
+    cases = config["test_cases"]
+    labels = config["variables"]["labels"].split()
+    defined = [
+        line.split(":")[0] for line in config["variables"]["definitions"].splitlines()
+    ]
+    assert defined == labels
+    counts = {label: 0 for label in labels}
+    for case in cases:
+        counts[case["expected_output"]] += 1
+    assert set(counts.values()) == {15}
+    assert len({case["variables"]["message"] for case in cases}) == len(cases) == 120
+    # The dataset's license asks for the credit to travel with the data.
+    credit = (folder / "README.md").read_text(encoding="utf-8")
+    assert "PolyAI" in credit
+    assert "https://creativecommons.org/licenses/by/4.0/" in credit

@@ -4,6 +4,9 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+- **A 120-case benchmark on public data**, [`benchmarks/support-triage/`](benchmarks/support-triage/README.md): bank customer messages to sort into 8 intents, two prompts, five models. The messages are drawn at random from 8 easily confused intents of Banking77 (PolyAI, CC BY 4.0). Its first result, on 1,200 calls, replaces the eight-case one in the README.
+
 ## [0.3.1] — 2026-12-23
 
 A patch release: a run now says what came from the cache, a low score on a handful of cases no longer raises a tag warning, and a ready-made prompt turns your existing tests into a benchmark file.
