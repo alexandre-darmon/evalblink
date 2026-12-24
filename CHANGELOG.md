@@ -5,7 +5,7 @@ All notable changes to evalblink. The format follows [Keep a Changelog](https://
 ## [Unreleased]
 
 ### Added
-- **A 120-case benchmark on public data**, [`benchmarks/support-triage/`](benchmarks/support-triage/README.md): bank customer messages to sort into 8 intents, two prompts, five models. The messages are drawn at random from 8 easily confused intents of Banking77 (PolyAI, CC BY 4.0). Its first result, on 1,200 calls, replaces the eight-case one in the README.
+- **A 120-case benchmark on public data**, [`benchmarks/support-triage/`](benchmarks/support-triage/README.md): bank customer messages to sort into 8 intents, two prompts, five models. The messages are drawn at random from 8 easily confused intents of Banking77 (PolyAI, CC BY 4.0). Its first result, on 1,200 calls, replaces the eight-case one in the README. `more-models.yaml` runs six more models, Qwen, DeepSeek, GLM and MiniMax among them, on the same cases with the shorter prompt.
 
 ## [0.3.1] — 2026-12-23
 

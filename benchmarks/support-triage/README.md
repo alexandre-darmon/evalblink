@@ -38,12 +38,38 @@ Run on 24 December 2026, through OpenRouter: 1,200 calls, no errors, $0.16 in to
 | `openai/gpt-5.6-terra` | 86.7 % · $0.0410 | 93.3 % · $0.0707 | within noise (p = 0.057) |
 | `google/gemini-3.1-flash-lite` | 85.8 % · $0.0039 | 93.3 % · $0.0078 | beyond noise (p = 0.012) |
 
-The cost is for the 120 messages.
+The cost is for the 120 messages. [Six more models](#six-more-models) ran with `labels` later that day.
 
 - **Seven combos can't be told apart from the best**, `labels` with `mistral-5-flash`. Only `labels` with `gemini-3.1-flash-lite` and with `gpt-5.6-terra` are behind it beyond noise.
 - **The gain from `definitions` is a lead, not a proof.** Five models were tested, and with five tests one p-value of 0.012 is weaker evidence than it looks.
-- **Part of the errors come from the labels.** Two messages failed in all ten combos: "I am waiting for my card to arrive." and "my card was not in the mail again can you advise?" are published as `card_delivery_estimate`, and every model answered `card_arrival`.
+- **Part of the errors come from the labels.** Two messages failed in all ten combos, and with the six models below: "I am waiting for my card to arrive." and "my card was not in the mail again can you advise?" are published as `card_delivery_estimate`, and every model answered `card_arrival`.
 - **One run, one day.** Each message was sent once per combo, and hosted models change.
+
+## Six more models
+
+[`more-models.yaml`](more-models.yaml) runs the same 120 messages, the same `labels` prompt and the same settings on six models whose weights are published. Run on 24 December 2026, after the first run: 720 calls, one without an answer, $0.03 in total. All eleven models with `labels`:
+
+| Model | Correct | Cost | Behind the best? |
+|---|---|---|---|
+| `mistralai/mistral-5-flash` | 113 · 94.2 % | $0.0051 | the best |
+| `anthropic/claude-haiku-5.5` | 112 · 93.3 % | $0.0034 | within noise (p = 1.0) |
+| `openai/gpt-5.6-luna` | 111 · 92.5 % | $0.0078 | within noise (p = 0.73) |
+| `openai/gpt-oss-120b` (new) | 110 · 91.7 % | $0.0054 | within noise (p = 0.51) |
+| `google/gemma-4-31b-it` (new) | 105 · 87.5 % | $0.0020 | beyond noise (p = 0.021) |
+| `z-ai/glm-5.3-flash` (new) | 105 · 87.5 % | $0.0052 | beyond noise (p = 0.008) |
+| `qwen/qwen4-35b-a3b` (new) | 104 · 86.7 % | $0.0040 | beyond noise (p = 0.012) |
+| `openai/gpt-5.6-terra` | 104 · 86.7 % | $0.0410 | beyond noise (p = 0.035) |
+| `google/gemini-3.1-flash-lite` | 103 · 85.8 % | $0.0039 | beyond noise (p = 0.002) |
+| `deepseek/deepseek-v4.1-flash` (new) | 102 · 85.0 % | $0.0080 | beyond noise (p = 0.002) |
+| `minimax/minimax-m3.1-flash` (new) | 93 · 77.5 % | $0.0063 | beyond noise (p < 0.001) |
+
+- **Four models are too close to call**, from 91.7 % to 94.2 %.
+- **Half of MiniMax's errors are a spelling slip.** 13 of its 27 wrong replies are `Refund_not_showingup`, the right label without one underscore. `exact_match` fails them, as code that reads the label would. Counted as correct, they give 106 of 120 (88.3 %), within noise of the best (p = 0.065). No other model did this.
+- **DeepSeek left one message unanswered**: it used its 2,048 tokens before replying. The table counts it as wrong; evalblink's report leaves it out of the score (102 of 119, 85.7 %).
+- **Ten comparisons with the best** make a p-value just under 0.05 weaker evidence than it looks.
+- **Only `labels` was tried on the six new models.** `definitions` changed the order of the first five, and could change this one.
+
+The reports are unedited: [`result-more-models.md`](result-more-models.md) for five of the models, [`result-minimax.md`](result-minimax.md) for MiniMax, which ran on its own a minute later.
 
 ## Source and license
 
