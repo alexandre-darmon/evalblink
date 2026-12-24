@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 
-from .evaluator import _extract_json
+from .evaluator import _extract_json, label_key
 
 # Below this, a label's precision / recall / F1 is weak (as the per-tag 70 %).
 LOW = 0.70
@@ -49,7 +49,7 @@ _MADE_UP = "\0made up"
 
 # How each mode's scorer compares two labels.
 _KEYS = {
-    "exact_match": lambda s: s.strip().lower(),
+    "exact_match": label_key,
     "json_match": lambda s: s.strip().casefold(),
     "weighted_match": lambda s: s,
 }
@@ -179,6 +179,10 @@ def _field_metrics(mode, field, cases) -> dict | None:
         if why:
             reasons[why] += 1
         given_keys = [key(v) for v in given_values]
+        if mode == "exact_match" and tc.get("match_result") is False:
+            # The score stands: a record from before exact_match ignored
+            # invisible characters failed this reply, so it gave no label.
+            given_keys = ["\0" + k if k in expected else k for k in given_keys]
         known = {k for k in given_keys if k in index}
         made_up = {k: v for v, k in zip(given_values, given_keys) if k not in index}
         for v in made_up.values():

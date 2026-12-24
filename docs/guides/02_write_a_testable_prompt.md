@@ -11,7 +11,7 @@ A testable prompt asks for an output a rule can check, keeps its inputs in varia
 The scorer reads the whole reply. Tell the model exactly what to return, and nothing else.
 
 - **List the allowed labels in the prompt.** A model that has to guess the label set invents `payment_issue` when you expected `billing`.
-- **Ask for the label alone.** `exact_match` compares the whole reply to `expected_output`, ignoring case and the whitespace around it, and nothing more: `Billing` passes, `billing.`, `Label: billing` and `"billing"` fail. Say "Return only the label, with no punctuation and no explanation".
+- **Ask for the label alone.** `exact_match` compares the whole reply to `expected_output`, ignoring case, the whitespace around it and invisible characters (a zero-width space), and nothing more: `Billing` passes, `billing.`, `Label: billing` and `"billing"` fail. Say "Return only the label, with no punctuation and no explanation".
 - **Want a label *and* a reason? Ask for JSON** and check it with `json_match` (only the fields you list in `expected_output` are compared, extra ones are ignored) or `json_schema`. Set `inference.response_format: json_object` where the model supports it. A reply wrapped in a ```` ```json ```` fence still parses.
 - **Lenient checks have a cost.** `contains: "billing"` also passes "this is not billing". Use `regex` with anchors (`(?i)^\s*billing\s*$`) when you need some tolerance but not that much.
 - **For free text, say what a good answer must contain**, then check it with `contains` / `not_contains` (a list means all of them / none of them) or an `llm_judge` with criteria (below).

@@ -98,7 +98,7 @@ def test_write_embeds_insights_in_json_and_markdown(tmp_path, monkeypatch):
     assert data["schema_version"] == 4
     insights = data["insights"]
     assert insights["best_quality"]["model"] == "m/cheap"
-    assert insights["warnings"] == ["edge_case"]
+    assert insights["warnings"] == []  # one case is too few to warn
     assert insights["passed"] is False
 
     md = Path(out["markdown"]).read_text()
@@ -109,7 +109,9 @@ def test_write_embeds_insights_in_json_and_markdown(tmp_path, monkeypatch):
     assert "threshold:**" not in md.replace("CI gate (quality_threshold):**", "")
     assert "Judge model" not in md
     assert "Recommendation" in md
-    assert "edge_case" in md
+    assert "| edge_case | 1 | 0% | 0 | few cases |" in md
+    assert "quality is below" not in md
+    assert "From cache" not in md  # the cases don't say where they came from
 
 
 def test_write_passes_gate_when_no_threshold(tmp_path, monkeypatch):
@@ -833,7 +835,7 @@ def test_report_regenerates_the_markdown_of_the_run(tmp_path, monkeypatch, old):
     if old:  # a record from before `judge_threshold` was saved
         del record["judge_threshold"]
     md.unlink()
-    assert reporter.write_from_record(record) == str(md)
+    assert Path(reporter.write_from_record(record)) == md
     assert md.read_text() == original
 
 
@@ -934,3 +936,15 @@ def test_pipes_in_ids_and_tags_stay_in_their_cell(tmp_path, monkeypatch):
         if set(row) <= set("| -"):
             assert cells == width
         width = cells
+
+
+@pytest.mark.parametrize(
+    "spent, unknown, shown",
+    [(0.003, False, "$0.003000"), (0.003, True, "$0.003000 + ?"), (0, True, "unknown")],
+)
+def test_the_cache_line_never_shows_an_unknown_cost_as_free(spent, unknown, shown):
+    use = {"replies": 5, "cached": 4, "spent": spent, "spent_unknown": unknown}
+    line = reporter._cache_text({"cache": use})
+    assert line.startswith("4 of 5 replies came from the cache")
+    assert f"This run spent {shown}. For fresh replies" in line
+    assert reporter._cache_text({"cache": {**use, "cached": 0}}) is None

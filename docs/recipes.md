@@ -181,7 +181,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: alexandre-darmon/evalblink@v0.3.0   # installs evalblink 0.3.0, the same release
+      - uses: alexandre-darmon/evalblink@v0.3.1   # installs evalblink 0.3.1, the same release
         with:
           config: benchmarks/my-benchmark.yaml
           openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}

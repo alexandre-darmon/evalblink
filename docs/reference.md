@@ -247,7 +247,7 @@ test_cases:
     tags: ["order", "easy"]
 ```
 
-Case-insensitive string comparison after whitespace trimming. The model must return just the label text. If it wraps the output in JSON or adds any explanation, the match fails.
+Case-insensitive string comparison after trimming whitespace and dropping invisible characters (a zero-width space, a soft hyphen: a reader sees the right label). Nothing else is normalized: `billing.` is not `billing`. The model must return just the label text. If it wraps the output in JSON or adds any explanation, the match fails.
 
 ### Contains, not contains and regex
 
@@ -297,7 +297,7 @@ test_cases:
         priority: {enum: [1, 2, 3]}
 ```
 
-- **`json_match`** compares the reply's JSON with `expected_output` (a mapping or a list). Objects match key by key, recursively, and keys the reply adds are ignored, so list only what matters. Arrays must have the same length and match element by element, in order. Strings ignore case and surrounding whitespace, like `exact_match`; numbers compare by value (`2` matches `2.0`), and `true` never matches `1`. The score is the share of expected values found (0.5 when one of two fields is right, shown on the progress line); the case passes only at 1.0.
+- **`json_match`** compares the reply's JSON with `expected_output` (a mapping or a list). Objects match key by key, recursively, and keys the reply adds are ignored, so list only what matters. Arrays must have the same length and match element by element, in order. Strings ignore case and surrounding whitespace, but not invisible characters; numbers compare by value (`2` matches `2.0`), and `true` never matches `1`. The score is the share of expected values found (0.5 when one of two fields is right, shown on the progress line); the case passes only at 1.0.
 - **`json_schema`** validates the reply's JSON against a [JSON Schema](https://json-schema.org/) (draft 2020-12 unless the schema's `$schema` says otherwise), with `jsonschema`. It passes or fails; the first violation (`priority: 4 is not one of [1, 2, 3]`) is kept in the case's `reasoning` field in the JSON record. `validate` rejects a schema that isn't valid.
 
 In a CSV file, `expected_output` holds the JSON as text.
@@ -766,7 +766,7 @@ test_cases:
     tags: ["order", "edge_case", "non_english"]
 ```
 
-Recommended distribution: ~50% easy, ~30% medium, ~20% edge cases. Any tag scoring below 70% in the best combination triggers an automatic warning in the CLI and report.
+Recommended distribution: ~50% easy, ~30% medium, ~20% edge cases. Any tag scoring below 70% in the best combination triggers an automatic warning in the CLI and report, from 5 scored test cases on (repeats count once). With fewer, one or two failures are enough to get there: the table says `few cases` instead, a lead rather than a measure.
 
 ## Concurrency and retries
 
@@ -807,7 +807,9 @@ No single test case can crash a run: anything unexpected while rendering or scor
 
 Every successful API response (candidate and judge) is cached under `.evalblink_cache/` by the SHA256 of the request payload: model (the full ID, `ollama:` prefix included, and a local server's address), rendered system prompt, rendered prompt, temperature, max_tokens, and any `inference` request parameter (`top_p`, `seed`, `response_format`, `extra_body`). When you iterate on prompt v2, all v1 responses are served from the cache without a new call, so you don't pay for them again. Failed calls are never cached. A judge reply that arrives but can't be parsed (`judge_error`) *is* cached: `--no-cache` retries it for that run only (it neither reads nor writes the cache), so run `evalblink cache clear --yes` to drop the bad entry for good. `--no-cache` bypasses the cache for every call of the run, candidate and judge. A cache entry that can't be read or doesn't have the expected shape counts as a miss: the call is made again and the entry is overwritten. If the cache can't be written (for example the cache directory is read-only), evalblink prints `Could not write the response cache (…); continuing.` once and the run goes on uncached; a model catalog that can't be cached also gives a warning and the command goes on.
 
-A reply served from the cache keeps the cost and latency recorded when it was fetched (a model priced by its provider's `pricing` is priced again with the current prices, from the cached tokens). A rerun from the cache therefore shows the same **Cost** in the table, the record and `history`'s **Total Cost**, though it spent nothing. For what a run really costs, run it with `--no-cache`, or check your OpenRouter dashboard.
+A reply served from the cache keeps the cost and latency recorded when it was fetched (a model priced by its provider's `pricing` is priced again with the current prices, from the cached tokens). A rerun from the cache therefore shows the same **Cost** in the table, the record and `history`'s **Total Cost**, though it spent nothing. So the run says it, under the results table and in the Markdown report: `From cache: 42 of 50 replies came from the cache, with the cost and latency of their first fetch. This run spent $0.003000. For fresh replies: --no-cache.` Candidate and judge replies both count, and the line is absent when nothing came from the cache. On the progress line, `(cached)` follows the latency of a cached candidate reply. The JSON record has the same: `from_cache` and `judge_from_cache` per case (absent when there was no reply), and `insights.cache` (`replies`, `cached`, `spent`, and `spent_unknown` when a call this run made has no price).
+
+Cached replies never expire. A provider can change the model behind an ID: to test it as it is today, run with `--no-cache`.
 
 ```bash
 evalblink cache stats            # cached responses, their size, and whether the model catalog is cached
@@ -1027,7 +1029,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: eval
-        uses: alexandre-darmon/evalblink@v0.3.0
+        uses: alexandre-darmon/evalblink@v0.3.1
         with:
           config: benchmarks/my-benchmark.yaml
           openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
@@ -1055,11 +1057,11 @@ Outputs: `json` and `markdown`, the paths of the run record and report (empty on
 ```yaml
     steps:
       - uses: actions/checkout@v7
-      - uses: alexandre-darmon/evalblink@v0.3.0   # estimate only
+      - uses: alexandre-darmon/evalblink@v0.3.1   # estimate only
         with:
           config: benchmarks/my-benchmark.yaml
           args: --dry-run
-      - uses: alexandre-darmon/evalblink@v0.3.0   # the live run
+      - uses: alexandre-darmon/evalblink@v0.3.1   # the live run
         with:
           config: benchmarks/my-benchmark.yaml
           openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}

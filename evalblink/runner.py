@@ -227,6 +227,11 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
     judge_completion_tokens = 0
     judge_cost = 0.0
     cost_unknown = response.get("cost_unknown", False)
+    # Whether each reply came from the cache (None: no reply), and whether a
+    # call this run really made has no price.
+    from_cache = response.get("from_cache")
+    judge_from_cache = None
+    spent_unknown = cost_unknown and not from_cache
     evaluation = test_case.get("evaluation")
 
     if error is not None:
@@ -291,7 +296,11 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
         judge_prompt_tokens = judge_result["judge_prompt_tokens"]
         judge_completion_tokens = judge_result["judge_completion_tokens"]
         judge_cost = judge_result["judge_cost"]
-        cost_unknown = cost_unknown or judge_result.get("cost_unknown", False)
+        judge_unknown = judge_result.get("cost_unknown", False)
+        cost_unknown = cost_unknown or judge_unknown
+        if status != "judge_api_error":  # that one has no reply
+            judge_from_cache = judge_result.get("from_cache")
+            spent_unknown = spent_unknown or (judge_unknown and not judge_from_cache)
         if judge_result.get("error"):
             error = judge_result["error"]
         if status not in ERROR_LABELS:
@@ -351,8 +360,14 @@ def _score_case(client, model, prompt, config, test_case, use_cache, sample, det
             "latency_s": response.get("latency_s"),
         },
     }
+    if from_cache is not None:
+        result["test_case"]["from_cache"] = from_cache
+    if judge_from_cache is not None:
+        result["test_case"]["judge_from_cache"] = judge_from_cache
     if cost_unknown:
         result["test_case"]["cost_unknown"] = True
+    if spent_unknown:
+        result["test_case"]["spent_unknown"] = True
     if error is not None:
         result["test_case"]["error"] = error
     if evaluation == "weighted_match" and status not in ERROR_LABELS:
@@ -573,6 +588,8 @@ def _progress_line(done, total, case_result):
             outcome += f" ({tc['match_score']:.2f})"
         if tc.get("latency_s") is not None:
             outcome += f"  {tc['latency_s']:.2f}s"
+        if tc.get("from_cache"):  # the latency is the first fetch's
+            outcome += "  (cached)"
     where = (
         f"{case_result['model']} / {case_result['prompt_id']} /"
         f" {analysis.case_label(tc)}"

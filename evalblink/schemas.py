@@ -33,6 +33,10 @@ ERROR_LABELS = {
 # templates and test-case inputs that ran, read by `advanced-reco`.
 # v4 (additive): per-combo `labels` — per label field, precision / recall / F1,
 # confusions and findings (`labels.metrics`); per-case `parts` of weighted_match.
+# Optional fields added since without a bump, as `compare` reads none of them (a
+# bump makes it note that the versions differ): per-case `from_cache`,
+# `judge_from_cache` and `spent_unknown`, `insights.cache`, and `few` per row of
+# `insights.tag_breakdown`.
 SCHEMA_VERSION = 4
 
 # Applied when a config omits ``inference:`` or one of its keys. Shared by the
@@ -174,6 +178,9 @@ class TestCaseResult(TypedDict, total=False):
     judge_cost: float
     total_cost: float
     cost_unknown: bool  # only when a call has no price (total_cost leaves it out)
+    from_cache: bool  # the candidate's reply; absent when it gave none
+    judge_from_cache: bool  # the judge's reply; absent when it gave none
+    spent_unknown: bool  # only when a call this run made (not cached) has no price
     latency_s: float | None  # candidate call; None for an API error
     parts: dict[str, float] | None  # weighted_match: use_case / percent / order
     sample: int  # repeat index, only with `repeats` > 1

@@ -522,7 +522,12 @@ def test_openrouter_next_steps_say_how_to_set_the_key(monkeypatch, tmp_path, cap
     assert _init(monkeypatch, ["-y"]) == 0
     stdout = capsys.readouterr().out
     assert "OPENROUTER_API_KEY=<openrouter api key>" in stdout
-    assert "export OPENROUTER_API_KEY=" in stdout
+    how = (
+        "$env:OPENROUTER_API_KEY = "
+        if os.name == "nt"
+        else "export OPENROUTER_API_KEY="
+    )
+    assert how in stdout
     assert "https://openrouter.ai/keys" in stdout
     assert "evalblink run benchmarks/my-benchmark.yaml --dry-run" in stdout
 
@@ -693,7 +698,11 @@ def test_overwrite_prompt_escapes_markup_in_the_path(monkeypatch, tmp_path):
     assert _load(out)["name"] == "X"
 
 
-@pytest.mark.parametrize("out", ["file/x.yaml", "\ud800.yaml"])
+# A name the file system refuses: Windows takes a lone surrogate, not a "|".
+_BAD_NAME = "a|b.yaml" if os.name == "nt" else "\ud800.yaml"
+
+
+@pytest.mark.parametrize("out", ["file/x.yaml", _BAD_NAME])
 def test_unwritable_output_path_is_a_clean_error(monkeypatch, tmp_path, out):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "file").write_text("")  # a parent that is a file

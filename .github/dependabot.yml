@@ -4,6 +4,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # evalblink is installed next to other packages: a requirement that already
+    # allows the new version stays as it is, so its minimum isn't raised for
+    # nothing.
+    versioning-strategy: increase-if-necessary
   - package-ecosystem: github-actions
     directory: /
     schedule:

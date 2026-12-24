@@ -420,8 +420,24 @@ def _tail(text, limit=80):
     return "…" + shown[-limit:]
 
 
+def _visible(text):
+    """``text`` without its invisible format characters (soft hyphen,
+    zero-width space, byte-order mark)."""
+    return "".join(c for c in text if unicodedata.category(c) != "Cf")
+
+
+def label_key(text):
+    """What ``exact_match`` compares: ``text`` in lowercase, without invisible
+    characters nor surrounding whitespace. Nothing else is normalized
+    (punctuation, accents, dashes, "x²"): the label must be the one asked for.
+    The tag characters stay: they tell the flags of England and Scotland apart."""
+    kept = "".join(c for c in text if "\U000e0020" <= c <= "\U000e007f" or _visible(c))
+    return kept.strip().lower()
+
+
 def exact_match(response, expected):
-    return response.strip().lower() == expected.strip().lower()
+    """The whole reply is the expected text (see :func:`label_key`)."""
+    return label_key(response) == label_key(expected)
 
 
 _PUNCTUATION = {
@@ -439,8 +455,7 @@ def plain_text(text):
     are dropped, runs of whitespace become one space, and case is folded.
     """
     text = unicodedata.normalize("NFKC", text).translate(_PUNCTUATION)
-    text = "".join(c for c in text if unicodedata.category(c) != "Cf")
-    return " ".join(text.split()).casefold()
+    return " ".join(_visible(text).split()).casefold()
 
 
 def _snippets(expected):
@@ -493,7 +508,7 @@ def _leaves(expected) -> int:
 
 
 def _same_scalar(expected, actual) -> bool:
-    """Strings ignore case and surrounding whitespace (like ``exact_match``);
+    """Strings ignore case and surrounding whitespace;
     numbers compare by value (``1 == 1.0``) but never equal a bool."""
     if isinstance(expected, bool) or isinstance(actual, bool):
         return expected is actual

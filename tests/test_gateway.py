@@ -109,9 +109,10 @@ def test_ca_bundle_is_relative_to_the_yaml(tmp_path, monkeypatch):
     settings["_base_dir"] = str(tmp_path)
     endpoint = providers.resolve("gw:m", {"gw": settings})
     assert endpoint.ca_path() == str(tmp_path / "certs" / "ca.pem")
-    monkeypatch.setenv("CA", "/etc/ssl/corp.pem")
+    corp = str(tmp_path.parent / "corp.pem")
+    monkeypatch.setenv("CA", corp)
     absolute = providers.resolve("gw:m", {"gw": {**settings, "ca_bundle": "${CA}"}})
-    assert absolute.ca_path() == "/etc/ssl/corp.pem"
+    assert absolute.ca_path() == corp
     system = providers.resolve("gw:m", {"gw": {**settings, "ca_bundle": "system"}})
     assert system.ca_path() == "system"
 
@@ -1039,8 +1040,8 @@ def test_an_unreachable_proxy_is_named(monkeypatch):
     monkeypatch.setenv("no_proxy", "custom.corp.example")
     assert "nothing listens" in openrouter.connect_hint(refused, _endpoint())
     # A host named like a proxy is not a proxy problem.
-    for name in ("HTTPS_PROXY", "https_proxy"):
-        monkeypatch.delenv(name)
+    for name in ("HTTPS_PROXY", "https_proxy"):  # one variable on Windows
+        monkeypatch.delenv(name, raising=False)
     dns = httpx.ConnectError("[Errno 8] nodename nor servname provided: proxy-gw.corp")
     assert "doesn't resolve" in openrouter.connect_hint(dns, _endpoint())
 

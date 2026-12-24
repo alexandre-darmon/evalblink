@@ -38,6 +38,27 @@ def test_exact_match_is_case_and_whitespace_insensitive():
     assert not exact_match("order_issue", "billing")
 
 
+def test_exact_match_ignores_invisible_characters_and_nothing_more():
+    for reply in (
+        "billing\u200b",
+        "\ufeffbilling",
+        "bill\u00ading",
+        "billing \u200b\n",
+    ):
+        assert exact_match(reply, "billing"), ascii(reply)
+        assert exact_match("billing", reply), ascii(reply)
+    # Visible differences still fail, the ones NFKC would hide included.
+    for reply, expected in (
+        ("billing.", "billing"),
+        ("x\u00b2", "x2"),
+        ("a\u2013b", "a-b"),
+        ("order  issue", "order issue"),
+        # The flags of England and Scotland differ by their tag characters only.
+        ("\U0001f3f4\U000e0067\U000e007f", "\U0001f3f4\U000e0073\U000e007f"),
+    ):
+        assert not exact_match(reply, expected), ascii(reply)
+
+
 # --- _extract_json ----------------------------------------------------------
 
 

@@ -8,6 +8,7 @@ and the OpenRouter catalog is a stub.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import httpx
@@ -16,6 +17,9 @@ import yaml
 
 from evalblink import estimate, main, reco, reporter
 from evalblink.validator import validate
+
+# As the commands print it: `results\` on Windows.
+RESULTS = os.path.join("results", "")
 
 ADVICE = "## Prompt `v1`\n### Failure patterns\n- answers no — c2"
 ADVISOR = {"model": "m/advisor"}
@@ -241,7 +245,7 @@ def test_sends_failures_prints_and_saves_recommendations(http, tmp_path, capsys)
     assert "- m/a: 1/2 scored cases passed (50.0%), 1 pipeline error" in user
     assert "exact_match: the whole reply" in user
 
-    assert f"Using results/{path.name}" in err
+    assert f"Using {RESULTS}{path.name}" in err
     assert (
         "Asking m/advisor about 1 failed case of 1 prompt (1 pipeline error left out)"
         in err
@@ -251,7 +255,7 @@ def test_sends_failures_prints_and_saves_recommendations(http, tmp_path, capsys)
     assert "Advisor call: 1,200 prompt + 300 completion tokens, $0.002000" in out
     [md] = (tmp_path / "results").glob("*.reco-m-advisor.md")
     assert md.name == f"{path.stem}.reco-m-advisor.md"
-    assert f"Recommendations saved to results/{md.name}" in out
+    assert f"Recommendations saved to {RESULTS}{md.name}" in out
     text = md.read_text()
     assert "# Prompt recommendations — Reco" in text
     assert "- **Advisor model:** m/advisor" in text
@@ -272,7 +276,7 @@ def test_latest_run_of_the_benchmark_and_run_option(http, tmp_path, capsys):
     )
     http(_reply(ADVICE))
     assert _cli(["advanced-reco", "bench.yaml"]) == 0
-    assert f"Using results/{first.name}" in capsys.readouterr().err
+    assert f"Using {RESULTS}{first.name}" in capsys.readouterr().err
 
     assert _cli(["advanced-reco", "bench.yaml", "--run", "2999"]) == 0
     assert "is a run of 'Other', not of 'Reco'" in capsys.readouterr().err
@@ -525,7 +529,7 @@ def test_auto_runs_the_advisor_after_the_run(http, tmp_path, capsys):
     assert len(calls) == 4 and calls[3]["json"]["model"] == "m/advisor"
     assert "Asking m/advisor about 2 failed cases of 1 prompt" in err
     [md] = (tmp_path / "results").glob("*.reco-m-advisor.md")
-    assert f"Recommendations saved to results/{md.name} (1 prompt + 1" in out
+    assert f"Recommendations saved to {RESULTS}{md.name} (1 prompt + 1" in out
     assert ADVICE not in out  # the run's own output stays readable
 
 

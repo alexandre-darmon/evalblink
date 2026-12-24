@@ -8,6 +8,7 @@ publish behind the release gates.
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -225,11 +226,23 @@ def test_the_action_passes_the_config_as_one_path(config, args, expected):
     [run] = [s["run"] for s in action["runs"]["steps"] if s.get("id") == "run"]
     [line] = [x for x in run.splitlines() if x.strip().startswith("evalblink run")]
     command = line.split("|")[0].replace("evalblink run", "printf '%s\\n'")
+    bash = "bash"
+    if os.name == "nt":  # Git's, as in the Actions; plain "bash" is WSL's
+        bash = Path(shutil.which("git")).parent.parent / "bin" / "bash.exe"
     done = subprocess.run(
-        ["bash", "-c", command],
-        env={"CONFIG": config, "ARGS": args, "PATH": os.environ["PATH"]},
+        [bash, "-c", command],
+        env={**os.environ, "CONFIG": config, "ARGS": args},
         capture_output=True,
         text=True,
         check=True,
     )
     assert done.stdout.splitlines() == expected
+
+
+def test_ci_covers_the_claimed_pythons_and_every_system():
+    project = (WORKFLOWS.parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    claimed = re.findall(r"Python :: (3\.\d+)", project)
+    matrix = _load("ci.yml")["jobs"]["test"]["strategy"]["matrix"]
+    assert matrix["python-version"] == [claimed[0], claimed[-1]]
+    systems = {*matrix["os"], *(extra["os"] for extra in matrix["include"])}
+    assert systems == {"ubuntu-latest", "windows-latest", "macos-latest"}

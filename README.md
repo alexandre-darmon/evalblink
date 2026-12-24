@@ -30,19 +30,18 @@ Replaying a recorded run from 18 December 2026. No API call is made.
 │ openai/gpt-oss-20b / v1     │    87.5% │    7/8 │      0 │ 1267/483 │ $0.000121 │  0.93 s │
 │                             │  (53–98) │        │        │          │           │         │
 └─────────────────────────────┴──────────┴────────┴────────┴──────────┴───────────┴─────────┘
-QUALITY BY TAG — best combo (openai/gpt-oss-20b
-                     / v1)
-┏━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━┳━━━━━━━━┳━━━━┓
-┃ Tag         ┃ Cases ┃ Quality ┃ Errors ┃    ┃
-┡━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━╇━━━━━━━━╇━━━━┩
-│ bug         │     3 │     67% │      0 │ ⚠️ │
-│ edge_case   │     3 │     67% │      0 │ ⚠️ │
-│ account     │     1 │    100% │      0 │    │
-│ billing     │     3 │    100% │      0 │    │
-│ easy        │     4 │    100% │      0 │    │
-│ non_english │     1 │    100% │      0 │    │
-│ other       │     1 │    100% │      0 │    │
-└─────────────┴───────┴─────────┴────────┴────┘
+QUALITY BY TAG — best combo (openai/gpt-oss-20b / v1)
+┏━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━┓
+┃ Tag         ┃ Cases ┃ Quality ┃ Errors ┃           ┃
+┡━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━┩
+│ bug         │     3 │     67% │      0 │ few cases │
+│ edge_case   │     3 │     67% │      0 │ few cases │
+│ account     │     1 │    100% │      0 │           │
+│ billing     │     3 │    100% │      0 │           │
+│ easy        │     4 │    100% │      0 │           │
+│ non_english │     1 │    100% │      0 │           │
+│ other       │     1 │    100% │      0 │           │
+└─────────────┴───────┴─────────┴────────┴───────────┘
               LABELS — best combo (openai/gpt-oss-20b / v1)
 ┏━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━┳━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ Label   ┃ Cases ┃ Precision ┃ Recall ┃   F1 ┃ Most often given instead ┃
@@ -66,8 +65,6 @@ test cases to separate them.
 Best value   : liquid/lfm-3-1.7b:free / v1 (85.7% · $0.0000/run)
 Fastest      : openai/gpt-oss-20b / v1 (p50 0.93 s · 87.5%)
 1 pipeline error(s) excluded from scoring.
-⚠️  Warning  : bug quality is below 70%.
-⚠️  Warning  : edge_case quality is below 70%.
 
 ⚠  1 of 16 case(s) hit a pipeline error (API error) and are excluded from scores.
 
@@ -165,6 +162,7 @@ A larger benchmark, `benchmarks/support-triage/`, is in preparation. Its result 
 
 ## Go further
 
+- [Generate a benchmark from your tests](https://github.com/alexandre-darmon/evalblink/blob/main/docs/config-prompt.md): a prompt for your AI assistant.
 - [Configuration](https://github.com/alexandre-darmon/evalblink/blob/main/docs/configuration.md): every key in one annotated file, environment variables, test cases from CSV or JSONL, evaluation modes, thresholds.
 - [Connections](https://github.com/alexandre-darmon/evalblink/blob/main/docs/connections.md): OpenRouter, vendor APIs, local models, company gateways.
 - [Prompt recommendations](https://github.com/alexandre-darmon/evalblink/blob/main/docs/prompt-recommendations.md): an advisor model reads the failed cases and proposes prompt edits, or variants ready to run.

@@ -5,8 +5,8 @@ type: software
 authors:
   - family-names: Darmon
     given-names: Alexandre
-version: "0.3.0"
-date-released: 2026-12-18
+version: "0.3.1"
+date-released: 2026-12-23
 license: MIT
 repository-code: https://github.com/alexandre-darmon/evalblink
 url: https://github.com/alexandre-darmon/evalblink

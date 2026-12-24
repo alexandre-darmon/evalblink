@@ -117,6 +117,27 @@ def fmt_total(entry) -> str:
     return f"{fmt_usd(known)} + ?" if known else "unknown"
 
 
+def _cache_text(summary) -> str | None:
+    """What the run read from the cache, when it did: its costs and latencies
+    are then those of the first fetch, and its replies may be old."""
+    use = (summary or {}).get("cache")
+    if not use or not use["cached"]:
+        return None
+    spent = fmt_total(
+        {"total_cost": use["spent"], "cost_unknown": use["spent_unknown"]}
+    )
+    return (
+        f"{use['cached']} of {use['replies']} replies came from the cache, with the"
+        f" cost and latency of their first fetch. This run spent {spent}."
+        " For fresh replies: --no-cache."
+    )
+
+
+def _tag_flag(row) -> str:
+    """A tag row's last cell: a warning, or why a low score isn't one."""
+    return "⚠️" if row["warn"] else "few cases" if row["few"] else ""
+
+
 def _value_text(summary, per: str = "") -> str:
     """The best-value pick, or why there is none; says when combos without a
     known cost were left out of it."""
@@ -498,6 +519,9 @@ def _write_markdown(data) -> str:
             f"{_fmt_seconds(_latency(run, 'latency_p50_s'))} | "
             f"{_fmt_seconds(_latency(run, 'latency_p95_s'))} |"
         )
+    cached = _cache_text(data.get("insights"))
+    if cached:
+        lines += ["", f"**From cache:** {cached}"]
 
     for run in data["results"]:
         lines += [
@@ -544,11 +568,10 @@ def _write_markdown(data) -> str:
                 "| --- | --- | --- | --- | --- |",
             ]
         for row in summary["tag_breakdown"]:
-            warn = "⚠️" if row["warn"] else ""
             quality = "—" if row["quality"] is None else f"{row['quality']:.0f}%"
             lines.append(
                 f"| {_md_cell(row['tag'])} | {row['cases']} | {quality} | "
-                f"{row['errors']} | {warn} |"
+                f"{row['errors']} | {_tag_flag(row)} |"
             )
         lines += [
             "",
@@ -696,7 +719,6 @@ def _print_insights(summary, console: Console, report: bool = True) -> None:
     tags.add_column("Errors", justify="right", overflow="fold")
     tags.add_column("", justify="left", overflow="fold")
     for row in summary["tag_breakdown"]:
-        warn = "⚠️" if row["warn"] else ""
         style = "yellow" if row["warn"] else None
         quality = "—" if row["quality"] is None else f"{row['quality']:.0f}%"
         tags.add_row(
@@ -704,7 +726,7 @@ def _print_insights(summary, console: Console, report: bool = True) -> None:
             str(row["cases"]),
             quality,
             str(row["errors"]),
-            warn,
+            _tag_flag(row),
             style=style,
         )
     if summary["tag_breakdown"]:  # no tags: no empty table
@@ -837,6 +859,9 @@ def _print_run(data, console: Console, report: bool = True) -> None:
     """The terminal end of a run: the results table, then the insights.
     ``report``: a Markdown report was written (``demo`` writes none)."""
     _print_table(data, console)
+    cached = _cache_text(data.get("insights"))
+    if cached:
+        console.print(f"From cache: {cached}", style="cyan")
     if data.get("insights"):
         _print_insights(data["insights"], console, report)
 
