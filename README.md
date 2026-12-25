@@ -153,7 +153,7 @@ test_cases:
 - **Price didn't buy quality here.** `anthropic/claude-haiku-5.5` ($0.0034 for all 120) and `openai/gpt-5.6-terra` ($0.0707) both reached 93.3 %, each with its better prompt.
 - **The prompt with definitions moved one model beyond noise**: `google/gemini-3.1-flash-lite`, from 85.8 % to 93.3 %.
 
-[Full report](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/result.md), [six more models](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/README.md#six-more-models), [limits](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/README.md#the-result).
+[Full report](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/result.md), [nine more models](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/README.md#six-more-models), [limits](https://github.com/alexandre-darmon/evalblink/blob/main/benchmarks/support-triage/README.md#the-result).
 
 ## Why evalblink
 

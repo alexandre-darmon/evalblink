@@ -696,12 +696,16 @@ def test_support_triage_labels_match_its_cases():
     assert set(counts.values()) == {15}
     assert len({case["variables"]["message"] for case in cases}) == len(cases) == 120
     # The other models are compared with these: same cases, prompt and settings.
-    more = main.load_config(str(folder / "more-models.yaml"))
-    assert more["test_cases"] == cases and more["variables"]["labels"].split() == labels
-    assert more["prompts"] == [p for p in config["prompts"] if p["id"] == "labels"]
-    assert more["inference"] == config["inference"]
-    assert more["evaluation"] == config["evaluation"]
-    assert not set(more["models"]) & set(config["models"])
+    seen = set(config["models"])
+    for name in ("more-models.yaml", "newer-versions.yaml"):
+        more = main.load_config(str(folder / name))
+        assert more["test_cases"] == cases
+        assert more["variables"]["labels"] == config["variables"]["labels"]
+        assert more["prompts"] == [p for p in config["prompts"] if p["id"] == "labels"]
+        assert more["inference"] == config["inference"]
+        assert more["evaluation"] == config["evaluation"]
+        assert not set(more["models"]) & seen
+        seen |= set(more["models"])
     # The dataset's license asks for the credit to travel with the data.
     credit = (folder / "README.md").read_text(encoding="utf-8")
     assert "PolyAI" in credit
