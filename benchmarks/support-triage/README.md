@@ -38,7 +38,7 @@ Run on 24 December 2026, through OpenRouter: 1,200 calls, no errors, $0.16 in to
 | `openai/gpt-5.6-terra` | 86.7 % · $0.0410 | 93.3 % · $0.0707 | within noise (p = 0.057) |
 | `google/gemini-3.1-flash-lite` | 85.8 % · $0.0039 | 93.3 % · $0.0078 | beyond noise (p = 0.012) |
 
-The cost is for the 120 messages. [Six more models](#six-more-models) ran with `labels` later that day.
+The cost is for the 120 messages. [Six more models](#six-more-models), then [newer versions of three of these](#newer-versions-of-three-models), ran with `labels` only.
 
 - **Seven combos can't be told apart from the best**, `labels` with `mistral-5-flash`. Only `labels` with `gemini-3.1-flash-lite` and with `gpt-5.6-terra` are behind it beyond noise.
 - **The gain from `definitions` is a lead, not a proof.** Five models were tested, and with five tests one p-value of 0.012 is weaker evidence than it looks.
@@ -70,6 +70,22 @@ The cost is for the 120 messages. [Six more models](#six-more-models) ran with `
 - **Only `labels` was tried on the six new models.** `definitions` changed the order of the first five, and could change this one.
 
 The reports are unedited: [`result-more-models.md`](result-more-models.md) for five of the models, [`result-minimax.md`](result-minimax.md) for MiniMax, which ran on its own a minute later.
+
+## Newer versions of three models
+
+The first run used two OpenAI models and one Google model that already had a newer version. [`newer-versions.yaml`](newer-versions.yaml) runs those versions with the same messages, the same `labels` prompt and the same settings. Run on 25 December 2026: 360 calls, no errors, $0.04 in total.
+
+| Earlier version | Newer version | Is the change real? |
+|---|---|---|
+| `openai/gpt-5.6-luna`: 111 · 92.5 % · $0.0078 | `openai/gpt-6-luna`: 108 · 90.0 % · $0.0039 | within noise (p = 0.55) |
+| `openai/gpt-5.6-terra`: 104 · 86.7 % · $0.0410 | `openai/gpt-6.1-terra`: 112 · 93.3 % · $0.0318 | beyond noise (p = 0.039) |
+| `google/gemini-3.1-flash-lite`: 103 · 85.8 % · $0.0039 | `google/gemini-3.5-flash-lite`: 101 · 84.2 % · $0.0051 | within noise (p = 0.73) |
+
+- **`mistral-5-flash` stays first**, with 113, but `gpt-6.1-terra` is one message behind it (p = 1.0), at 6 times its cost.
+- **Five of the eleven current models are too close to call**: `mistral-5-flash`, `claude-haiku-5.5`, `gpt-6.1-terra`, `gpt-oss-120b` and `gpt-6-luna` (p = 0.27). `gemini-3.5-flash-lite` is behind the best beyond noise (p = 0.002).
+- **These runs weren't all made on the same day**, and hosted models change.
+
+evalblink's report, unedited: [`result-newer-versions.md`](result-newer-versions.md).
 
 ## Source and license
 

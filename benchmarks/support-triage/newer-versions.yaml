@@ -1,0 +1,47 @@
+# benchmarks/support-triage/newer-versions.yaml: newer versions of three of benchmark.yaml's models, on its cases
+# and `labels` prompt.
+#
+#   evalblink run benchmarks/support-triage/newer-versions.yaml --dry-run   # what it would cost
+#   evalblink run benchmarks/support-triage/newer-versions.yaml             # needs OPENROUTER_API_KEY
+#
+# The messages and labels come from Banking77 (PolyAI, CC BY 4.0): see README.md here.
+name: "Support triage"
+
+models:
+  - "openai/gpt-6-luna"             # after gpt-5.6-luna
+  - "openai/gpt-6.1-terra"          # after gpt-5.6-terra
+  - "google/gemini-3.5-flash-lite"  # after gemini-3.1-flash-lite
+
+inference:
+  temperature: 0
+  max_tokens: 2048          # headroom for models that reason before they answer
+
+concurrency: 10           # 360 calls: ten at a time
+
+evaluation: exact_match     # the reply must be the label, and nothing else
+
+prompts:
+  # The label names alone: the same prompt as in benchmark.yaml.
+  - id: "labels"
+    system: |-
+      You sort messages sent to a bank's customer support.
+      Answer with exactly one label from the list, and nothing else.
+    template: |-
+      Labels:
+      {{ labels }}
+
+      Message: {{ message }}
+
+variables:
+  labels: |-
+    card_arrival
+    card_delivery_estimate
+    lost_or_stolen_card
+    compromised_card
+    card_payment_not_recognised
+    transaction_charged_twice
+    request_refund
+    Refund_not_showing_up
+
+test_cases:
+  file: cases.csv
